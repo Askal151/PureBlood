@@ -1,0 +1,89 @@
+# PureBlood
+
+Pure Data written in the [Blood](https://github.com/anomalyco/blood) language, and **Manticore**, a desk of pixel art noise machines that plays through it.
+
+![The first screen](docs/splash.png)
+
+![The desk, with tapes, effects, a mixer and an 8-bit synthesizer](docs/desk.png)
+
+![The right side of the desk, with a Benjolin, a drone box, a Tesla coil and a looper](docs/desk-right.png)
+
+## Build and run Manticore
+
+You need a Mac with Apple Silicon, macOS 15 or newer, the Xcode Command Line Tools, and Blood. It was made with Blood 0.0.28.
+
+```sh
+curl -fsSL https://blood-lang.org/install.sh | sh
+export PATH="$HOME/.blood/bin:$PATH"
+
+git clone https://github.com/BauhouseConsorxium/PureBlood.git
+cd PureBlood/manticore
+./build.sh
+open build/Manticore.app
+```
+
+If Blood can't find a suitable clang, set `BLOOD_CC` to the path of one.
+
+## Play
+
+- Drag a cable from an OUT jack to an IN jack. An input takes one cable, an output several. Click a cable to unplug it.
+- Click a tool in the tray to put it on the desk, or drag it there. Drag a box back to the tray to put it away.
+- Drag knobs up and down, or turn the mouse wheel over them.
+- The desk goes on to the right. Drag it, or click the tab at the edge.
+
+| Key | What it does |
+|---|---|
+| `A` to `L`, and `W E T Y U O P` | Play the keyboard |
+| `1` `2` `3` | The looper: record, play or add a layer; stop (hold it to clear the loop); undo |
+| `I` | Show how the box under the mouse works |
+| `Delete` | Put away the box under the mouse |
+| `Esc` | Back to the first screen |
+
+Click a cassette to load a sound file (M4A, MP3 or WAV) and choose the part that loops.
+
+## The boxes
+
+| Box | What it is |
+|---|---|
+| KEYS | A small keyboard with five voices |
+| LINE IN | The Mac's microphone or audio input |
+| TAPE 4.0, TAPE 5.3 | Cassette players with tape loops, variable speed, wow and age |
+| MIXER | Four channels with tone and level |
+| WARM, ECHO, HALO | Pedals: overdrive, tape echo, reverb |
+| DELAY | A digital delay with tap and hold |
+| NEO 8BIT | A bytebeat synthesizer after the 8Bit Mixtape Neo. You write its formula |
+| DRONE | Six square wave oscillators, as in DIY noise boxes, and a copper plate to touch |
+| BENJOLIN | After Rob Hordijk's Benjolin: two oscillators, a rungler and a filter |
+| FOG | After Mutable Instruments Clouds: grains, stretch, looping delay and spectral, in 16 or 8 bit |
+| TESLA | A Tesla coil that plays notes with sparks, by itself or following its input |
+| LOOPER | Two pedals, layers, undo, reverse and variable speed |
+| AMP | The speakers |
+
+Most boxes are small Pure Data patches, made when the box is put on the desk. The NEO's chip, FOG and LOOPER compute their sound in Blood. Press `I` over a box to see its patch:
+
+![The schematic of the Benjolin](docs/schematic.png)
+
+## The engine
+
+`pd-blood/` is a port of Pure Data 0.56's engine from C to Blood. It reads `.pd` files and computes blocks of 64 samples. It has no editor and no audio driver: the host program asks for the sound.
+
+Messages, subpatches, abstractions, delay lines, filters and the usual math and signal objects work. Arrays, GUI objects, `expr`, `block~`, `declare`, multichannel signals and the `libpd_*` C interface are not there yet. `engine/create.blood` lists every object that it knows.
+
+## Tests
+
+```sh
+cd manticore && blood test .   # also works in pd-blood
+```
+
+Two programs compare the ports with the originals:
+
+- `pd-blood/parity/run.sh` plays test patches through this engine and through [libpd](https://github.com/libpd/libpd). Set `LIBPD` to its checkout and `LIBPD_A` to its static library, built without fused or reordered floating-point math.
+- `manticore/parity/grains.sh` runs the C++ of Clouds and prints the checksums that FOG's tests expect. Give it a checkout of [eurorack](https://github.com/pichenettes/eurorack) with its `stmlib`. They match sample by sample. That covers the processor itself, not the knobs and rate conversion around it, so the box can sound different from the module.
+
+[CLAUDE.md](CLAUDE.md) says how to port more, and which traps to expect.
+
+## Credits
+
+- Pure Data by Miller Puckette and others ([license](pd-blood/LICENSE-PD.txt))
+- Clouds by Emilie Gillet, Mutable Instruments ([license](manticore/LICENSE-CLOUDS.txt))
+- The Benjolin by Rob Hordijk, and the 8Bit Mixtape Neo, were models for the boxes here. None of these makers is connected with this project.

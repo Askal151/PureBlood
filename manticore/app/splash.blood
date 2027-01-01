@@ -1,4 +1,4 @@
-/// The first screen: a dithered moon, and the name grown from roots, like the logo of a metal band.
+/// The first screen: a dithered skull, and the name grown from roots, like the logo of a metal band.
 namespace manticore
 
 priv const NIGHT: u32 = 0xff0e0e0e
@@ -154,33 +154,69 @@ priv fn Splash.letter(mut s: Splash, letter: u8, x: i64, y: i64, grow: bool) {
     }
 }
 
-priv fn Splash.moon(mut s: Splash, cx: i64, cy: i64, r: i64) {
+/// How far an ellipse stands out towards the eye here, or less than 0 outside of it.
+priv fn dome(u: f64, v: f64, x: f64, y: f64, wide: f64, tall: f64, high: f64) -> f64 {
+    let d = (u - x) * (u - x) / (wide * wide) + (v - y) * (v - y) / (tall * tall)
+    if d >= 1.0 { -1.0 } else { std.f64.sqrt(1.0 - d) * high }
+}
+
+/// The bone of a skull as a height: a round head, a brow, two cheekbones and the upper jaw. `u` is across, from -1 to 1.
+priv fn skull_height(u: f64, v: f64) -> f64 {
+    let side = std.f64.abs(u)
+    let high = std.f64.max(dome(side, v, 0.0, -0.30, 0.84, 0.68, 0.80), dome(side, v, 0.0, 0.42, 0.47, 0.54, 0.72))
+    high = std.f64.max(high, dome(side, v, 0.46, 0.29, 0.27, 0.19, 0.66))
+    std.f64.max(high, dome(side, v, 0.30, -0.15, 0.40, 0.13, 0.84))
+}
+
+/// How deep in a hole of the skull a place is: 0 on the bone, 1 at the rim and more inside.
+priv fn skull_hole(u: f64, v: f64) -> f64 {
+    let side = std.f64.abs(u)
+    // The sockets hang down a little at the outer side.
+    let lean = v - 0.10 - (side - 0.34) * 0.28
+    let eye = std.f64.hypot((side - 0.34) / 0.245, lean / 0.215)
+    let nose = std.f64.hypot((side - 0.055 - (v - 0.42) * 0.22) / 0.07, (v - 0.44) / 0.145)
+    std.f64.max(0.0, 2.0 - std.f64.min(eye, nose))
+}
+
+priv fn Splash.skull(mut s: Splash, cx: i64, cy: i64, r: i64) {
     let size = r.to_f64()
-    // Craters as x, y and size, each in hundredths of the moon.
-    let craters: [f64; 27] = [
-        -30.0, -26.0, 17.0, 34.0, -30.0, 7.0, 10.0, -62.0, 8.0, -62.0, -8.0, 7.0, -48.0, -58.0, 6.0, 46.0, 4.0, 9.0, 4.0, -8.0, 5.0, 26.0, -70.0, 5.0, 66.0, -24.0, 6.0
-    ]
     for j in 0..r * 2 + 1 {
         for i in 0..r * 2 + 1 {
             let u = (i - r).to_f64() / size
             let v = (j - r).to_f64() / size
-            let d = u * u + v * v
-            if d > 1.0 { continue }
-            // A ball lit from the upper left, with darker seas.
-            let light = 0.30 - u * 0.48 - v * 0.42 + std.f64.sqrt(1.0 - d) * 0.28
-            light -= std.f64.max(0.0, std.f64.sin(u * 5.0 + 1.0) * std.f64.cos(v * 4.3 - 0.6) - 0.25) * 0.42
-            light += (grit(i, j) - 0.5) * 0.16
-            for c in 0..9 {
-                let dx = u - craters[c * 3] / 100.0
-                let dy = v - craters[c * 3 + 1] / 100.0
-                let near = std.f64.hypot(dx, dy) / (craters[c * 3 + 2] / 100.0)
-                if near < 0.75 { light += (dx + dy) / (craters[c * 3 + 2] / 100.0) * 0.45 - 0.22 } else if near < 1.0 { light += 0.42 } else if c == 0 && near < 1.7 { light += (1.7 - near) * 0.5 }
+            let high = skull_height(u, v)
+            if high < 0.0 { continue }
+            // Lit from the upper left, by how steep the bone is.
+            let step = 0.03
+            let across = std.f64.max(skull_height(u + step, v), 0.0) - std.f64.max(skull_height(u - step, v), 0.0)
+            let down = std.f64.max(skull_height(u, v + step), 0.0) - std.f64.max(skull_height(u, v - step), 0.0)
+            let light = 0.52 + std.f64.clamp(across * 3.4 + down * 2.6, -0.44, 0.45)
+            // The temples are hollow.
+            light -= std.f64.max(0.0, 0.34 - std.f64.hypot(std.f64.abs(u) - 0.74, (v + 0.08) * 0.8)) * 1.3
+            light += (grit(i, j) - 0.5) * 0.14
+            // Teeth: round ones side by side, with dark gaps.
+            if v > 0.66 && std.f64.abs(u) < 0.36 {
+                let tooth = std.f64.abs(std.f64.sin(u * 25.0))
+                light = if tooth < 0.3 || v < 0.69 { 0.05 } else { light * 0.5 + tooth * 0.45 }
             }
+            let hole = skull_hole(u, v)
+            if hole > 1.0 { light = 0.20 - (hole - 1.0) * 0.5 + (u + v) * 0.12 } else if hole > 0.82 { light += (hole - 0.82) * 1.8 }
+            s.still.dot(cx - r + i, cy - r + j, NIGHT)
             s.still.dither_even(cx - r + i, cy - r + j, 1, 1, SOOT, light * 2.2)
             s.still.dither_even(cx - r + i, cy - r + j, 1, 1, ASH, light * 1.5 - 0.35)
             s.still.dither_even(cx - r + i, cy - r + j, 1, 1, BONE, light * 1.35 - 0.62)
         }
     }
+    // A crack down the forehead.
+    let crack: [(i64, i64); 7] = [(30, -90), (26, -78), (33, -70), (25, -58), (30, -50), (22, -40), (24, -33)]
+    for k in 1..7 {
+        let (x0, y0) = crack[k - 1]
+        let (x1, y1) = crack[k]
+        s.still.stroke((cx + x0).to_f64(), (cy + y0).to_f64(), (cx + x1).to_f64(), (cy + y1).to_f64(), NIGHT)
+        s.still.stroke((cx + x0 + 1).to_f64(), (cy + y0).to_f64(), (cx + x1 + 1).to_f64(), (cy + y1).to_f64(), SOOT)
+    }
+    s.still.stroke((cx + 33).to_f64(), (cy - 70).to_f64(), (cx + 42).to_f64(), (cy - 62).to_f64(), NIGHT)
+    s.still.stroke((cx + 25).to_f64(), (cy - 58).to_f64(), (cx + 16).to_f64(), (cy - 52).to_f64(), NIGHT)
 }
 
 pub fn Splash.new(w: i64, h: i64) -> Splash {
@@ -195,10 +231,10 @@ pub fn Splash.new(w: i64, h: i64) -> Splash {
         s.still.dot(x, y, if k % 4 == 0 { ASH } else { SOOT })
         if k % 9 == 0 { s.still.dot(x + 1, y + 1, BONE) }
     }
-    s.moon(cx, top + 104, 92)
-    // The mark on the largest crater, and two notes.
-    let ax = cx - 28
-    let ay = top + 80
+    s.skull(cx, top + 82, 96)
+    // The mark in one eye, and what it is.
+    let ax = cx - 33
+    let ay = top + 91
     for a in 0..80 {
         let t = a.to_f64() * std.f64.TAU / 80.0
         s.still.box(round(ax.to_f64() + std.f64.cos(t) * 13.0), round(ay.to_f64() + std.f64.sin(t) * 13.0), 2, 2, BLOOD)
@@ -210,12 +246,8 @@ pub fn Splash.new(w: i64, h: i64) -> Splash {
     }
     s.still.disc(ax, ay, 2, BLOOD)
     s.still.stroke((ax - 10).to_f64(), (ay - 10).to_f64(), (ax - 34).to_f64(), (ay - 34).to_f64(), BLOOD)
-    s.still.box(cx - 130, ay - 34, 69, 1, BLOOD)
+    s.still.box(cx - 130, ay - 34, 64, 1, BLOOD)
     s.still.text("MANTICORE", cx - 206, ay - 38, BLOOD, 2)
-    s.still.disc(cx + 42, top + 108, 2, BONE)
-    s.still.stroke((cx + 42).to_f64(), (top + 108).to_f64(), (cx + 70).to_f64(), (top + 80).to_f64(), ASH)
-    s.still.box(cx + 70, top + 80, 50, 1, ASH)
-    s.still.text("TAPE LOOPS", cx + 126, top + 76, ASH, 2)
 
     // The name.
     let name = "PUREBLOOD"
@@ -240,7 +272,7 @@ pub fn Splash.draw(mut s: Splash, mut p: Picture, step: i64) {
     if s.baked { return }
     let w = p.w
     let day = step + 1
-    // A black edge first, so that the name stands out against the moon.
+    // A black edge first, so that the name stands out against the skull.
     for y in 1..p.h - 1 {
         for x in 1..w - 1 {
             let n = (y * w + x).to_u64()
