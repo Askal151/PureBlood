@@ -1084,3 +1084,31 @@ test "a cable lies on top of a box that is put on it" {
     }
     assert over > 10
 }
+
+test "the speaker in the bar mutes everything softly, and opens again" {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.draw(DESK_W, DESK_H)
+    let before = a.patch_text()
+    let s = Sound.new(44100.0)
+    for on in [true, false] {
+        a.out.clear()
+        a.mouse_down((DESK_W - 265).to_f64(), (DESK_H - 6).to_f64(), false)
+        a.mouse_up()
+        assert a.muted == on && a.patch_text() == before
+        for m in a.out { if m.name == "|" { assert s.take(std.bytes.of_str(m.name), m.value) } }
+        let last: f32 = if on { 1.0 } else { 0.0 }
+        for _ in 0..5 {
+            let out: Vec<f32> = Vec.filled(128, 1.0)
+            s.finish(mut out)
+            // No step is large enough to click.
+            for i in 0..64 {
+                assert std.f32.abs(out[i * 2] - last) < 0.005 && out[i * 2] == out[i * 2 + 1]
+                last = out[i * 2]
+            }
+        }
+        assert last == (if on { 0.0 } else { 1.0 })
+    }
+}

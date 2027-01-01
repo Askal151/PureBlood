@@ -70,7 +70,7 @@ A `.manticore` file remembers each slot and its cut. The sounds themselves are W
 
 ### The library
 
-`L` in the soundbank, or its button LIBRARY, opens the library: folders full of sounds, in groups, with a text about each instrument and who recorded it. Click a sound to hear it, choose a slot, and put it there. The arrow keys work too.
+LIBRARY at the bottom of the desk, or `L` in the soundbank, opens the library: folders full of sounds, in groups, with a text about each instrument and who recorded it. Click a sound to hear it, choose a slot, and put it there. The arrow keys work too.
 
 Every folder in `Music/Manticore/Library` is a part of it. The folders inside become groups and instruments. To tell more about them, put a file `library.txt` in the folder:
 
@@ -111,10 +111,11 @@ Paths begin at that folder, and every line is one paragraph. Manticore turns the
 | KALIMBA | A thumb piano with a pickup and a preamp: pluck the tines, or drag across them |
 | SEQUENCER | Four rows of eight steps that play the soundbank, with swing, and tuning and level for each row |
 | FAMIKLON | A game console with an open cartridge and a small television. Clip a wire to its contacts, and a cable or a knob bends picture, music and program |
+| TALEMPONG | Twelve bronze gongs in two wooden racks, as the Minangkabau of West Sumatra play them sitting. Click a gong or drag across. It plays recordings by Living Sonic Lab from the library, and makes its gongs from waves if they aren't there |
 | STICKER, JNB, BENGAWAN | Merchandise, no sound: drop a sticker on a box and it moves with the box. Press `I` to read about the scene behind it |
 | AMP | The speakers |
 
-Most boxes are small Pure Data patches, made when the box is put on the desk. The NEO's chip, FOG, LOOPER, SEQUENCER and FAMIKLON compute their sound in Blood. Press `I` over a box to read about it. There are three pages:
+Most boxes are small Pure Data patches, made when the box is put on the desk. The NEO's chip, FOG, LOOPER, SEQUENCER, TALEMPONG and FAMIKLON compute their sound in Blood. Press `I` over a box to read about it. There are three pages:
 
 - **About**: what kind of instrument it is, where it comes from, how people play it on stage, something to try, and a few words to know.
 - **How it works**: the way of the sound in four pictures, and what the knobs do, in plain words.

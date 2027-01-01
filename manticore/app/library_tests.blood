@@ -175,3 +175,21 @@ test "large and small letters have their own widths" {
     assert words_width("iii") == 5 && words_width("") == 0 && words_width("MW") == 11
     assert fitting("Kolintang", 1000) == "Kolintang" && words_width(fitting("Kolintang", 20)) <= 20
 }
+
+test "the button in the bar opens the library, and closing it goes back to the desk" {
+    let a = ready()
+    let _ = a.draw(DESK_W, DESK_H)
+    let x = (DESK_W - 240).to_f64()
+    let y = (DESK_H - 6).to_f64()
+    a.mouse_move(x, y, false)
+    a.mouse_down(x, y, false)
+    a.mouse_up()
+    assert a.browsing && a.banking && a.library.wanted && a.wants is .None
+    let _ = a.key(27, true)
+    assert !a.browsing && !a.banking
+    // From the bank it still goes back to the bank.
+    a.act(.Bank)
+    a.open_library()
+    let _ = a.key(27, true)
+    assert !a.browsing && a.banking
+}

@@ -1,0 +1,272 @@
+/// Talempong duduak, as the Minangkabau of West Sumatra play it: small bronze gongs that lie in a low wooden rack, the rea. Two racks of a
+/// canang make one rising scale here. Each gong plays its own recording by Living Sonic Lab, from the library. Where that isn't there,
+/// Manticore makes a gong from waves.
+namespace manticore
+
+pub const GONGS: u64 = 12
+/// How many gongs are in one rack.
+priv const IN_ROW: u64 = 6
+priv const GONG_R: i64 = 19
+/// How much room a gong has. They lie so close that nothing but a thin bar is between them.
+priv const CELL: i64 = 41
+/// The size of both racks together, which share the board in the middle, and how thick the boards are.
+pub const RACK_W: i64 = 252
+priv const RACK_H: i64 = 94
+priv const BOARD_H: i64 = 4
+
+/// The middle of a gong. The low ones are in the rack that is nearer to the player.
+pub fn gong_x(i: u64) -> i64 { 23 + (i % IN_ROW).to_i64() * CELL }
+
+pub fn gong_y(i: u64) -> i64 { if i < IN_ROW { 69 } else { 24 } }
+
+/// The gong at a place in the box. Its corners count too, so that it is easy to hit.
+pub fn gong_at(u: i64, v: i64) -> Option<u64> {
+    for i in 0..GONGS {
+        let x = u - gong_x(i)
+        let y = v - gong_y(i)
+        if x >= -20 && x <= 20 && y >= -20 && y <= 20 { return .Some(i) }
+    }
+    .None
+}
+
+/// How strong a hit is: full on the boss in the middle, and weak at the rim.
+pub fn gong_force(i: u64, u: i64, v: i64) -> f64 { std.f64.clamp(1.1 - std.f64.hypot((u - gong_x(i)).to_f64(), (v - gong_y(i)).to_f64()) * 0.042, 0.3, 1.0) }
+
+/// The step of the scale that is painted on it, from 1 to 7.
+priv fn gong_number(i: u64) -> u64 { i % 7 + 1 }
+
+pub fn gong_name(i: u64) -> str {
+    let names: [str; 7] = ["DO", "RE", "MI", "FA", "SOL", "LA", "SI"]
+    "${names[i % 7]}${if i >= 7 { ", HIGH" } else { "" }}"
+}
+
+/// Its recording in the library.
+pub fn gong_source(i: u64) -> str {
+    let names: [str; 7] = ["do", "re", "mi", "fa", "sol", "la", "si"]
+    "lib SonicLab/IDSB_DUDUAK/CANANG_${if i < IN_ROW { "BAWAH" } else { "ATAS" }}/AUDIO/${names[i % 7]}-${i / 7 + 1}.wav"
+}
+
+/// A gong from waves, at the pitch that the recorded one has.
+pub fn gong_sound(i: u64) -> Vec<f32> {
+    let pitches: [f64; 12] = [265.0, 303.0, 328.0, 354.0, 393.0, 458.0, 501.0, 538.0, 594.0, 656.0, 722.0, 786.0]
+    let parts: [f64; 5] = [1.0, 2.01, 2.83, 4.16, 5.43]
+    let loud: [f64; 5] = [1.0, 0.45, 0.3, 0.2, 0.12]
+    let fades: [f64; 5] = [2.2, 3.6, 6.0, 11.0, 20.0]
+    let out: Vec<f32> = []
+    for k in ZERO..RATE * 2 {
+        let t = k.to_f64() / RATE.to_f64()
+        let x = 0.0
+        for q in 0..5 { x += std.f64.sin(t * pitches[i] * parts[q] * 2.0 * std.f64.PI) * std.f64.exp(0.0 - t * fades[q]) * loud[q] }
+        out.push((x * 0.4).to_f32())
+    }
+    out
+}
+
+// ---- the recordings ----
+
+/// What is known about the sound of a gong.
+@derive(Copy, Eq)
+pub enum Cast { Unknown, Asked, Recorded, Made }
+
+/// Asks for the recordings, once. With `again`, only for those that weren't there the last time.
+pub fn Bank.ask_gongs(mut b: Bank, again: bool = false) {
+    for i in 0..GONGS {
+        if b.casts[i] != (if again { Cast.Made } else { Cast.Unknown }) { continue }
+        if !again { b.casts[i] = .Asked }
+        b.ask(gong_source(i))
+    }
+}
+
+/// The host read a file, or couldn't, and then there are no samples. Maybe it was for a gong.
+pub fn Bank.take_gong(mut b: Bank, source: str, samples: [f32]) {
+    for i in 0..GONGS {
+        if b.casts[i] is .Unknown | .Recorded || source != gong_source(i) { continue }
+        if samples.is_empty() {
+            if b.casts[i] is .Made { continue }
+            b.gongs[i] = one_shot(gong_sound(i), 0, RATE * 2)
+            b.casts[i] = .Made
+        } else {
+            b.gongs[i] = one_shot(samples, 0, samples.len().to_i64())
+            b.casts[i] = .Recorded
+        }
+        b.due.retain { k => k != SOUNDS + i }
+        b.due.push(SOUNDS + i)
+    }
+}
+
+// ---- on the audio thread ----
+
+/// Strikes the gongs of one box.
+pub struct Rack {
+    pub serial: u64
+    /// Which of the chips' places it uses, for its input of Pure Data.
+    pub place: u64
+    priv speed: f64
+    /// How much is left of a tone after one sample.
+    priv keep: f32
+    /// How hard each gong is hit in the next block, or 0.
+    priv hits: [f32; 12]
+}
+
+pub fn Rack.new(serial: u64, place: u64) -> Rack { Rack { serial, place, speed: 1.0, keep: 1.0, hits: [0.0; 12] } }
+
+/// A setting by its letter: `a` to `l` hit a gong, `t` is how fast the sounds play, and `r` how much is left after a sample. Answers false if
+/// there is none of that name.
+pub fn Rack.set(mut r: Rack, letter: u8, value: f32) -> bool {
+    if letter >= 'a' && letter <= 'l' {
+        r.hits[(letter - 'a').to_u64()] = std.f32.clamp(value, 0.0, 1.0)
+        return true
+    }
+    match letter {
+        't' => { r.speed = std.f64.clamp(value.to_f64(), 0.1, 8.0) }
+        'r' => { r.keep = std.f32.clamp(value, 0.0, 1.0) }
+        _ => return false
+    }
+    true
+}
+
+/// Plays a block.
+pub fn Rack.play(mut r: Rack, mut bank: Sampler, mut line: [f32]) {
+    for i in 0..line.len() { line[i] = 0.0 }
+    for i in 0..GONGS {
+        if r.hits[i] == 0.0 { continue }
+        bank.strike(r.serial, i, SOUNDS + i, r.hits[i], r.speed, 0, r.keep)
+        r.hits[i] = 0.0
+    }
+    bank.play(r.serial, mut line)
+}
+
+// ---- the picture ----
+
+/// Old bronze, dark to light.
+priv const BRONZE: [u32; 5] = [0xff33291a, 0xff655730, 0xff938548, 0xffc2b268, 0xfff1e6ac]
+priv const BEHIND: u32 = 0xff1e1012
+
+/// A gong in its part of the rack. It moves down by `way`, and shines with `glow`.
+priv fn draw_gong(mut p: Picture, i: u64, way: i64, glow: f64) {
+    let x = gong_x(i)
+    let y = gong_y(i)
+    p.box(x - 19, y - 20, 40, 41, BEHIND)
+    let more: i64 = if glow > 0.25 { 1 } else { 0 }
+    for v in ZERO - GONG_R..GONG_R + 1 { for u in ZERO - GONG_R..GONG_R + 1 {
+        let far = u * u + v * v
+        if far > 372 { continue }
+        // Flat areas with hard edges: an outline, a bright and a dark rim, the face, a groove, and the boss. Light comes from the upper left.
+        let side = u * 3 + v * 4
+        let tone: i64 = if far > 324 { -1 } else if far > 240 { if side < -34 { 4 } else if side < 24 { 3 } else if side < 58 { 2 } else { 1 } } else if far > 196 { if side < -10 { 1 } else { 3 } } else if far > 72 { if side < -38 { 3 } else if side < 40 { 2 } else { 1 } } else if far > 42 { if side < 12 { 0 } else { 1 } } else if side < -12 { 4 } else if side < 10 { 3 } else { 2 }
+        p.dot(x + u, y + v + way, if tone < 0 { INK } else { BRONZE[std.num.min(tone + more, 4).to_u64()] })
+    } }
+    p.box(x - 3, y - 4 + way, 2, 2, WHITE)
+    p.box(x - 11, y - 14 + way, 3, 1, WHITE)
+    p.box(x - 13, y - 13 + way, 2, 1, WHITE)
+    // A few marks of the hammer, in other places on each.
+    for k in ZERO..3 {
+        let turn = (grit(i.to_i64() * 7 + k, 951) + k.to_f64()) * 1.05 + 2.6
+        p.box(x + round(cos(turn) * 11.5), y + round(sin(turn) * 11.5) + way, 2, 1, BRONZE[1])
+    }
+    // The number of the scale, in red paint. A dot beside it means the next octave.
+    p.text("${gong_number(i)}", x - 2, y + 7 + way, 0xffb8161a, 2)
+    if i >= 7 { p.box(x + 6, y + 8 + way, 2, 2, 0xffb8161a) }
+}
+
+/// The wood of both racks, with a bar between each two gongs.
+priv fn draw_racks(mut p: Picture) {
+    let s = skin(TALEMPONG)
+    p.box(0, 0, RACK_W, RACK_H, INK)
+    p.box(1, 1, RACK_W - 2, RACK_H - 2, s[2])
+    for row in ZERO..3 {
+        let y = row * (CELL + BOARD_H)
+        p.box(1, y + (if row == 0 { 1 } else { 0 }), RACK_W - 2, 1, s[4])
+        p.box(1, y + BOARD_H - 1 - (if row == 2 { 1 } else { 0 }), RACK_W - 2, 1, s[1])
+        // Long strokes of grain.
+        for k in ZERO..9 { p.box(6 + k * 27 + (grit(k, row + 960) * 14.0).to_i64(), y + 1 + (k + row) % 2, 9, 1, if k % 3 == 0 { s[3] } else { s[1] }) }
+    }
+    p.box(1, 1, 1, RACK_H - 2, s[4])
+    p.box(RACK_W - 2, 1, 1, RACK_H - 2, s[1])
+    for row in ZERO..2 { for k in ZERO..IN_ROW.to_i64() {
+        let x = 3 + k * CELL
+        let y = BOARD_H + row * (CELL + BOARD_H)
+        p.box(x + 1, y, CELL - 1, CELL, BEHIND)
+        if k > 0 { p.box(x, y, 1, CELL, s[3]) }
+    } }
+}
+
+priv fn draw_stick(mut p: Picture, x0: f64, y0: f64, x1: f64, y1: f64, dark: bool) {
+    for k in ZERO..5 { p.stroke(x0, y0 + k.to_f64(), x1, y1 + k.to_f64(), if dark || k == 0 || k == 4 { INK } else if k == 1 { 0xfff0cf94 } else if k == 2 { 0xffc99a5c } else { 0xff8a5f34 }) }
+}
+
+/// The two sticks beside the racks.
+priv fn draw_sticks(mut p: Picture, x: i64, y: i64, dark: bool) {
+    let i = x.to_f64()
+    let j = y.to_f64()
+    draw_stick(mut p, i + 4.0, j + 123.0, i + 112.0, j + 102.0, dark)
+    draw_stick(mut p, i + 8.0, j + 103.0, i + 114.0, j + 122.0, dark)
+    // Thread is wound round the ends that hit.
+    for q in [Spot { x: x + 110, y: y + 101 }, Spot { x: x + 112, y: y + 120 }] {
+        p.soft(q.x - 1, q.y - 1, 9, 8, INK)
+        if dark { continue }
+        for k in ZERO..7 { p.box(q.x + k, q.y, 1, 6, if k % 2 == 0 { CREAM } else { RED }) }
+        p.box(q.x, q.y + 5, 7, 1, 0xff7d2b25)
+    }
+}
+
+priv fn still_talempong(mut p: Picture, n: Node) {
+    draw_racks(mut p)
+    for i in 0..GONGS { draw_gong(mut p, i, 0, 0.0) }
+    draw_sticks(mut p, 0, 0, false)
+    // A contact microphone on the wood, and its preamp.
+    p.soft(130, 98, 122, 34, INK)
+    p.box(131, 99, 120, 32, STEEL)
+    p.box(131, 99, 120, 1, STEEL1)
+    p.box(131, 130, 120, 1, SHADE)
+    p.box(137, 94, 1, 6, INK)
+    p.box(138, 94, 2, 6, RED)
+    p.disc(139, 92, 3, INK)
+    p.disc(139, 92, 2, GOLD)
+    p.dot(138, 91, WHITE)
+    for k in n.knobs { p.centered(k.label, k.x + 1, k.y + 11, CREAM) }
+    p.centered("OUT", 240, 121, CREAM)
+    jack(mut p, 239, 110)
+}
+
+priv fn moving_talempong(mut p: Picture, n: Node, step: i64) {
+    for i in 0..GONGS {
+        let swing = n.dots[i]
+        if swing < 0.05 { continue }
+        let way: i64 = if swing > 0.3 && (step + i.to_i64()) % 2 == 0 { 1 } else { 0 }
+        draw_gong(mut p, i, way, swing)
+    }
+}
+
+/// The racks, the preamp and the sticks each have their own.
+priv fn shade_talempong(mut p: Picture, x: i64, y: i64) {
+    let parts: [(i64, i64, i64, i64); 2] = [(0, 0, RACK_W, RACK_H), (130, 98, 122, 34)]
+    for q in parts {
+        let (u, v, w, h) = q
+        p.dither_even(x + u + w, y + v + 5, 4, h, INK, 0.5)
+        p.dither_even(x + u + 4, y + v + h, w, 5, INK, 0.5)
+        p.box(x + u + 2, y + v + 3, w, h, INK)
+    }
+    draw_sticks(mut p, x + 2, y + 2, true)
+}
+
+/// Around its middle, for the tool tray.
+priv fn icon_talempong(mut p: Picture, x: i64, y: i64) {
+    let s = skin(TALEMPONG)
+    for row in ZERO..2 {
+        let top = y - 14 + row * 15
+        p.box(x - 17, top, 36, 14, INK)
+        p.box(x - 18, top - 1, 36, 14, INK)
+        p.box(x - 17, top, 34, 12, s[2])
+        p.box(x - 17, top, 34, 1, s[4])
+        for k in ZERO..3 {
+            let c = x - 12 + k * 11
+            p.box(c - 4, top + 1, 10, 10, BEHIND)
+            p.disc(c, top + 6, 4, BRONZE[2])
+            p.box(c - 2, top + 2, 4, 1, BRONZE[4])
+            p.box(c - 2, top + 10, 5, 1, BRONZE[0])
+            p.box(c - 1, top + 5, 3, 3, BRONZE[1])
+            p.box(c - 1, top + 5, 2, 2, BRONZE[4])
+        }
+    }
+}

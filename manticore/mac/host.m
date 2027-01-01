@@ -51,6 +51,8 @@ static atomic_bool loop_on, loop_once;
 // A loop on its way to a tape. The main thread fills it in while `size` is 0, and the audio thread sets that again at the end.
 static struct { float *samples; uint64_t serial, at; atomic_ullong size; atomic_bool done; } load;
 #define PIECE 8192
+// Loads from this number on are sounds of the bank, as in bank.blood.
+#define BANKED 1000000000
 // See SETTLE in host.blood.
 #define SETTLE 40
 
@@ -113,7 +115,8 @@ static void run_block(float *out) {
 
     static int settled;
     if (!loading) settled = 0;
-    else if (++settled > SETTLE) {
+    // Only a tape has to settle first. A sound of the bank can come at once.
+    else if (++settled > SETTLE || load.serial >= BANKED) {
         uint64_t n = MIN(PIECE, loading - load.at);
         if (mtc_sound_fill(sound, load.serial, loading, load.at, load.samples + load.at, n)) load.at += n;
         // The box is gone, or never came.
@@ -122,6 +125,7 @@ static void run_block(float *out) {
     }
     if (!mtc_sound_tick(sound, in, BLOCK, out, BLOCK * 2)) { memset(out, 0, BLOCK * 2 * sizeof *out); failed++; }
     play_clip(out);
+    mtc_sound_finish(sound, out, BLOCK * 2);
 
     unsigned slot = atomic_load_explicit(&pictures_in, memory_order_relaxed);
     if (slot - atomic_load_explicit(&pictures_out, memory_order_acquire) < PICTURES) {

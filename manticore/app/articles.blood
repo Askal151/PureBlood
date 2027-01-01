@@ -21,6 +21,7 @@ pub fn article(kind: u64) -> Article {
         LOOPER => about_looper()
         KALIMBA => about_kalimba()
         STEPPER => about_stepper()
+        TALEMPONG => about_talempong()
         CONSOLE => about_console()
         STICKER => about_fest()
         JNB => about_jogja()
@@ -447,6 +448,30 @@ priv fn about_kalimba() -> Article {
         again: .None
         like: "A ruler on the edge of a table. Hold it down, flick the end, and it hums. Pull it in, and the hum goes up."
         controls: [dial(0, "All tines higher or lower together"), dial(1, "How long a tine rings"), dial(2, "How much the bottle caps rattle"), dial(3, "From a clean preamp to a dirty one"), dial(4, "How loud it is"), push_on("The tines", "Click one, or drag across. Tips are louder")]
+    }
+}
+
+priv fn about_talempong() -> Article {
+    Article {
+        short: "A row of small bronze gongs in a low rack, played sitting on a mat, in West Sumatra."
+        facts: [fact("Family", "Gong chime, like the bonang of Java"), fact("Home", "The Minangkabau of West Sumatra"), fact("People", "The women of Unggan, like Siti Aisah and Asnamawarti"), fact("Hear it", "Talempong Unggan, on Aural Archipelago, 2016")]
+        parts: [
+            fact("What it is", "Talempong is the gong, the group that plays it, and the music. Each gong is as wide as a hand, hollow below, with a boss in the middle for the stick. Duduak means sitting: the gongs lie in a rack called rea, and one or two players carry a whole melody.")
+            fact("Where it comes from", "In talempong pacik, people hold one or two gongs each and walk. Three of them weave one tune. The seated kind is mostly women's music, learned from mothers and grandmothers. Around 1970, teachers in Padang Panjang tuned large sets like a piano and made an orchestra.")
+            fact("On stage", "It belongs to weddings, work in the fields and the rice harvest, with drums and a big gong. Tunes go round in circles and change a little each time. That is also how much noise and drone music works.")
+            fact("Try this", "Drag along the near rack, then along the far one. Now turn RING down and hit one gong fast: it becomes a drum. Then plug it into the LOOPER and be three players.")
+        ]
+        words: [fact("Rea", "The low wooden rack"), fact("Canang", "A set that answers the melody"), fact("Boss", "The raised middle, where you hit")]
+        also: [KALIMBA, LOOPER, FOG]
+        cards: [
+            card("Stick", .Clock, "A short knock of wood on the boss.")
+            card("Gong", .Ring, "The bronze swings in many ways at once. That is why it shimmers.")
+            card("Hand", .Pluck, "It rings until it is tired, or until a hand damps it.")
+            card("Recording", .Hiss, "Each gong here is a real one, recorded by Living Sonic Lab in Yogyakarta.")
+        ]
+        again: .None
+        like: "A row of pot lids of different sizes, hung so that they can ring. Hit the knob and not the edge, and each has a note."
+        controls: [dial(0, "All gongs higher or lower together"), dial(1, "How soon a hand damps them. All the way up, they ring free"), dial(2, "From soft sticks to hard ones"), dial(3, "How loud it is"), push_on("The gongs", "Click one, or drag across. Loudest in the middle")]
     }
 }
 

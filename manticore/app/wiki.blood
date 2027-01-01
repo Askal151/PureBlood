@@ -259,7 +259,10 @@ priv fn draw_plate(mut p: Picture, kind: u64, y: i64, h: i64, ox: i64, oy: i64) 
     let middle = h.to_f64() / 2.0
     p.dither(10, y + 2, LEFT_W - 4, h - 4, PLAQUE_GLOW, { u, v => 1.0 - ((u - 106.0) * (u - 106.0) * 0.6 + (v - middle) * (v - middle)) / 7800.0 })
     let n = make_node(kind)
-    let x = 8 + (LEFT_W - n.w) / 2
+    // A box that is wider than the plaque goes on beyond its right edge, as in a photo.
+    let wide = n.w + 8 > LEFT_W
+    let x = if wide { 18 } else { 8 + (LEFT_W - n.w) / 2 }
+    if wide { p.clip(8, y, LEFT_W, h) }
     let top = y + (h - n.h) / 2
     p.move_to(ox + x - n.x, oy + top - n.y)
     draw_shadow(mut p, n)
@@ -268,6 +271,7 @@ priv fn draw_plate(mut p: Picture, kind: u64, y: i64, h: i64, ox: i64, oy: i64) 
     if kind == KEYS { draw_piano(mut p, n, make_piano()) }
     if kind == STEPPER { draw_lanes(mut p, n, Bank.new(), .None) }
     if kind == NEO { draw_display(mut p, n, .None, Vec.filled(60, 0.0f64), 0) }
+    if wide { p.unclip() }
     p.move_to(ox, oy)
 }
 

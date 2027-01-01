@@ -329,6 +329,7 @@ pub fn explain(q: Item) -> str {
         "Nes.step" => "Blood: one instruction of the 6502 processor, and three dots of the picture for each of its cycles"
         "NesSound.run" => "Blood: two square waves, a triangle, noise and recorded sound"
         "Stepper.play" => "Blood: counts the steps, to the sample"
+        "Rack.play" => "Blood: takes the hits of this moment, each with its gong and how hard it was"
         "Sampler.strike" => "Blood: starts a sound of the bank, and ends the one before"
         "Sampler.play" => "Blood: reads the sounds at the speed of the TUNE knobs, and adds them up"
         "blur" => "Blood: smears sound over 30 ms without changing its colour"

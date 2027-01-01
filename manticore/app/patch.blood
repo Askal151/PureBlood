@@ -522,6 +522,27 @@ priv fn Patch.stepper(mut p: Patch, channel: u64) {
     p.links.push(Wire { from: read, to: wet, inlet: 0, outlet: 0 })
 }
 
+/// The gongs of a talempong. Their sounds are recordings, which Blood plays.
+priv fn Patch.talempong(mut p: Patch, channel: u64) {
+    p.stage("TONE", 3, 0, "Takes the sound over from Blood. lop~ takes away what is higher than the knob, as softer sticks would do.")
+    let tone = p.glide("tone")
+    let wet = p.obj("adc~ $channel")
+    let soft = p.obj("lop~", [wet], [tone])
+    p.stage("VOLUME", 4, 0, "Sets how loud the whole rack is.")
+    let line = p.scale([soft], "level")
+    p.stage("OUT", 5, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
+    p.output(line)
+    p.stage("HIT", 0, 0, "You click a gong, or drag across. In the middle, on the boss, a hit is strongest.", GONGS)
+    let hit = p.native("Rack.play", [])
+    p.stage("GONG", 1, 0, "The sound of that gong starts again from its beginning, and the one before fades out in 3 ms.", GONGS)
+    let start = p.native("Sampler.strike", [hit])
+    p.stage("RECORDING", 2, 0, "Twelve gongs of a canang, recorded by Living Sonic Lab at ISI Yogyakarta. TUNE plays them faster or slower, and RING is a hand that damps them.")
+    p.stages[p.stage].knobs.push(0)
+    p.stages[p.stage].knobs.push(1)
+    let read = p.native("Sampler.play", [start])
+    p.links.push(Wire { from: read, to: wet, inlet: 0, outlet: 0 })
+}
+
 /// A musical Tesla coil. It makes no tone by itself: each spark heats the air for a moment, and that is a click. As many
 /// clicks in a second as a note has waves sound like that note.
 priv fn Patch.tesla(mut p: Patch) {
@@ -847,6 +868,7 @@ pub fn make_patch(kind: u64, serial: u64, channel: u64 = 1, frames: u64 = 0) -> 
         CONSOLE => p.console(channel)
         STEPPER => p.stepper(channel)
         KALIMBA => p.kalimba()
+        TALEMPONG => p.talempong(channel)
         // A sticker has no sound, and so no steps.
         STICKER | JNB | BENGAWAN => {}
         NEO => {

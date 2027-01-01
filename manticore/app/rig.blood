@@ -31,18 +31,20 @@ pub const KALIMBA: u64 = 16
 pub const STEPPER: u64 = 17
 /// A game console with an open cartridge, and a small television. Its chips are in `nes.blood`.
 pub const CONSOLE: u64 = 18
+/// Small bronze gongs in two wooden racks, from West Sumatra. It is in `talempong.blood`.
+pub const TALEMPONG: u64 = 19
 /// How many kinds make or change sound. They come first.
-pub const DEVICES: u64 = 19
+pub const DEVICES: u64 = 20
 // The rest are stickers. They make no sound, and stick to the box that they're dropped on.
-pub const STICKER: u64 = 19
+pub const STICKER: u64 = 20
 /// Of the Jogja Noise Bombing festival.
-pub const JNB: u64 = 20
+pub const JNB: u64 = 21
 /// Of the Bengawan Noise Syndicate.
-pub const BENGAWAN: u64 = 21
-pub const KINDS: u64 = 22
+pub const BENGAWAN: u64 = 22
+pub const KINDS: u64 = 23
 
 @derive(Copy, Eq)
-pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Console, Sticker }
+pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Console, Talempong, Sticker }
 
 /// A rotary knob, or a fader if `travel` isn't 0. A fader's place is the top of its slot.
 pub struct Knob {
@@ -146,7 +148,7 @@ pub struct Node {
     pub next: Vec<f32>
     /// The last steps of a Benjolin, from -1 to 1, or how loud the sound in a FOG's memory is, from 0 to 1.
     pub steps: Vec<f64>
-    /// How far back each grain of a FOG is, or how loud its pitches are, or how far each tine of a kalimba swings, from 0 to 1.
+    /// How far back each grain of a FOG is, or how loud its pitches are, or how far each tine of a kalimba or gong of a talempong swings, from 0 to 1.
     pub dots: Vec<f64>
     pub reel: Reel
     /// The rows of a step sequencer, and the step that is heard, or -1.
@@ -368,6 +370,12 @@ pub fn make_node(kind: u64) -> Node {
             for i in 0..4 { n.knobs.push(knob(names[i], 46 + i.to_i64() * 29, 130, values[i])) }
             n.dots = Vec.filled(TINES, 0.0)
             n.output = .Some(Spot { x: 143, y: 104 })
+            n
+        }
+        TALEMPONG => {
+            let n = node(kind, "TALEMPONG", .Talempong, RACK_W, 132, [knob("TUNE", 146, 110, 0.0, -12.0, 12.0), knob("RING", 170, 110, 1.0), knob("TONE", 194, 110, 1.0), knob("VOL", 218, 110, 0.7)])
+            n.dots = Vec.filled(GONGS, 0.0)
+            n.output = .Some(Spot { x: 239, y: 110 })
             n
         }
         STEPPER => {
@@ -682,6 +690,13 @@ pub fn send_knob(mut out: Vec<Message>, n: Node, which: u64) {
             3 => put(mut out, name, "drive", curve(0.5, 12.0, v))
             _ => put(mut out, name, "level", v)
         }
+        .Talempong => match which {
+            0 => out.push(Message { name: "~t${n.serial}", value: std.f64.pow(2.0, round(v).to_f64() / 12.0).to_f32() })
+            // How much is left of a tone after one sample.
+            1 => out.push(Message { name: "~r${n.serial}", value: (if free_ring(v) { 1.0 } else { std.f64.exp(-1.0 / (44100.0 * gong_time(v))) }).to_f32() })
+            2 => put(mut out, name, "tone", curve(400.0, 16000.0, v))
+            _ => put(mut out, name, "level", v)
+        }
         .Sticker => {}
         .Amp => if which == 0 { put(mut out, name, "width", v * 0.8) } else { put(mut out, name, "level", v) }
     }
@@ -697,6 +712,11 @@ pub fn loop_speed(v: f64) -> f64 {
 
 /// How long a kalimba's tone takes to fall to a third, in seconds.
 pub fn ring_time(v: f64) -> f64 { curve(0.08, 2.5, v) }
+
+/// How long a gong takes to fall to a third while hands damp it, in seconds, and whether no hand does.
+pub fn gong_time(v: f64) -> f64 { curve(0.03, 1.2, v) }
+
+pub fn free_ring(v: f64) -> bool { v > 0.97 }
 
 /// How many sparks the Tesla coil makes in a second, and the pitch at which its parts ring.
 priv fn spark_rate(v: f64) -> f64 { curve(20.0, 2000.0, v) }
@@ -782,10 +802,11 @@ pub fn show_knob(n: Node, which: u64) -> str {
     if id == LOOPER && which == 2 { return "${if n.hold { "REVERSE " } else { "" }}${decimal(loop_speed(v), 2)}X" }
     if id == STEPPER && which == 8 { return "${round(v)} BPM" }
     if id == STEPPER && which == 9 { return if v < 0.005 { "STRAIGHT" } else { "${round(50.0 + v * 25.0)}% : ${round(50.0 - v * 25.0)}%" } }
-    if (id == KALIMBA && which == 0) || (id == STEPPER && which < 4) { return "${if v >= 0.5 { "+" } else if v < -0.5 { "-" } else { "" }}${round(std.f64.abs(v))} KEYS" }
+    if ((id == KALIMBA || id == TALEMPONG) && which == 0) || (id == STEPPER && which < 4) { return "${if v >= 0.5 { "+" } else if v < -0.5 { "-" } else { "" }}${round(std.f64.abs(v))} KEYS" }
     if id == KALIMBA && which == 1 { return "${decimal(ring_time(v), 2)} S" }
+    if id == TALEMPONG && which == 1 { return if free_ring(v) { "FREE" } else { "DAMPED AFTER ${decimal(gong_time(v), 2)} S" } }
     if id == TESLA && which == 0 && n.hold { return "NOT USED" }
-    let hz = if id == TESLA && which == 0 { spark_rate(v) } else if id == TESLA && which == 3 { spark_ring(v) } else if id == DRONE && which == 8 { curve(80.0, 12000.0, v) } else if id == DELAY && which == 2 { curve(400.0, 16000.0, v) } else if id == NEO && which == 0 { clock_rate(v) } else if id == KEYS && which == 0 { curve(250.0, 6000.0, v) } else if id == WARM && which == 1 { curve(500.0, 7000.0, v) } else if id == MIXER && which < 8 && which % 2 == 0 { curve(200.0, 16000.0, v) } else { 0.0 }
+    let hz = if id == TESLA && which == 0 { spark_rate(v) } else if id == TESLA && which == 3 { spark_ring(v) } else if id == DRONE && which == 8 { curve(80.0, 12000.0, v) } else if (id == DELAY || id == TALEMPONG) && which == 2 { curve(400.0, 16000.0, v) } else if id == NEO && which == 0 { clock_rate(v) } else if id == KEYS && which == 0 { curve(250.0, 6000.0, v) } else if id == WARM && which == 1 { curve(500.0, 7000.0, v) } else if id == MIXER && which < 8 && which % 2 == 0 { curve(200.0, 16000.0, v) } else { 0.0 }
     if hz >= 1000.0 { return "${decimal(hz / 1000.0, 1)} KHZ" }
     if hz > 0.0 { return "${round(hz)} HZ" }
     if n.model is .Walkman && which == 0 { return "${if v < 0.0 { "REVERSE " } else { "" }}${decimal(v, 2)}X" }

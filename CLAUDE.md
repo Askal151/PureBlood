@@ -94,6 +94,8 @@ The soundbank (`bank.blood`) is for every box that plays samples. Such a box kee
 
 A slot says where its sound comes from: `kit 3`, `wav NAME.wav` in our folder in Music, or `lib FOLDER/PATH` in the library there. Desk files and undo only have that and the cut. The host reads a file again when `Bank.wants` names it.
 
+The gongs (`talempong.blood`) use the same `Sampler`, in places after the sixteen slots, so the bank's screen and desk files don't know them. The box asks for its recordings in the library when it is on the desk, and makes gongs from waves if they aren't there.
+
 The console (`nes.blood`, `nes_sound.blood`) runs in the sound block, in `bent.blood`, because the cable bends it at every sample. Its pictures go from the audio thread to the window through a small queue in `mac/host.m`. Cartridge files go the other way with the loops for tapes, one byte in each number. `console.blood` has the cartridges and the game pad of the desk. An instruction can take longer than a sample, so the processor runs ahead and the sound follows: without that, each picture makes a click. Never commit a cartridge of somebody else.
 
 The library (`library.blood`) lies over the bank's screen. `read_library` in `mac/host.m` makes one text of all folders, from their `library.txt` or from the names of the files. The sound that is tried out sits in the cutter, so that cutting needs nothing more. `photo.blood` turns photos into pixel art when the host has read them. `library/SonicLab` is the work of Living Sonic Lab, without a stated licence; it is in Git because the owner of this project asked for it. Don't add other people's recordings, photos or texts without asking, and always give a `credit`.

@@ -37,6 +37,9 @@ pub struct Bank {
     /// Files that the host has to read.
     pub wants: Vec<str>
     priv known: Vec<Slot>
+    /// The sounds of the gongs in `talempong.blood`, and what is known about each. They come after the slots, and the screen doesn't show them.
+    pub gongs: Vec<Vec<f32>>
+    pub casts: Vec<Cast>
 }
 
 priv fn kit_name(n: u64) -> str {
@@ -179,7 +182,8 @@ pub fn Slot.name(s: Slot) -> str {
 }
 
 pub fn Bank.new() -> Bank {
-    let b = Bank { slots: [], chosen: 0, due: [], wants: [], known: [] }
+    let b = Bank { slots: [], chosen: 0, due: [], wants: [], known: [], gongs: [], casts: Vec.filled(GONGS, .Unknown) }
+    for _ in 0..GONGS { b.gongs.push([]) }
     for i in 0..SOUNDS {
         b.slots.push(Slot { source: "", start: 0, end: 0, samples: [], sketch: [], lost: false })
         b.reset(i)
@@ -214,6 +218,9 @@ pub fn Bank.ask(mut b: Bank, source: str) { if !b.wants.contains(source) { b.wan
 /// Puts back what was in a slot at the beginning.
 pub fn Bank.reset(mut b: Bank, i: u64) { b.fetch(i, first_source(i), 0, first_end(i)) }
 
+/// The sound that a number in `due` means: a slot, or after those a gong.
+pub fn Bank.sound(b: Bank, i: u64) -> view Vec<f32> { if i < SOUNDS { b.slots[i].samples } else { b.gongs[i - SOUNDS] } }
+
 /// The host read a file that was asked for. No samples means that it couldn't.
 pub fn Bank.take(mut b: Bank, source: str, samples: [f32]) {
     for i in 0..SOUNDS {
@@ -230,9 +237,10 @@ pub fn Bank.take(mut b: Bank, source: str, samples: [f32]) {
 /// A sound in pieces, because asking for all its memory at once would take too long.
 priv struct Take { parts: Vec<Vec<f32>>, size: u64, used: bool, old: bool }
 
-/// A sound that plays. `stop` is how many samples it goes on before it fades out, or -1.
+/// A sound that plays. `stop` is how many samples it goes on before it fades out, or -1. `keep` is how much of its loudness is left after
+/// each sample.
 @derive(Copy)
-priv struct Strike { owner: u64, row: u64, take: u64, at: f64, step: f64, gain: f32, wait: u64, stop: i64, fade: f32 }
+priv struct Strike { owner: u64, row: u64, take: u32, at: f64, step: f64, gain: f32, wait: u64, stop: i64, fade: f32, keep: f32 }
 
 priv const PART: u64 = 8192
 /// The most sounds at once. More are left out.
@@ -251,14 +259,14 @@ pub struct Sampler {
 }
 
 pub fn Sampler.new() -> Sampler {
-    let s = Sampler { takes: [], slots: Vec.filled(SOUNDS, .None), hits: Vec.with_capacity(HITS), spare: [], coming: 0 }
+    let s = Sampler { takes: [], slots: Vec.filled(SOUNDS + GONGS, .None), hits: Vec.with_capacity(HITS), spare: [], coming: 0 }
     s
 }
 
 /// Takes in a piece of a sound of `size` samples. Pieces come in order, and all but the last have `PART` samples. What plays from the slot
 /// at the moment goes on with the old sound.
 pub fn Sampler.fill(mut s: Sampler, slot: u64, size: u64, at: u64, samples: [f32]) -> bool {
-    if slot >= SOUNDS || samples.is_empty() || samples.len() > PART { return false }
+    if slot >= s.slots.len() || samples.is_empty() || samples.len() > PART { return false }
     if at == 0 {
         s.coming = s.takes.len()
         for i in 0..s.takes.len() { if !s.takes[i].used { s.coming = i } }
@@ -282,17 +290,17 @@ pub fn Sampler.fill(mut s: Sampler, slot: u64, size: u64, at: u64, samples: [f32
 
 /// Takes the sound out of a slot.
 pub fn Sampler.empty(mut s: Sampler, slot: u64) {
-    if slot >= SOUNDS { return }
+    if slot >= s.slots.len() { return }
     if s.slots[slot] is .Some(k) { s.takes[k].old = true }
     s.slots[slot] = .None
 }
 
 /// Plays a slot, `wait` samples after the start of this block. The last sound of the same row ends there.
-pub fn Sampler.strike(mut s: Sampler, owner: u64, row: u64, slot: u64, gain: f32, step: f64, wait: u64) {
+pub fn Sampler.strike(mut s: Sampler, owner: u64, row: u64, slot: u64, gain: f32, step: f64, wait: u64, keep: f32 = 1.0) {
     for i in 0..s.hits.len() { if s.hits[i].owner == owner && s.hits[i].row == row && s.hits[i].stop < 0 { s.hits[i].stop = wait.to_i64() } }
-    if slot >= SOUNDS || s.hits.len() >= HITS { return }
+    if slot >= s.slots.len() || s.hits.len() >= HITS { return }
     let .Some(take) = s.slots[slot] else { return }
-    s.hits.push(Strike { owner, row, take, at: 0.0, step, gain, wait, stop: -1, fade: 1.0 })
+    s.hits.push(Strike { owner, row, take: take.to_u32(), at: 0.0, step, gain, wait, stop: -1, fade: 1.0, keep })
 }
 
 /// Ends everything that a box plays.
@@ -323,17 +331,18 @@ pub fn Sampler.play(mut s: Sampler, owner: u64, mut line: [f32], side: f32 = 0.0
     for k in 0..s.hits.len() {
         if s.hits[k].owner != owner { continue }
         let h = s.hits[k]
-        let size = s.takes[h.take].size.to_f64()
+        let size = s.takes[h.take.to_u64()].size.to_f64()
         for i in h.wait..count {
             if h.at >= size || h.fade <= 0.0 { break }
             if h.stop == 0 { h.fade -= QUIETER } else if h.stop > 0 { h.stop -= 1 }
-            let x = s.takes[h.take].read(h.at) * h.gain * std.f32.max(h.fade, 0.0)
+            let x = s.takes[h.take.to_u64()].read(h.at) * h.gain * std.f32.max(h.fade, 0.0)
             line[i * 2] += x
             line[i * 2 + 1] += x * side
             h.at += h.step
+            h.gain *= h.keep
         }
         h.wait = 0
-        if h.at >= size { h.fade = 0.0 }
+        if h.at >= size || h.gain < 0.00001 { h.fade = 0.0 }
         s.hits[k] = h
     }
     s.hits.retain { h => h.fade > 0.0 }
@@ -344,7 +353,7 @@ pub fn Sampler.tidy(mut s: Sampler) {
     for i in 0..s.takes.len() {
         if !s.takes[i].old || !s.takes[i].used { continue }
         let busy = false
-        for h in s.hits { if h.take == i { busy = true } }
+        for h in s.hits { if h.take.to_u64() == i { busy = true } }
         if busy { continue }
         let part: Option<Vec<f32>> = try s.takes[i].parts.pop()
         if move part is .Some(p) { s.spare.push(move p) } else {
@@ -520,6 +529,7 @@ priv fn App.show_cut(mut a: App, i: u64, source: str, path: str, move samples: V
 pub fn App.take_wav(mut a: App, source: str, samples: [f32]) {
     a.touched = true
     a.bank.take(source, samples)
+    a.bank.take_gong(source, samples)
     a.hear_library(source, samples)
     if a.cut_for is .Some(i) {
         if a.bank.slots[i].source != source { return }

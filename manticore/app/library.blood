@@ -553,6 +553,7 @@ priv fn spoken_name(path: str) -> str {
 pub fn App.open_library(mut a: App) {
     a.notice = ""
     a.browsing = true
+    a.from_desk = false
     a.library.wanted = true
     a.library.hover = .Nothing
     a.touched = true
@@ -570,11 +571,14 @@ pub fn App.close_library(mut a: App) {
     a.library.hover = .Nothing
     a.touched = true
     if a.cutter is .Some(_) { a.close_cutter() }
+    if std.mem.replace(mut a.from_desk, false) { a.close_bank() }
 }
 
 /// The host read what is in the folders.
 pub fn App.take_library(mut a: App, text: str) {
     a.library.take(text)
+    // Recordings of gongs may be there now.
+    a.bank.ask_gongs(true)
     a.library.ask_photos()
     a.touched = true
 }
@@ -737,7 +741,7 @@ pub fn App.library_hint(a: App) -> str {
             .Put => "Puts the sound in slot ${a.bank.chosen + 1} of the soundbank. Cmd Z takes it out again"
             .Cut => "Choose which part of the sound plays"
             .Folder => "Opens Music/Manticore/Library in the Finder. Folders with sounds go there"
-            .Close => "Back to the soundbank"
+            .Close => if a.from_desk { "Back to the desk" } else { "Back to the soundbank" }
         }
         .Nothing => "Arrow keys: look around and listen.  Space: again.  Enter: put it in slot ${a.bank.chosen + 1}.  Esc: back"
     }

@@ -49,6 +49,7 @@ priv fn skin(id: u64) -> [u32; 5] {
         TESLA => [0xff231a10, 0xff3c2d1a, 0xff5e4826, 0xff8f7038, 0xffe8cf86]
         LOOPER => [0xff43101a, 0xff701a24, 0xff9c2a30, 0xffc8463e, 0xfff09a78]
         KALIMBA => [0xff3a1c12, 0xff5e301c, 0xff8a4c2a, 0xffb06c3c, 0xffe0a468]
+        TALEMPONG => [0xff3a120c, 0xff5c2014, 0xff86341e, 0xffa84c2a, 0xffd68652]
         CONSOLE => [0xff5a5348, 0xff97907f, 0xffc9c2b0, 0xffdfd9c9, 0xfff6f2e6]
         STEPPER => [0xff57503f, 0xff9a9078, 0xffc4baa0, 0xffddd5bd, 0xfff6f0dc]
         HALO => [0xff2b2347, 0xff443a6e, 0xff655a98, 0xff8f86c0, 0xffc3bce0]
@@ -153,7 +154,7 @@ priv fn draw_tray(mut p: Picture, shelf: u64) {
     p.dither(left - 23, y + 6, 17, 41, STEEL1, { _, j => j / 44.0 })
     let word: [str; 5] = ["T", "O", "O", "L", "S"]
     for i in 0..5 { p.text(word[i], left - 16, y + 9 + i.to_i64() * 7, INK) }
-    let labels: [str; 22] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "SEQUENCER", "FAMIKLON", "STICKER", "JNB", "BENGAWAN"]
+    let labels: [str; 23] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "SEQUENCER", "FAMIKLON", "TALEMPONG", "STICKER", "JNB", "BENGAWAN"]
     let count = slots(w)
     for side in ZERO..2 {
         if if side == 0 { shelf == 0 } else { shelf + count >= KINDS } { continue }
@@ -195,6 +196,10 @@ priv fn draw_icon(mut p: Picture, kind: u64, x: i64, y: i64) {
         }
         p.box(x - 13, y - 10, 27, 2, STEEL1)
         for i in ZERO..4 { p.disc(x - 9 + i * 6, y + 11, 1, CREAM) }
+        return
+    }
+    if kind == TALEMPONG {
+        icon_talempong(mut p, x, y)
         return
     }
     if kind == JNB {
@@ -409,6 +414,10 @@ pub fn draw_shadow(mut p: Picture, n: Node) {
         p.dither_even(n.x + 99, n.y + 50, 3, 48, INK, 0.5)
         return
     }
+    if n.kind == TALEMPONG {
+        shade_talempong(mut p, n.x, n.y)
+        return
+    }
     if n.kind == BENGAWAN {
         p.disc(n.x + 61, n.y + 61, 60, INK)
         return
@@ -489,9 +498,10 @@ pub fn draw_still(n: Node) -> Stamp {
         .Stepper => still_stepper(mut p, n)
         .Console => still_console(mut p, n)
         .Kalimba => still_kalimba(mut p, n)
+        .Talempong => still_talempong(mut p, n)
         .Sticker => if id == JNB { still_jnb(mut p) } else if id == BENGAWAN { still_bengawan(mut p) } else { still_sticker(mut p) }
     }
-    let marks = if n.model is .Line | .Amp | .Mixer | .Delay | .Benjolin { STEEL3 } else if n.model is .Drone | .Fog | .Console { INK } else if n.model is .Keys { skin(id)[0] } else { skin(id)[4] }
+    let marks = if n.model is .Line | .Talempong | .Amp | .Mixer | .Delay | .Benjolin { STEEL3 } else if n.model is .Drone | .Fog | .Console { INK } else if n.model is .Keys { skin(id)[0] } else { skin(id)[4] }
     for k in n.knobs { if k.travel == 0 { knob_base(mut p, k, marks) } }
     Stamp.new(move p)
 }
@@ -1848,6 +1858,7 @@ pub fn draw_moving(mut p: Picture, n: Node, step: i64) {
         .Stepper => moving_stepper(mut p, n)
         .Console => moving_console(mut p, n, step)
         .Kalimba => moving_kalimba(mut p, n, step)
+        .Talempong => moving_talempong(mut p, n, step)
         .Sticker => {}
         .Mixer => {
             for i in 0..4 {
@@ -2193,16 +2204,16 @@ pub fn cable_color(color: u64) -> u32 { CABLE_MAIN[color] }
 
 /// Where a button of the bar is, counted from the right edge, and its width.
 priv fn errand_place(i: u64) -> (i64, i64) {
-    let from: [i64; 8] = [124, 98, 60, 34, 158, 192, 176, 218]
-    let wide: [i64; 8] = [24, 36, 24, 28, 32, 14, 14, 24]
+    let from: [i64; 10] = [124, 98, 60, 34, 158, 192, 176, 218, 256, 272]
+    let wide: [i64; 10] = [24, 36, 24, 28, 32, 14, 14, 24, 36, 14]
     (from[i], wide[i])
 }
 
-priv fn errand_of(i: u64) -> Errand { if i == 0 { .Save } else if i == 1 { .SaveAs } else if i == 2 { .Load } else if i == 3 { .Clear } else if i == 4 { .Tables } else if i == 5 { .Undo } else if i == 6 { .Redo } else { .Bank } }
+priv fn errand_of(i: u64) -> Errand { if i == 0 { .Save } else if i == 1 { .SaveAs } else if i == 2 { .Load } else if i == 3 { .Clear } else if i == 4 { .Tables } else if i == 5 { .Undo } else if i == 6 { .Redo } else if i == 7 { .Bank } else if i == 8 { .Library } else { .Mute } }
 
 /// The button of the bar at a column of the window.
 pub fn errand_at(w: i64, x: i64) -> Option<Errand> {
-    for i in 0..8 {
+    for i in 0..10 {
         let (from, wide) = errand_place(i)
         if x >= w - from && x < w - from + wide { return .Some(errand_of(i)) }
     }
@@ -2210,20 +2221,27 @@ pub fn errand_at(w: i64, x: i64) -> Option<Errand> {
 }
 
 /// The buttons at the right of the bar. One that waits for a second click is red. `steps` is whether there is something to undo and to redo.
-pub fn draw_errands(mut p: Picture, over: Option<Errand>, armed: Option<Errand>, steps: [bool; 2]) {
-    let labels: [str; 8] = ["SAVE", "SAVE AS", "LOAD", "CLEAR", "TABLES", "", "", "BANK"]
-    for i in 0..8 {
+pub fn draw_errands(mut p: Picture, over: Option<Errand>, armed: Option<Errand>, steps: [bool; 2], muted: bool) {
+    let labels: [str; 10] = ["SAVE", "SAVE AS", "LOAD", "CLEAR", "TABLES", "", "", "BANK", "LIBRARY", ""]
+    for i in 0..10 {
         let (from, wide) = errand_place(i)
         let d: Option<Errand> = .Some(errand_of(i))
         let x = p.w - from
         let y = p.h - BAR + 2
-        p.soft(x, y, wide, 11, if armed == d { RED } else if over == d { STEEL1 } else { STEEL })
-        p.box(x + 1, y, wide - 2, 1, if armed == d { 0xffff8a6b } else { STEEL1 })
+        let red = armed == d || (i == 9 && muted)
+        p.soft(x, y, wide, 11, if red { RED } else if over == d { STEEL1 } else { STEEL })
+        p.box(x + 1, y, wide - 2, 1, if red { 0xffff8a6b } else { STEEL1 })
         if i == 5 || i == 6 {
             // An arrow that bends back, or forward.
             let color = if !steps[i - 5] { STEEL1 } else if over == d { WHITE } else { CREAM }
             let rows: [str; 6] = ["  X    ", " XXXX  ", "XXXXXX ", " XXXXXX", "  X  XX", "   XXX "]
             for v in 0..6 { for u in 0..7 { if rows[v].byte(u) == 'X' { p.dot(x + 3 + (if i == 5 { u } else { 6 - u }).to_i64(), y + 3 + v.to_i64(), color) } } }
+            continue
+        }
+        if i == 9 {
+            // A speaker, with waves or with a cross.
+            let rows: [str; 7] = if muted { ["   X      ", "  XX X   X", "XXXX  X X ", "XXXX   X  ", "XXXX  X X ", "  XX X   X", "   X      "] } else { ["   X   X  ", "  XX    X ", "XXXX X  X ", "XXXX  X X ", "XXXX X  X ", "  XX    X ", "   X   X  "] }
+            for v in 0..7 { for u in 0..10 { if rows[v].byte(u) == 'X' { p.dot(x + 2 + u.to_i64(), y + 2 + v.to_i64(), if over == d || muted { WHITE } else { CREAM }) } } }
             continue
         }
         p.text(labels[i], x + (wide - text_width(labels[i])) / 2, y + 3, if over == d || armed == d { WHITE } else { CREAM })
