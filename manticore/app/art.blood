@@ -49,6 +49,7 @@ priv fn skin(id: u64) -> [u32; 5] {
         TESLA => [0xff231a10, 0xff3c2d1a, 0xff5e4826, 0xff8f7038, 0xffe8cf86]
         LOOPER => [0xff43101a, 0xff701a24, 0xff9c2a30, 0xffc8463e, 0xfff09a78]
         KALIMBA => [0xff3a1c12, 0xff5e301c, 0xff8a4c2a, 0xffb06c3c, 0xffe0a468]
+        SPRINGS => [0xff4a2a14, 0xff7a4a22, 0xffa8703a, 0xffc99252, 0xffeec486]
         DRILL => [0xff0f3322, 0xff1b5a38, 0xff2c8750, 0xff55b56c, 0xffa8e696]
         TALEMPONG => [0xff3a120c, 0xff5c2014, 0xff86341e, 0xffa84c2a, 0xffd68652]
         CONSOLE => [0xff5a5348, 0xff97907f, 0xffc9c2b0, 0xffdfd9c9, 0xfff6f2e6]
@@ -155,7 +156,7 @@ priv fn draw_tray(mut p: Picture, shelf: u64) {
     p.dither(left - 23, y + 6, 17, 41, STEEL1, { _, j => j / 44.0 })
     let word: [str; 5] = ["T", "O", "O", "L", "S"]
     for i in 0..5 { p.text(word[i], left - 16, y + 9 + i.to_i64() * 7, INK) }
-    let labels: [str; 24] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "SEQUENCER", "FAMIKLON", "TALEMPONG", "DRILL", "STICKER", "JNB", "BENGAWAN"]
+    let labels: [str; 25] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "SEQUENCER", "FAMIKLON", "TALEMPONG", "DRILL", "SPRINGS", "STICKER", "JNB", "BENGAWAN"]
     let count = slots(w)
     for side in ZERO..2 {
         if if side == 0 { shelf == 0 } else { shelf + count >= KINDS } { continue }
@@ -197,6 +198,10 @@ priv fn draw_icon(mut p: Picture, kind: u64, x: i64, y: i64) {
         }
         p.box(x - 13, y - 10, 27, 2, STEEL1)
         for i in ZERO..4 { p.disc(x - 9 + i * 6, y + 11, 1, CREAM) }
+        return
+    }
+    if kind == SPRINGS {
+        icon_springs(mut p, x, y)
         return
     }
     if kind == DRILL {
@@ -509,6 +514,7 @@ pub fn draw_still(n: Node) -> Stamp {
         .Kalimba => still_kalimba(mut p, n)
         .Talempong => still_talempong(mut p, n)
         .Drill => still_drill(mut p, n)
+        .Springs => still_springs(mut p, n)
         .Sticker => if id == JNB { still_jnb(mut p) } else if id == BENGAWAN { still_bengawan(mut p) } else { still_sticker(mut p) }
     }
     let marks = if n.model is .Line | .Talempong | .Drill | .Amp | .Mixer | .Delay | .Benjolin { STEEL3 } else if n.model is .Drone | .Fog | .Console { INK } else if n.model is .Keys { skin(id)[0] } else { skin(id)[4] }
@@ -1870,6 +1876,7 @@ pub fn draw_moving(mut p: Picture, n: Node, step: i64) {
         .Kalimba => moving_kalimba(mut p, n, step)
         .Talempong => moving_talempong(mut p, n, step)
         .Drill => moving_drill(mut p, n, step)
+        .Springs => moving_springs(mut p, n, step)
         .Sticker => {}
         .Mixer => {
             for i in 0..4 {

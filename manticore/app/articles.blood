@@ -23,6 +23,7 @@ pub fn article(kind: u64) -> Article {
         STEPPER => about_stepper()
         TALEMPONG => about_talempong()
         DRILL => about_drill()
+        SPRINGS => about_springs()
         CONSOLE => about_console()
         STICKER => about_fest()
         JNB => about_jogja()
@@ -449,6 +450,30 @@ priv fn about_kalimba() -> Article {
         again: .None
         like: "A ruler on the edge of a table. Hold it down, flick the end, and it hums. Pull it in, and the hum goes up."
         controls: [dial(0, "All tines higher or lower together"), dial(1, "How long a tine rings"), dial(2, "How much the bottle caps rattle"), dial(3, "From a clean preamp to a dirty one"), dial(4, "How loud it is"), push_on("The tines", "Click one, or drag across. Tips are louder")]
+    }
+}
+
+priv fn about_springs() -> Article {
+    Article {
+        short: "Springs, wires and a fork on a box, and one cheap disc that makes them huge."
+        facts: [fact("Family", "Amplified objects, home-made instruments"), fact("Born", "1968, inside a book"), fact("People", "Hugh Davies, Eric Leonardson, Hal Rammel"), fact("See it", "Eric Leonardson, Springboard, 2013")]
+        parts: [
+            fact("What it is", "Take things from the kitchen and the workshop, screw them on wood, and tape a contact microphone below. Alone they are hardly heard. Amplified, a spring is a cave, a wire is a bass, and a fork is a bell.")
+            fact("Where it comes from", "In 1968 Hugh Davies put springs, fretsaw blades and a ball-bearing inside the cover of an encyclopedia, with two piezo pickups. The volume went from SHO to ZYG, so he called it Shozyg. In 1994 Eric Leonardson built his Springboard, and plays it with cello bows.")
+            fact("On stage", "Everybody builds another one, and nobody can buy yours. Players use fingers, bows, brushes, coins and small motors. Very small movements fill the room, so people come closer to look.")
+            fact("Try this", "Drag slowly along the low wire until it sings, and turn TENSION. Then plug the KEYS into IN: the springs answer like the reverb of an old guitar amp.")
+        ]
+        words: [fact("Piezo", "A disc that turns shaking into voltage"), fact("Bow", "To rub, so that it sticks and slips"), fact("Shozyg", "An instrument built inside something else")]
+        also: [DRILL, KALIMBA, HALO]
+        cards: [
+            card("Hand", .Clock, "A click plucks. Dragging along a part bows it.")
+            card("Metal", .Ring, "Springs boing, wires hum, and the fork rings.")
+            card("Disc", .Hiss, "It feels everything through the wood, also your mistakes.")
+            card("Preamp", .Hot, "It makes the smallest touch loud.")
+        ]
+        again: .None
+        like: "Hold a metal hanger on a string against your ear, and let it knock on a chair. You hear a church bell, and the others hear a hanger."
+        controls: [dial(0, "Pulls everything tighter or looser, also while it rings"), dial(1, "How long it rings"), dial(2, "From clean to a thunderstorm"), dial(3, "How loud it is"), push_on("Springs", "Click or drag. IN shakes them too"), push_on("Wires", "Click, or drag along them"), push_on("Fork", "Drag across it, or down a tine")]
     }
 }
 

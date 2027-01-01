@@ -113,6 +113,7 @@ Paths begin at that folder, and every line is one paragraph. Manticore turns the
 | FAMIKLON | A game console with an open cartridge and a small television. Clip a wire to its contacts, and a cable or a knob bends picture, music and program |
 | TALEMPONG | Twelve bronze gongs in two wooden racks, as the Minangkabau of West Sumatra play them sitting. Click a gong or drag across. It plays recordings by Living Sonic Lab from the library, and makes its gongs from waves if they aren't there |
 | DRILL | An electric drill with two piezo discs, as a noise generator. Hold the trigger or lock it, switch the hammer on, and drill into wood, steel, brick or tin |
+| SPRINGS | A cigar box with two springs, two wires and a fork on a piezo disc. Click to pluck, drag along a part to bow it. Sound in its IN jack shakes the springs, as in a spring reverb |
 | STICKER, JNB, BENGAWAN | Merchandise, no sound: drop a sticker on a box and it moves with the box. Press `I` to read about the scene behind it |
 | AMP | The speakers |
 

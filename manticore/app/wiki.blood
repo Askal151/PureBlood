@@ -226,6 +226,7 @@ pub fn short_title(kind: u64) -> str {
         DRONE => "Drone box"
         TESLA => "Tesla coil"
         STEPPER => "Sequencer"
+        SPRINGS => "Spring box"
         CONSOLE => "Bent console"
         STICKER => "Noise fest"
         JNB => "Jogja Noise"

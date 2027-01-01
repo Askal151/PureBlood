@@ -175,6 +175,8 @@ pub fn Sheet.choose(mut s: Sheet, which: u64) {
     for (l, memory) in s.all_links() {
         let from = s.patch.parts[l.from].stage
         let to = s.patch.parts[l.to].stage
+        // A loop inside one step goes back through a delay line. The name in both objects says so, and a wire would make a circle.
+        if memory && from == to && l.from > l.to { continue }
         if places[l.from] is .Some(a) {
             if places[l.to] is .Some(b) { s.link(a, b, l.inlet, l.outlet) } else if to != which {
                 let sign = s.sign("To ${cased(s.patch.stages[to].title)}")

@@ -1,0 +1,200 @@
+/// A cigar box with two springs, two wires and a fork screwed on, and a piezo disc that hears all of them. A click plucks a part, and
+/// dragging along it bows it. Its sound is made in Pure Data, in `patch.blood`.
+namespace manticore
+
+/// The springs are 0 and 1, the wires 2 and 3, and the tines of the fork come after those.
+pub const METALS: u64 = 8
+priv const HOOK_L: i64 = 16
+priv const HOOK_R: i64 = 148
+
+/// Where a spring or a wire lies, or the middle of a tine.
+pub fn part_y(i: u64) -> i64 {
+    let y: [i64; 4] = [20, 42, 62, 78]
+    if i < 4 { y[i] } else { 40 }
+}
+
+pub fn part_x(i: u64) -> i64 { if i < 4 { (HOOK_L + HOOK_R) / 2 } else { 165 + (i - 4).to_i64() * 9 } }
+
+/// The part at a place in the box. Nothing is between two parts of one sort, so that they are easy to hit.
+pub fn part_at(u: i64, v: i64) -> Option<u64> {
+    if u >= HOOK_L - 4 && u <= HOOK_R + 4 && v >= 9 && v < 86 { return .Some(if v < 31 { 0 } else if v < 53 { 1 } else if v < 70 { 2 } else { 3 }) }
+    if u >= 161 && u < 197 && v >= 8 && v < 76 { return .Some(4 + ((u - 161) / 9).to_u64()) }
+    .None
+}
+
+pub fn part_name(i: u64) -> str {
+    let names: [str; 8] = ["THICK SPRING", "THIN SPRING", "LOW WIRE", "HIGH WIRE", "FORK, TINE 1", "FORK, TINE 2", "FORK, TINE 3", "FORK, TINE 4"]
+    names[i].clone()
+}
+
+/// How strong a pluck is: a spring and a wire give most in the middle, and a tine at its tip.
+pub fn part_force(i: u64, u: i64, v: i64) -> f64 {
+    let far = if i < 4 { (u - part_x(i)).to_f64() / 66.0 } else { (v - 10).to_f64() / 62.0 }
+    std.f64.clamp(1.0 - std.f64.abs(far) * 0.65, 0.3, 1.0)
+}
+
+/// How long it rings, in seconds, until a third is left.
+pub fn spring_time(v: f64) -> f64 { curve(0.06, 4.0, v) }
+
+// ---- the picture ----
+
+priv const CIGAR: [u32; 5] = [0xff4a2a14, 0xff7a4a22, 0xffa8703a, 0xffc99252, 0xffeec486]
+
+/// The wood of the lid at a place, always the same, so that parts of it can be drawn again.
+priv fn lid(mut p: Picture, x: i64, y: i64, w: i64, h: i64) {
+    for v in y..y + h { for u in x..x + w {
+        let g = grit((u + v / 9) >> 4, v + 1400)
+        p.dot(u, v, if g > 0.8 { CIGAR[3] } else if g < 0.16 { CIGAR[1] } else { CIGAR[2] })
+    } }
+}
+
+/// How far a part is out of its place at `part` of its length, from 0 to 1.
+priv fn sway(n: Node, i: u64, part: f64, step: i64, most: f64) -> i64 {
+    let much = n.dots[i]
+    if much < 0.04 { return 0 }
+    round(sin(part * std.f64.PI) * std.f64.min(1.0, much * 1.6) * most * (if step % 2 == 0 { 1.0 } else { -1.0 }))
+}
+
+priv fn draw_spring(mut p: Picture, n: Node, i: u64, step: i64) {
+    let y = part_y(i)
+    let r: i64 = if i == 0 { 8 } else { 5 }
+    let wide: i64 = if i == 0 { 7 } else { 5 }
+    let count = (HOOK_R - HOOK_L - 12) / wide
+    // The ends are bent into hooks round the screws.
+    p.box(HOOK_L, y - 1, 8, 3, INK)
+    p.box(HOOK_L, y, 8, 1, STEEL3)
+    p.box(HOOK_R - 8, y - 1, 9, 3, INK)
+    p.box(HOOK_R - 8, y, 9, 1, STEEL3)
+    for behind in [true, false] { for k in ZERO..count {
+        let x = HOOK_L + 6 + k * wide
+        let at = y + sway(n, i, k.to_f64() / count.to_f64(), step, 3.0)
+        for v in ZERO - r..r + 1 {
+            // The back of a turn leans one way, and the front the other.
+            let lean = (v + r) * (wide - 2) / (r * 2)
+            if behind { p.box(x + wide - lean - 1, at + v, 2, 1, STEEL0) } else {
+                p.box(x + lean - 1, at + v, 4, 1, INK)
+                p.box(x + lean, at + v, 2, 1, if v < 0 - r / 2 { WHITE } else if v < r / 3 { STEEL3 } else { STEEL1 })
+            }
+        }
+    } }
+}
+
+priv fn draw_wire(mut p: Picture, n: Node, i: u64, step: i64) {
+    let y = part_y(i)
+    for x in HOOK_L..HOOK_R {
+        let at = y + sway(n, i, (x - HOOK_L).to_f64() / (HOOK_R - HOOK_L).to_f64(), step, 3.0)
+        p.box(x, at + 3, 1, 1, CIGAR[0])
+        p.box(x, at - 1, 1, if i == 2 { 4 } else { 3 }, INK)
+        // The low one is wound.
+        if i == 2 {
+            p.dot(x, at, if x % 2 == 0 { 0xfff0a868 } else { COPPER })
+            p.dot(x, at + 1, if x % 2 == 0 { COPPER } else { 0xff7a3f1c })
+        } else { p.dot(x, at, WHITE) }
+    }
+}
+
+priv fn screw(mut p: Picture, x: i64, y: i64) {
+    p.disc(x, y, 4, INK)
+    p.disc(x, y, 3, STEEL2)
+    p.box(x - 2, y - 2, 3, 1, WHITE)
+    p.box(x - 2, y, 5, 1, STEEL0)
+}
+
+priv fn draw_fork(mut p: Picture, n: Node, step: i64) {
+    for i in 4..METALS {
+        let x = part_x(i)
+        for v in ZERO + 10..66 {
+            // Only the tips swing.
+            let at = x + round(sway(n, i, 0.5, step, 2.4).to_f64() * (66 - v).to_f64() / 56.0)
+            p.box(at - 3, v, 6, 1, INK)
+            if v == 10 { continue }
+            let thin = v < 15
+            p.box(at - (if thin { 1 } else { 2 }), v, if thin { 2 } else { 4 }, 1, STEEL2)
+            p.box(at - (if thin { 1 } else { 2 }), v, 1, 1, WHITE)
+            if !thin { p.box(at + 1, v, 1, 1, STEEL1) }
+        }
+    }
+    // Where they meet, and the neck that goes under a clamp.
+    for v in ZERO + 62..78 {
+        let in_by = if v < 68 { 0 } else { (v - 67) * (v - 67) / 9 }
+        p.box(162 + in_by, v, 33 - in_by * 2, 1, INK)
+        if v < 77 { p.box(163 + in_by, v, 31 - in_by * 2, 1, if v < 65 { STEEL3 } else { STEEL2 }) }
+    }
+    p.box(173, 76, 11, 26, INK)
+    p.box(174, 76, 9, 25, STEEL2)
+    p.box(175, 76, 2, 25, WHITE)
+    p.box(181, 76, 2, 25, STEEL1)
+}
+
+priv fn draw_parts(mut p: Picture, n: Node, step: i64, all: bool) {
+    for i in 0..4 {
+        if !all && n.dots[i] < 0.02 { continue }
+        let y = part_y(i)
+        let high: i64 = if i == 0 { 12 } else if i == 1 { 9 } else { 6 }
+        lid(mut p, HOOK_L - 1, y - high, HOOK_R - HOOK_L + 3, high * 2 + 1)
+        // Its shadow on the wood.
+        p.dither_even(HOOK_L + 4, y + high / 2 + 1, HOOK_R - HOOK_L - 6, high / 2, CIGAR[0], 0.5)
+        if i < 2 { draw_spring(mut p, n, i, step) } else { draw_wire(mut p, n, i, step) }
+        for x in [HOOK_L - 3, HOOK_R + 3] { screw(mut p, x, y) }
+    }
+    let fork = all
+    for i in 4..METALS { if n.dots[i] >= 0.02 { fork = true } }
+    if fork {
+        lid(mut p, 158, 8, 42, 60)
+        p.dither_even(165, 14, 34, 52, CIGAR[0], 0.5)
+        draw_fork(mut p, n, step)
+        p.soft(165, 86, 27, 11, INK)
+        p.box(166, 87, 25, 9, 0xff94603f)
+        p.box(166, 87, 25, 1, 0xffe0a468)
+        screw(mut p, 170, 91)
+        screw(mut p, 187, 91)
+    }
+}
+
+priv fn still_springs(mut p: Picture, n: Node) {
+    p.soft(0, 0, n.w, n.h, INK)
+    lid(mut p, 2, 2, n.w - 4, 106)
+    p.box(2, 1, n.w - 4, 1, CIGAR[4])
+    p.box(1, 2, 1, n.h - 4, CIGAR[3])
+    p.box(n.w - 2, 2, 1, n.h - 4, CIGAR[0])
+    // The front of the box is darker, and its edge is worn.
+    p.box(1, 107, n.w - 2, 1, INK)
+    lid(mut p, 2, 108, n.w - 4, 40)
+    p.dither(2, 108, n.w - 4, 40, CIGAR[1], { _, j => 0.5 + j / 80.0 })
+    p.box(2, 108, n.w - 4, 1, CIGAR[4])
+    p.box(2, n.h - 2, n.w - 4, 1, CIGAR[0])
+    for k in n.knobs { p.centered(k.label, k.x + 1, k.y + 12, CREAM) }
+    p.centered("IN", 14, 136, CREAM)
+    p.centered("OUT", 195, 136, CREAM)
+    jack(mut p, 13, 124)
+    jack(mut p, 194, 124)
+    draw_parts(mut p, n, 0, true)
+    for k in ZERO..2 { p.stroke((120 + k).to_f64(), 99.0, (132 + k).to_f64(), 108.0, if k == 0 { RED } else { INK }) }
+    draw_disc(mut p, 118, 94, true)
+}
+
+priv fn moving_springs(mut p: Picture, n: Node, step: i64) { draw_parts(mut p, n, step, false) }
+
+/// Around its middle, for the tool tray.
+priv fn icon_springs(mut p: Picture, x: i64, y: i64) {
+    p.soft(x - 17, y - 13, 36, 29, INK)
+    p.soft(x - 18, y - 14, 36, 29, INK)
+    p.box(x - 17, y - 13, 34, 27, CIGAR[2])
+    p.box(x - 17, y - 13, 34, 1, CIGAR[4])
+    p.box(x - 17, y + 8, 34, 6, CIGAR[1])
+    for k in ZERO..6 {
+        p.stroke((x - 15 + k * 3).to_f64(), (y - 5).to_f64(), (x - 13 + k * 3).to_f64(), (y - 11).to_f64(), INK)
+        p.stroke((x - 14 + k * 3).to_f64(), (y - 5).to_f64(), (x - 12 + k * 3).to_f64(), (y - 11).to_f64(), WHITE)
+    }
+    p.box(x - 15, y - 1, 20, 1, WHITE)
+    p.box(x - 15, y, 20, 1, INK)
+    p.box(x - 15, y + 4, 20, 1, 0xfff0a868)
+    p.box(x - 15, y + 5, 20, 1, INK)
+    for k in ZERO..3 {
+        p.box(x + 6 + k * 3, y - 11, 3, 13, INK)
+        p.box(x + 7 + k * 3, y - 10, 1, 12, WHITE)
+    }
+    p.box(x + 7, y + 1, 7, 2, STEEL2)
+    p.box(x + 9, y + 2, 3, 6, STEEL3)
+    for k in ZERO..4 { p.disc(x - 11 + k * 7, y + 11, 1, CREAM) }
+}

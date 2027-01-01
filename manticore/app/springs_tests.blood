@@ -1,0 +1,105 @@
+namespace manticore
+
+/// A desk with a spring box on an AMP, and nothing else.
+priv fn spring_desk(mut s: Sound) -> App {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    a.act(.Clear)
+    a.act(.Clear)
+    let id = a.add_box(SPRINGS, 180, 60)
+    let amp = a.add_box(AMP, 460, 60)
+    assert a.connect(id, amp, 0, 0)
+    let _ = play(mut a, mut s, 20)
+    a.pan = 0
+    a.pan_want = 0
+    let _ = a.draw(DESK_W, DESK_H)
+    a
+}
+
+priv fn spring_mouse(mut a: App, x: i64, y: i64, down: bool) {
+    let o = a.offset()
+    let id = a.order[0]
+    let u = (a.nodes[id].x + o.x + x).to_f64()
+    let v = (a.nodes[id].y + o.y + y).to_f64()
+    if down { a.mouse_down(u, v, false) } else { a.mouse_move(u, v, false) }
+}
+
+test "every part of the spring box is found, and its best place is the loudest" {
+    for i in 0..METALS {
+        assert part_at(part_x(i), part_y(i)) == .Some(i)
+        let best = part_force(i, part_x(i), if i < 4 { part_y(i) } else { 10 })
+        assert best == 1.0 && part_force(i, 16, 70) < 0.5
+    }
+    assert part_at(60, 95) is .None && part_at(155, 40) is .None && part_at(178, 95) is .None
+}
+
+test "each part rings after a pluck, and fades by itself" {
+    let s = Sound.new(44100.0)
+    let a = spring_desk(mut s)
+    let id = a.order[0]
+    a.nodes[id].knobs[1].value = 0.3
+    send_settings(mut a.out, a.nodes[id])
+    assert play(mut a, mut s, 700) < 0.001
+    for i in 0..METALS {
+        spring_mouse(mut a, part_x(i), part_y(i), true)
+        a.mouse_up()
+        assert a.nodes[id].dots[i] > 0.5
+        let loud = play(mut a, mut s, 300)
+        assert loud > 0.02 && loud <= 1.0
+        assert play(mut a, mut s, 2400) < 0.004
+    }
+    assert !s.engine.log.contains("nan") && !s.engine.log.contains("error")
+}
+
+test "a part sings as long as it is bowed, and crossing the tines plucks each" {
+    let s = Sound.new(44100.0)
+    let a = spring_desk(mut s)
+    let id = a.order[0]
+    a.nodes[id].knobs[1].value = 0.3
+    send_settings(mut a.out, a.nodes[id])
+    for i in [0u64, 2, 4] {
+        let x = part_x(i)
+        let y = part_y(i)
+        spring_mouse(mut a, x, y, true)
+        let loud: f32 = 0.0
+        for k in ZERO..60 {
+            let way = if k % 8 < 4 { (k % 4) * 8 } else { 24 - (k % 4) * 8 }
+            if i < 4 { spring_mouse(mut a, x + way, y, false) } else { spring_mouse(mut a, x, y - way, false) }
+            loud = play(mut a, mut s, 20)
+        }
+        assert a.nodes[id].steps[i] > 0.2 && loud > 0.01 && loud <= 1.0
+        a.mouse_up()
+        let _ = play(mut a, mut s, 2400)
+        assert a.nodes[id].steps[i] == 0.0 && play(mut a, mut s, 700) < 0.004
+    }
+    a.out.clear()
+    spring_mouse(mut a, part_x(4), 30, true)
+    spring_mouse(mut a, part_x(7), 30, false)
+    a.mouse_up()
+    let played = ""
+    for m in a.out { if m.name.starts_with("n${a.nodes[id].serial}-t") { played.push(m.name[m.name.len() - 1..]) } }
+    assert played == "4567"
+}
+
+test "sound in the IN jack shakes the springs, and all knobs at their ends are safe" {
+    let s = Sound.new(44100.0)
+    let a = spring_desk(mut s)
+    let id = a.order[0]
+    let keys = a.add_box(KEYS, 180, 230)
+    assert a.connect(keys, id, 0, 1)
+    let _ = play(mut a, mut s, 100)
+    assert a.key('A', true)
+    assert play(mut a, mut s, 400) > 0.01
+    for v in [1.0f64, 0.0] {
+        for i in 0..a.nodes[id].knobs.len() { a.nodes[id].knobs[i].value = if i == 0 { v * 24.0 - 12.0 } else { v } }
+        send_settings(mut a.out, a.nodes[id])
+        for i in 0..METALS { a.pluck_part(id, i, part_x(i), part_y(i)) }
+        for i in 0..METALS { a.nodes[id].steps[i] = 1.0 }
+        assert play(mut a, mut s, 620) <= 1.0
+    }
+    assert !s.engine.log.contains("nan")
+}

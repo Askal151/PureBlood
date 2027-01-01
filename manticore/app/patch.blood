@@ -522,6 +522,91 @@ priv fn Patch.stepper(mut p: Patch, channel: u64) {
     p.links.push(Wire { from: read, to: wet, inlet: 0, outlet: 0 })
 }
 
+/// What a piezo disc makes of the shaking under it: little bass, and too much around 3 kHz.
+priv fn Patch.piezo(mut p: Patch, sounds: [u64]) -> u64 {
+    let thin = p.obj("hip~ 90", sounds)
+    p.obj("+~", [thin], [p.obj("*~ 0.8", [p.obj("bp~ 3200 2", [thin])])])
+}
+
+/// Springs, wires and a fork on a wooden box. Each one is plucked or bowed, and the springs hear the IN jack too.
+priv fn Patch.springs(mut p: Patch) {
+    let hits: Vec<u64> = []
+    let bows: Vec<u64> = []
+    for i in 0..METALS {
+        p.copy = i > 0
+        p.stage("PLUCK", 0, 0, "A finger pulls and lets go: a push that is over in 3 ms.", METALS)
+        let order = p.obj("t b f", [p.obj("r ${p.id}-t$i")])
+        let push = p.obj("line~")
+        p.wire(order, push, 0, 1)
+        let end = p.add("msg", "0 3")
+        p.wire(order, end)
+        p.wire(end, push)
+        hits.push(push)
+        p.stage("BOW", 0, 1, "As fast as you drag along a part. A bow sticks and slips, over and over, and that is a rough noise.", METALS)
+        bows.push(p.glide("b$i", 50))
+    }
+    p.copy = false
+    p.stage("IN", 0, 2, "A sound from the cable shakes the springs. That is how the reverb in old guitar amps works.")
+    let guest = p.input()
+    let sounds: Vec<u64> = []
+    let tines: [str; 4] = ["587", "659", "741", "880"]
+    for i in 0..4 {
+        p.copy = i > 0
+        p.stage("FORK", 1, 0, "Each tine is a bar that is held at one end: one clear tone.", 4)
+        let hit = p.obj("*~ 0.015", [hits[i + 4]])
+        let bow = bows[i + 4]
+        let hz = p.obj("*~ ${tines[i]}", [p.glide("pull")])
+        let fade = p.soften([p.obj("rpole~", [hit], [p.glide("ring")])])
+        let swing = p.obj("+~", [fade], [p.obj("*~ 0.5", [bow])])
+        sounds.push(p.obj("*~ 0.45", [p.obj("*~", [p.obj("osc~", [hz])], [swing])]))
+        p.stage("BRIGHT", 2, 0, "A bar also swings six times as fast. That is the bright start, and it is soon gone.", 4)
+        let short = p.obj("+~", [p.obj("rpole~ 0.9996", [hit])], [p.obj("*~ 0.15", [bow])])
+        sounds.push(p.obj("*~ 0.2", [p.obj("*~", [p.obj("osc~", [p.obj("*~ 6.27", [hz])])], [short])]))
+    }
+    let long: [str; 2] = ["12.136", "8.099"]
+    for i in 0..2 {
+        p.copy = i > 0
+        p.stage("SCRAPE", 1, 1, "What sets a wire going is always rough: a short tick from a finger, or the long hiss of a bow.", 2)
+        let noise = p.obj("noise~")
+        let start = p.obj("*~ 0.7", [p.obj("*~", [noise], [hits[i + 2]])])
+        let scrape = p.obj("*~ 0.05", [p.obj("*~", [noise], [bows[i + 2]])])
+        p.stage("WIRES", 2, 1, "A wave runs along the wire and comes back, a bit duller each time. TENSION makes the way shorter. The bow gives back what gets lost, so it sings on.", 2)
+        let back = p.obj("delread4~ wire-${p.id}-$i", [p.obj("*~ ${long[i]}", [p.glide("slack")])])
+        let dull = p.obj("hip~ 15", [p.obj("lop~ 5000", [back])])
+        let much = p.obj("+~", [p.glide("keep")], [p.obj("*~ 0.05", [bows[i + 2]])])
+        let again = p.obj("*~", [dull], [much])
+        let held = p.obj("clip~ -0.6 0.6", [start, scrape, again])
+        p.obj("delwrite~ wire-${p.id}-$i 40", [held])
+        sounds.push(p.obj("*~ 2.5", [held]))
+    }
+    let low: [i64; 2] = [92, 149]
+    let way: [str; 2] = ["43", "31"]
+    for i in 0..2 {
+        p.copy = i > 0
+        p.stage("TURNS", 1, 2, "A knock runs along all the turns of a spring, comes back, and runs again. That is the echo in it.", 2)
+        let rough = p.obj("*~ 0.12", [p.obj("*~", [p.obj("noise~")], [bows[i]])])
+        let kick = p.obj("+~", [hits[i], rough, guest])
+        let back = p.obj("delread4~ coil-${p.id}-$i", [p.obj("*~ ${way[i]}", [p.glide("slack")])])
+        let turned = p.obj("*~", [p.obj("lop~ 3200", [back])], [p.obj("*~ -1", [p.glide("echo")])])
+        let round = p.obj("clip~ -1 1", [p.obj("hip~ 60", [kick]), turned])
+        p.obj("delwrite~ coil-${p.id}-$i 100", [round])
+        sounds.push(p.obj("*~ 1.2", [back]))
+        p.stage("BOING", 2, 2, "The whole spring swings too, at three pitches that don't fit together. A hard pluck stretches it, so it starts high and sinks.", 2)
+        let wide = p.obj("clip~ 0 1", [p.obj("rpole~ 0.9997", [p.obj("*~ 0.01", [hits[i]])])])
+        let pull = p.obj("*~", [p.glide("pull")], [p.obj("+~ 1", [p.obj("*~ 0.5", [wide])])])
+        let q = p.obj("r ${p.id}-long")
+        for times in [100i64, 276, 540] { sounds.push(p.obj("*~ 6", [p.obj("vcf~ 50", [kick], [p.obj("*~ ${low[i] * times / 100}", [pull]), q])])) }
+    }
+    p.copy = false
+    p.stage("PIEZO", 3, 1, "One disc under the lid feels all of it through the wood. It hears little bass, and too much around 3 kHz.")
+    let heard = p.piezo(sounds)
+    p.stage("PREAMP", 4, 1, "Makes the weak signal of the disc loud. Far up, a touch is a thunderstorm.")
+    let bent = p.soften([p.scale([heard], "drive")])
+    let out = p.scale([p.obj("lop~ 9000", [bent])], "level")
+    p.stage("OUT", 5, 1, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
+    p.output(out)
+}
+
 /// An electric drill, a work piece and two contact microphones.
 priv fn Patch.drill(mut p: Patch) {
     p.stage("TRIGGER", 0, 0, "Runs while you hold it, or for as long as it is locked.")
@@ -563,10 +648,9 @@ priv fn Patch.drill(mut p: Patch) {
     p.stage("PIEZOS", 4, 0, "Two brass discs that turn shaking into voltage. MIC fades from the one on the motor to the one on the piece. Discs hear little bass, and too much around 3 kHz.")
     let near = p.scale([motor], "near")
     let far = p.scale([work], "far")
-    let thin = p.obj("hip~ 90", [near, far])
-    let sharp = p.obj("*~ 0.8", [p.obj("bp~ 3200 2", [thin])])
+    let heard = p.piezo([near, far])
     p.stage("PREAMP", 5, 0, "Makes the weak signal of the discs loud. Far up it presses everything flat, and that is the wall of noise.")
-    let hot = p.scale([thin, sharp], "drive")
+    let hot = p.scale([heard], "drive")
     let bent = p.soften([hot])
     let mild = p.obj("lop~ 9000", [bent])
     let out = p.scale([mild], "level")
@@ -922,6 +1006,7 @@ pub fn make_patch(kind: u64, serial: u64, channel: u64 = 1, frames: u64 = 0) -> 
         KALIMBA => p.kalimba()
         TALEMPONG => p.talempong(channel)
         DRILL => p.drill()
+        SPRINGS => p.springs()
         // A sticker has no sound, and so no steps.
         STICKER | JNB | BENGAWAN => {}
         NEO => {

@@ -37,6 +37,8 @@ priv enum Hit {
     Tine { node: u64, which: u64 }
     /// A gong of a talempong.
     Gong { node: u64, which: u64 }
+    /// A spring, a wire or a tine of a spring box.
+    Part { node: u64, which: u64 }
     Body(u64)
     Cable(u64)
     /// A button of the small menu on a cable.
@@ -75,6 +77,8 @@ priv enum Drag {
     Tine { node: u64, last: u64 }
     /// The mouse goes over the gongs of a talempong. `last` is the gong under it, or `GONGS`, and the place is in the box.
     Gong { node: u64, last: u64, u: i64, v: i64 }
+    /// The same over a spring box, with `METALS` for none. Going on along one part bows it.
+    Rub { node: u64, last: u64, u: i64, v: i64 }
     /// `fresh` is a box that just came out of the tray and hasn't left it yet.
     Body { node: u64, dx: i64, dy: i64, fresh: bool }
     /// The mouse went down on a cassette. It is a click if it doesn't move.
@@ -774,6 +778,13 @@ pub fn App.hit_gong(mut a: App, id: u64, which: u64, u: i64, v: i64) {
     a.send("~${letters[which..which + 1]}${a.nodes[id].serial}", force)
 }
 
+/// Plucks a part of a spring box at a place in it.
+pub fn App.pluck_part(mut a: App, id: u64, which: u64, u: i64, v: i64) {
+    let force = part_force(which, u, v)
+    a.nodes[id].dots[which] = force
+    a.send("n${a.nodes[id].serial}-t$which", force)
+}
+
 /// Lets go of every note, for when the window loses the keyboard.
 pub fn App.release_all(mut a: App) {
     for id in a.order.clone() {
@@ -1153,6 +1164,18 @@ pub fn App.step(mut a: App, now: f64) {
             a.bank.ask_gongs()
             let ring = a.nodes[id].knobs[1].value
             for i in 0..GONGS { a.nodes[id].dots[i] *= std.f64.exp(0.0 - dt / (if free_ring(ring) { 0.5 } else { std.f64.min(0.5, gong_time(ring)) })) }
+        }
+        if a.nodes[id].kind == SPRINGS {
+            let time = std.f64.min(0.8, spring_time(a.nodes[id].knobs[1].value))
+            for i in 0..METALS {
+                let bow = a.nodes[id].steps[i]
+                a.nodes[id].dots[i] = std.f64.max(a.nodes[id].dots[i] * std.f64.exp(0.0 - dt / time), bow * 0.6)
+                if bow == 0.0 { continue }
+                a.send("n${a.nodes[id].serial}-b$i", bow)
+                // The hand gets slower if the mouse doesn't go on.
+                a.nodes[id].steps[i] = if bow < 0.01 { 0.0 } else { bow * std.f64.exp(0.0 - dt * 9.0) }
+                if a.nodes[id].steps[i] == 0.0 { a.send("n${a.nodes[id].serial}-b$i", 0.0) }
+            }
         }
         if a.nodes[id].kind == DRILL {
             let want = if drilling(a.nodes[id]) { drill_turns(a.nodes[id].knobs[0].value) / 50.0 * (1.0 - 0.45 * a.nodes[id].knobs[1].value) } else { 0.0 }
@@ -1587,6 +1610,7 @@ priv fn App.find(a: App, x: i64, y: i64) -> Hit {
         }
         if n.kind == KALIMBA { if tine_at(u, v) is .Some(i) { return .Tine { node: id, which: i } } }
         if n.kind == TALEMPONG { if gong_at(u, v) is .Some(i) { return .Gong { node: id, which: i } } }
+        if n.kind == SPRINGS { if part_at(u, v) is .Some(i) { return .Part { node: id, which: i } } }
         // Between the parts of a box that isn't a plain rectangle, the desk shows.
         if a.stills[n.kind].picture.px[(v * n.w + u).to_u64()] == 0 { continue }
         return .Body(id)
@@ -1770,7 +1794,7 @@ pub fn App.toggle_sheet(mut a: App) {
     if at is .Cable(_) { if a.box_at(px, py) is .Some(id) { at = .Body(id) } }
     let sheet: Option<Sheet> = match at {
         .Tool(kind) => .Some(Sheet.new(kind, .None))
-        .Knob { node, .. } | .Button { node, .. } | .Input { node, .. } | .Piano { node, .. } | .Tine { node, .. } | .Gong { node, .. } => .Some(Sheet.new(a.nodes[node].kind, .Some(node), a.nodes[node].serial, a.nodes[node].frames))
+        .Knob { node, .. } | .Button { node, .. } | .Input { node, .. } | .Piano { node, .. } | .Tine { node, .. } | .Gong { node, .. } | .Part { node, .. } => .Some(Sheet.new(a.nodes[node].kind, .Some(node), a.nodes[node].serial, a.nodes[node].frames))
         .Output(id) | .Body(id) | .Display(id) | .Cassette(id) => .Some(Sheet.new(a.nodes[id].kind, .Some(id), a.nodes[id].serial, a.nodes[id].frames))
         _ => .None
     }
@@ -1914,6 +1938,12 @@ pub fn App.mouse_down(mut a: App, x: f64, y: f64, twice: bool) {
             a.pluck(node, which, py - a.nodes[node].y)
             a.drag = .Tine { node, last: which }
         }
+        .Part { node, which } => {
+            let u = px - a.nodes[node].x
+            let v = py - a.nodes[node].y
+            a.pluck_part(node, which, u, v)
+            a.drag = .Rub { node, last: which, u, v }
+        }
         .Gong { node, which } => {
             let u = px - a.nodes[node].x
             let v = py - a.nodes[node].y
@@ -2029,6 +2059,25 @@ pub fn App.mouse_move(mut a: App, x: f64, y: f64, fine: bool) {
                 }
                 a.drag = .Tine { node, last: which }
             }
+        }
+        .Rub { node, last, u, v } => {
+            let to_u = px - a.nodes[node].x
+            let to_v = py - a.nodes[node].y
+            let parts = std.num.max(std.num.max(to_u - u, u - to_u), std.num.max(to_v - v, v - to_v)) / 3 + 1
+            let at = last
+            for k in ZERO + 1..parts + 1 {
+                let on_u = u + (to_u - u) * k / parts
+                let on_v = v + (to_v - v) * k / parts
+                let here = part_at(on_u, on_v) ?? METALS
+                if here != at && here < METALS { a.pluck_part(node, here, on_u, on_v) }
+                at = here
+            }
+            // Only along the part, as a bow does, and not across.
+            if at == last && at < METALS {
+                let far = if at < 4 { to_u - u } else { to_v - v }
+                a.nodes[node].steps[at] = std.f64.min(1.0, a.nodes[node].steps[at] + std.num.max(far, 0 - far).to_f64() * 0.03)
+            }
+            a.drag = .Rub { node, last: at, u: to_u, v: to_v }
         }
         .Gong { node, last, u, v } => {
             let to_u = px - a.nodes[node].x
@@ -2276,7 +2325,7 @@ pub fn App.cursor(a: App) -> u32 {
     }
     if a.drag is .Nothing && a.hover is .Display(_) { return 4 }
     if a.drag is .Nothing { return if a.hover is .Nothing | .Tray { 0 } else if a.hover is .Body(_) | .Tool(_) | .Cable(_) { 1 } else { 3 } }
-    if a.drag is .Piano(_) | .Tine { .. } | .Gong { .. } | .Steps { .. } | .Button(_) | .Cassette { .. } { 3 } else { 2 }
+    if a.drag is .Piano(_) | .Tine { .. } | .Gong { .. } | .Rub { .. } | .Steps { .. } | .Button(_) | .Cassette { .. } { 3 } else { 2 }
 }
 
 // ---- pictures ----
@@ -2348,6 +2397,7 @@ priv fn App.hint(a: App) -> str {
         .Input { node, port } => "${a.nodes[node].title}  IN ${port + 1}: ${if a.plugged(node, port) is .Some(_) { "PULL THE PLUG OUT" } else { "ROOM FOR ONE CABLE" }}"
         .Output(id) => "${a.nodes[id].title}  OUT: DRAG A NEW CABLE"
         .Tine { node, which } => "${a.nodes[node].title}  ${tine_name(which)}: PLUCK IT, OR DRAG ACROSS THE TINES. LOUDER NEAR THE TIPS"
+        .Part { node, which } => "${a.nodes[node].title}  ${part_name(which)}: CLICK TO PLUCK IT. DRAG ALONG IT TO BOW IT"
         .Gong { node, which } => "${a.nodes[node].title}  ${gong_name(which)}: HIT IT, OR DRAG ACROSS THE GONGS.${if a.bank.casts[which] is .Made { " RECORDING NOT FOUND: MADE FROM WAVES" } else { " LOUDEST IN THE MIDDLE" }}"
         .Piano { .. } => "PLAY WITH A S D F, OR THE MOUSE"
         .Body(id) => if is_sticker(a.nodes[id].kind) { "${a.nodes[id].title}  DRAG IT ANYWHERE.  DELETE: TAKE IT OFF.  I: READ ABOUT IT" } else { "${a.nodes[id].title}  DRAG TO MOVE, OR BACK TO THE TOOLS.  I: READ ABOUT IT" }

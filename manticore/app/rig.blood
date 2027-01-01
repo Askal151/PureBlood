@@ -35,18 +35,20 @@ pub const CONSOLE: u64 = 18
 pub const TALEMPONG: u64 = 19
 /// An electric drill with contact microphones. It is in `drill.blood`.
 pub const DRILL: u64 = 20
+/// A cigar box with springs, wires and a fork. It is in `springs.blood`.
+pub const SPRINGS: u64 = 21
 /// How many kinds make or change sound. They come first.
-pub const DEVICES: u64 = 21
+pub const DEVICES: u64 = 22
 // The rest are stickers. They make no sound, and stick to the box that they're dropped on.
-pub const STICKER: u64 = 21
+pub const STICKER: u64 = 22
 /// Of the Jogja Noise Bombing festival.
-pub const JNB: u64 = 22
+pub const JNB: u64 = 23
 /// Of the Bengawan Noise Syndicate.
-pub const BENGAWAN: u64 = 23
-pub const KINDS: u64 = 24
+pub const BENGAWAN: u64 = 24
+pub const KINDS: u64 = 25
 
 @derive(Copy, Eq)
-pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Console, Talempong, Drill, Sticker }
+pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Console, Talempong, Drill, Springs, Sticker }
 
 /// A rotary knob, or a fader if `travel` isn't 0. A fader's place is the top of its slot.
 pub struct Knob {
@@ -148,9 +150,9 @@ pub struct Node {
     pub frames: u64
     /// A loop that goes on the tape as soon as the lid is open.
     pub next: Vec<f32>
-    /// The last steps of a Benjolin, from -1 to 1, or how loud the sound in a FOG's memory is, from 0 to 1.
+    /// The last steps of a Benjolin, from -1 to 1, or how loud the sound in a FOG's memory is, or how fast each part of a spring box is bowed, from 0 to 1.
     pub steps: Vec<f64>
-    /// How far back each grain of a FOG is, or how loud its pitches are, or how far each tine of a kalimba or gong of a talempong swings, from 0 to 1.
+    /// How far back each grain of a FOG is, or how loud its pitches are, or how far each tine of a kalimba or gong of a talempong or part of a spring box swings, from 0 to 1.
     pub dots: Vec<f64>
     pub reel: Reel
     /// The rows of a step sequencer, and the step that is heard, or -1.
@@ -372,6 +374,14 @@ pub fn make_node(kind: u64) -> Node {
             for i in 0..4 { n.knobs.push(knob(names[i], 46 + i.to_i64() * 29, 130, values[i])) }
             n.dots = Vec.filled(TINES, 0.0)
             n.output = .Some(Spot { x: 143, y: 104 })
+            n
+        }
+        SPRINGS => {
+            let n = node(kind, "SPRING BOX", .Springs, 208, 150, [knob("TENSION", 50, 124, 0.0, -12.0, 12.0), knob("RING", 84, 124, 0.6), knob("GAIN", 118, 124, 0.35), knob("VOL", 152, 124, 0.6)])
+            n.dots = Vec.filled(METALS, 0.0)
+            n.steps = Vec.filled(METALS, 0.0)
+            n.inputs.push(Spot { x: 13, y: 124 })
+            n.output = .Some(Spot { x: 194, y: 124 })
             n
         }
         DRILL => {
@@ -706,6 +716,24 @@ pub fn send_knob(mut out: Vec<Message>, n: Node, which: u64) {
             3 => put(mut out, name, "drive", curve(0.5, 12.0, v))
             _ => put(mut out, name, "level", v)
         }
+        .Springs => match which {
+            0 => {
+                let pull = std.f64.pow(2.0, v / 12.0)
+                put(mut out, name, "pull", pull)
+                // A wave goes along a tighter wire in less time.
+                put(mut out, name, "slack", 1.0 / pull)
+            }
+            1 => {
+                let time = spring_time(v)
+                put(mut out, name, "ring", std.f64.exp(-1.0 / (44100.0 * time)))
+                // What is left of a wave each time that it comes back.
+                put(mut out, name, "keep", std.f64.exp(-0.01 / time))
+                put(mut out, name, "echo", 0.9 * std.f64.exp(-0.04 / time))
+                put(mut out, name, "long", std.f64.clamp(time * 90.0, 8.0, 200.0))
+            }
+            2 => put(mut out, name, "drive", curve(0.5, 40.0, v))
+            _ => put(mut out, name, "level", v)
+        }
         .Drill => match which {
             0 => {
                 put(mut out, name, "speed", drill_turns(v))
@@ -839,8 +867,9 @@ pub fn show_knob(n: Node, which: u64) -> str {
     if id == LOOPER && which == 2 { return "${if n.hold { "REVERSE " } else { "" }}${decimal(loop_speed(v), 2)}X" }
     if id == STEPPER && which == 8 { return "${round(v)} BPM" }
     if id == STEPPER && which == 9 { return if v < 0.005 { "STRAIGHT" } else { "${round(50.0 + v * 25.0)}% : ${round(50.0 - v * 25.0)}%" } }
-    if ((id == KALIMBA || id == TALEMPONG) && which == 0) || (id == STEPPER && which < 4) { return "${if v >= 0.5 { "+" } else if v < -0.5 { "-" } else { "" }}${round(std.f64.abs(v))} KEYS" }
+    if ((id == KALIMBA || id == TALEMPONG || id == SPRINGS) && which == 0) || (id == STEPPER && which < 4) { return "${if v >= 0.5 { "+" } else if v < -0.5 { "-" } else { "" }}${round(std.f64.abs(v))} KEYS" }
     if id == KALIMBA && which == 1 { return "${decimal(ring_time(v), 2)} S" }
+    if id == SPRINGS && which == 1 { return "${decimal(spring_time(v), 2)} S" }
     if id == DRILL && which == 0 { return "${round(drill_turns(v) * 60.0)} RPM" }
     if id == DRILL && which == 2 { return "${round(v * 100.0)}% ${stuff_name(n.mode)}" }
     if id == TALEMPONG && which == 1 { return if free_ring(v) { "FREE" } else { "DAMPED AFTER ${decimal(gong_time(v), 2)} S" } }
