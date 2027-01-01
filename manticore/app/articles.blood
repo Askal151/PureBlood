@@ -21,6 +21,7 @@ pub fn article(kind: u64) -> Article {
         LOOPER => about_looper()
         KALIMBA => about_kalimba()
         STEPPER => about_stepper()
+        CONSOLE => about_console()
         STICKER => about_fest()
         JNB => about_jogja()
         BENGAWAN => about_bengawan()
@@ -460,7 +461,7 @@ priv fn about_stepper() -> Article {
             fact("Try this", "Click the name of a row and choose a sound of your own. Tune one row far down. Then start a second sequencer at another tempo, and let them argue.")
         ]
         words: [fact("Pattern", "The marks of one round"), fact("Swing", "Uneven steps, long and short, like somebody walking with a limp"), fact("BPM", "Beats per minute")]
-        also: [LOOPER, NEO, DRONE]
+        also: [LOOPER, NEO, CONSOLE]
         cards: [
             card("Clock", .Clock, "An even tick, as fast as TEMPO says.")
             card("Steps", .Marks, "The light moves on. Is there a mark? Then play.")
@@ -474,6 +475,37 @@ priv fn about_stepper() -> Article {
 }
 
 // ---- the stickers, which only have an article ----
+
+priv fn about_console() -> Article {
+    Article {
+        short: "A game console with its lid off. A wire on the cartridge makes it misread its own game: that is circuit bending."
+        facts: [fact("Family", "Circuit bending, glitch art"), fact("Born", "1960s, as an accident"), fact("People", "Reed Ghazala, Jeff Donaldson (noteNdo), Cory Arcangel"), fact("See it", "Cory Arcangel, Super Mario Clouds, 2002")]
+        parts: [
+            fact("What it is", "You open a toy or a console and connect places that were never meant to touch. The machine goes on as well as it can, with wrong numbers. Nobody can say beforehand what comes out. You search, and you keep what you like.")
+            fact("Where it comes from", "As a teenager in the 1960s, Reed Ghazala left an open toy amplifier in a drawer, where metal touched it, and it began to howl. He built instruments from that idea, and named it circuit bending in 1992. Around 2001 Jeff Donaldson bent a game console for its pictures.")
+            fact("On stage", "Players put the bent machine on the table with its picture on the wall. Sound and picture break in the same moment, because one wire does both. When it crashes, they press RESET, and that is part of the show.")
+            fact("Try this", "Clip the wire to contact 4 and plug the DRONE BOX into BEND IN. Its tone draws lines down the television. Then try contact 6 and listen to the music.")
+        ]
+        words: [fact("Glitch", "A short fault that you can see or hear"), fact("ROM", "A chip that only answers: you give it an address, it says a number")]
+        also: [NEO, BENJOLIN, STEPPER]
+        cards: [
+            card("Your signal", .Sine, "Sound from the cable is only a voltage that goes up and down.")
+            card("High or low", .Square, "A digital wire knows only two states. The clip forces one of them on a contact.")
+            card("Wrong numbers", .Steps, "The console asks for one number and gets another: a wrong picture, a wrong note.")
+            card("On it goes", .Buzz, "It draws and plays what it got, 60 pictures a second. Or it crashes.")
+        ]
+        again: .None
+        like: "It is like whispering one wrong letter into each word while somebody reads a story aloud. Some words still work, some are funny, and some stop the reader."
+        controls: [
+            push_on("Contacts", "Click one to clip the wire on, or off. With nothing in BEND, BIAS turns up by itself. 1 to 4 spoil pictures, 5 the map, 6 and 7 mostly the music, 8 the program.")
+            dial(1, "Pulls the wire up or down without a cable. In the middle it lets go.")
+            dial(2, "How strongly the cable pulls.")
+            dial(0, "The clock. Slower is lower, and the game runs slower too.")
+            dial(3, "How loud the television is.")
+            push_on("Cartridge", "Click the board for your own .nes file. Click the television to play.")
+        ]
+    }
+}
 
 priv fn about_fest() -> Article {
     Article {

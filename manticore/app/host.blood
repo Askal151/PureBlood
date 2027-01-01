@@ -241,6 +241,7 @@ pub fn host_preview_at(handle: u64, at: u64) {
 @export("mtc_load_size")
 pub fn host_load_size(handle: u64) -> u64 {
     with_app(handle, 0, { mut a =>
+        a.next_cartridge()
         if a.load is .Some(l) { return l.samples.len() }
         // An empty slot of the bank needs no samples, only a word.
         while !a.bank.due.is_empty() {
@@ -273,6 +274,26 @@ pub fn host_take_load(handle: u64, mut out: [f32]) -> u64 {
     })
 }
 
+/// A picture of a console, as `mtc_sound_picture` gives it.
+@export("mtc_take_picture")
+pub fn host_take_picture(handle: u64, serial: u64, picture: [u8]) { with_app(handle, (), { mut a => a.take_picture(serial, picture) }) }
+
+/// True once when the player wants to choose a cartridge file.
+@export("mtc_wants_cartridge")
+pub fn host_wants_cartridge(handle: u64) -> bool { with_app(handle, false, { mut a => std.mem.replace(mut a.wants_cartridge, false) }) }
+
+/// A cartridge file is dropped at a pixel. Answers whether a console waits for it now.
+@export("mtc_drop_cartridge")
+pub fn host_drop_cartridge(handle: u64, x: f64, y: f64) -> bool { with_app(handle, false, { mut a => a.drop_cartridge(x, y) }) }
+
+/// Whether a console can play this file. If not, the bar says why.
+@export("mtc_try_cartridge")
+pub fn host_try_cartridge(handle: u64, file: [u8]) -> bool { with_app(handle, false, { mut a => a.try_cartridge(file) }) }
+
+/// The file of the cartridge `nes NAME`, or nothing if it can't be read.
+@export("mtc_take_cartridge")
+pub fn host_take_cartridge(handle: u64, name: [u8], file: [u8]) { with_app(handle, (), { mut a => a.take_cartridge(std.text.from_utf8_lossy(name.to_vec()), file) }) }
+
 @export("mtc_release_all")
 pub fn host_release_all(handle: u64) { with_app(handle, (), { mut a => a.release_all() }) }
 
@@ -304,7 +325,7 @@ pub fn host_read_log(handle: u64, text: [u8]) { with_app(handle, (), { mut a => 
 
 // The sound engine has a handle of its own, and only the audio thread uses it once it plays.
 
-/// Pure Data's inputs: the microphone, and one for each NEO, FOG, looper and step sequencer. FOGs and loopers have an output too, after the two
+/// Pure Data's inputs: the microphone, and one for each NEO, FOG, looper, step sequencer and console. FOGs, loopers and consoles have an output too, after the two
 /// for the speakers. All of these are there twice: first for the sum of left and right, then for how they differ.
 pub const CHIPS: u64 = 24
 priv const INS: u64 = 1 + CHIPS * 2
@@ -320,6 +341,9 @@ pub struct Sound {
     /// Loopers of boxes that are gone. Giving back their memory would take too long here, so the next ones use it.
     priv spare: Vec<Looper>
     priv steppers: Vec<Stepper>
+    /// The consoles, and those of boxes that are gone, for the next ones.
+    priv consoles: Vec<Bent>
+    priv old_consoles: Vec<Bent>
     pub sampler: Sampler
     priv air: Air
     priv inputs: Vec<f32>
@@ -331,10 +355,12 @@ pub struct Sound {
     /// Blocks since the start, and when the last loop began to arrive.
     priv blocks: u64
     priv began: u64
+    /// Patches came or went since the last block, and the DSP chain has to be sorted again before the next one.
+    priv stale: bool
 }
 
 pub fn Sound.new(sample_rate: f32) -> Sound {
-    let s = Sound { engine: pd.Engine.new(INS, OUTS, sample_rate), patches: Map.new(), chips: [], fogs: [], loopers: [], spare: [], steppers: [], sampler: Sampler.new(), air: Air.new(sample_rate.to_f64()), inputs: Vec.filled(INS * pd.BLOCK, 0.0), outputs: Vec.filled(OUTS * pd.BLOCK, 0.0), line: Vec.filled(pd.BLOCK * 2, 0.0), frames: 0, blocks: 0, began: 0 }
+    let s = Sound { engine: pd.Engine.new(INS, OUTS, sample_rate), patches: Map.new(), chips: [], fogs: [], loopers: [], spare: [], steppers: [], consoles: [], old_consoles: [], sampler: Sampler.new(), air: Air.new(sample_rate.to_f64()), inputs: Vec.filled(INS * pd.BLOCK, 0.0), outputs: Vec.filled(OUTS * pd.BLOCK, 0.0), line: Vec.filled(pd.BLOCK * 2, 0.0), frames: 0, blocks: 0, began: 0, stale: false }
     for i in 0..CHIPS { s.chips.push(Chip.new(0)) }
     let _ = s.engine.open_text(silence_patch())
     s.engine.set_dsp(true)
@@ -364,6 +390,11 @@ priv fn Sound.stepper(s: Sound, serial: u64) -> Option<u64> {
     .None
 }
 
+priv fn Sound.console(s: Sound, serial: u64) -> Option<u64> {
+    for i in 0..s.consoles.len() { if s.consoles[i].serial == serial { return .Some(i) } }
+    .None
+}
+
 priv fn Sound.fog(s: Sound, serial: u64) -> Option<u64> {
     for i in 0..s.fogs.len() { if s.fogs[i].serial == serial { return .Some(i) } }
     .None
@@ -371,6 +402,8 @@ priv fn Sound.fog(s: Sound, serial: u64) -> Option<u64> {
 
 /// Computes 64 frames of stereo. `mic` is one channel.
 pub fn Sound.tick(mut s: Sound, mic: [f32], mut out: [f32]) {
+    // Once for all the patches of this block, not once for each.
+    if std.mem.replace(mut s.stale, false) { s.engine.set_dsp(true) }
     for i in 0..pd.BLOCK { s.inputs[i * INS] = mic[i] }
     for i in 0..CHIPS { if s.chips[i].serial != 0 { s.chips[i].play(mut s.inputs, i + 1, INS, s.engine.sample_rate.to_f64()) } }
     // A FOG hears what its patch sent during the last block.
@@ -394,6 +427,13 @@ pub fn Sound.tick(mut s: Sound, mic: [f32], mut out: [f32]) {
         for i in 0..pd.BLOCK { for k in 0..2 { s.inputs[i * INS + 1 + place + k * CHIPS] = s.line[i * 2 + k] } }
         if s.steppers[k].report() is .Some(text) { s.engine.log.push(text) }
     }
+    for k in 0..s.consoles.len() {
+        let place = s.consoles[k].place
+        for i in 0..pd.BLOCK { s.line[i * 2] = s.outputs[i * OUTS + 2 + place] }
+        s.consoles[k].play(mut s.line, s.engine.sample_rate.to_f64())
+        for i in 0..pd.BLOCK { s.inputs[i * INS + 1 + place] = s.line[i * 2] }
+        if s.consoles[k].report() is .Some(text) { s.engine.log.push(text) }
+    }
     s.engine.tick(s.inputs, mut s.outputs)
     for i in 0..pd.BLOCK { for side in 0..2 { out[i * 2 + side] = s.outputs[i * OUTS + side] } }
     // What the player tries out in the soundbank goes straight to the speakers.
@@ -406,10 +446,12 @@ pub fn Sound.tick(mut s: Sound, mic: [f32], mut out: [f32]) {
 /// and a loop that is there earlier would keep that as a hole.
 pub const SETTLE: u64 = 40
 
-/// Puts a piece of a loop of `size` samples on the tape of a box, or a piece of a sound in the soundbank. Pieces come in order. Each has to be
+/// Puts a piece of a loop of `size` samples on the tape of a box, or a piece of a sound in the soundbank, or of a console's
+/// cartridge. Pieces come in order. Each has to be
 /// longer than the sound that is computed before the next one, or the tape comes round first. Answers false if the tape isn't there.
 pub fn Sound.fill(mut s: Sound, serial: u64, size: u64, at: u64, samples: [f32]) -> bool {
     if serial >= BANKED { return s.sampler.fill(serial - BANKED, size, at, samples) }
+    if s.console(serial) is .Some(i) { return s.consoles[i].fill(size, at, samples) }
     if at == 0 { s.began = s.blocks }
     // The tape moves on while the pieces arrive.
     let age = size - at + (s.blocks - s.began) * pd.BLOCK
@@ -437,19 +479,29 @@ pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
     if name[0] == '+' && name.len() > 1 {
         let kind = digits(name, 1)
         let channel: u64 = 1
-        if kind == NEO || kind == FOG || kind == LOOPER || kind == STEPPER {
+        if kind == NEO || kind == FOG || kind == LOOPER || kind == STEPPER || kind == CONSOLE {
             let .Some(free) = s.chip(0) else { return false }
             channel = free + 2
             // For the others, the chip only keeps the place. It is never switched on.
             s.chips[free] = Chip.new(serial)
             if kind == STEPPER { s.steppers.push(Stepper.new(serial, free, s.engine.sample_rate.to_f64())) }
             if kind == FOG { s.fogs.push(Fog.new(serial, free)) }
+            if kind == CONSOLE {
+                let old: Option<Bent> = try s.old_consoles.pop()
+                if move old is .Some(old) {
+                    let c = old
+                    c.reuse(serial, free)
+                    s.consoles.push(move c)
+                } else { s.consoles.push(Bent.new(serial, free)) }
+            }
             if kind == LOOPER {
                 let l = s.spare.pop() ?? Looper.new(s.engine.sample_rate.to_u64())
                 l.reuse(serial, free)
                 s.loopers.push(move l)
             }
         }
+        s.engine.dsp = false
+        s.stale = true
         if !s.engine.open_text(build_patch(kind, serial, channel, s.frames)) { return false }
         s.frames = 0
         s.patches.insert(serial, s.engine.open[s.engine.open.len() - 1])
@@ -457,12 +509,18 @@ pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
     }
     if name[0] == '-' {
         let .Some(patch) = s.patches.remove(serial) else { return false }
+        s.engine.dsp = false
+        s.stale = true
         s.engine.close_patch(patch)
         if s.chip(serial) is .Some(i) { s.chips[i] = Chip.new(0) }
         if s.fog(serial) is .Some(i) { let _ = s.fogs.swap_remove(i) ?? Fog.new(0, 0) }
         if s.stepper(serial) is .Some(i) {
             let _ = s.steppers.swap_remove(i) ?? Stepper.new(0, 0, 1.0)
             s.sampler.leave(serial)
+        }
+        if s.console(serial) is .Some(i) {
+            let old: Option<Bent> = try s.consoles.swap_remove(i)
+            if move old is .Some(c) { s.old_consoles.push(move c) }
         }
         if s.looper(serial) is .Some(i) { s.spare.push(s.loopers.swap_remove(i) ?? Looper.new(0)) }
         return true
@@ -475,6 +533,7 @@ pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
     if name[0] == '~' && name.len() > 2 {
         if s.fog(digits(name, 2)) is .Some(i) { return s.fogs[i].set(name[1], value) }
         if s.looper(digits(name, 2)) is .Some(i) { return s.loopers[i].set(name[1], value) }
+        if s.console(digits(name, 2)) is .Some(i) { return s.consoles[i].set(name[1], value) }
         if s.stepper(digits(name, 2)) is .Some(i) { return s.steppers[i].set(name[1], value) }
         let .Some(i) = s.chip(digits(name, 2)) else { return false }
         return s.chips[i].set(name[1], value)
@@ -512,6 +571,16 @@ pub fn host_sound_tick(sound: u64, sound_in: [f32], mut sound_out: [f32]) -> boo
     with_sound(sound, false, { mut s =>
         s.tick(sound_in, mut sound_out)
         true
+    })
+}
+
+/// Copies the next finished picture of a console into `out`, which has room for 256 by 240 colour numbers. Answers the box's number, or 0 if
+/// there is no new one.
+@export("mtc_sound_picture")
+pub fn host_sound_picture(sound: u64, mut out: [u8]) -> u64 {
+    with_sound(sound, 0, { mut s =>
+        for i in 0..s.consoles.len() { if s.consoles[i].show(mut out) { return s.consoles[i].serial } }
+        0
     })
 }
 

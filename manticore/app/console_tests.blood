@@ -1,0 +1,321 @@
+namespace manticore
+
+/// Lets a console run for so many sound blocks with the same input.
+priv fn run_console(mut b: Bent, blocks: u64, input: f32) -> f32 {
+    let line: Vec<f32> = Vec.filled(128, 0.0)
+    let most: f32 = 0.0
+    for _ in 0..blocks {
+        for i in 0..64 { line[i * 2] = input }
+        b.play(mut line, 44100.0)
+        for i in 0..64 {
+            assert line[i * 2] > -1.5 && line[i * 2] < 1.5
+            most = std.f32.max(most, std.f32.abs(line[i * 2]))
+        }
+    }
+    most
+}
+
+/// How many dots of two pictures differ.
+priv fn unlike(a: [u8], b: [u8]) -> u64 {
+    let count: u64 = 0
+    for i in 0..a.len() { if a[i] != b[i] { count += 1 } }
+    count
+}
+
+test "the cartridge that comes with it can be played, and it makes pictures and sound" {
+    assert refuses(cartridge()).is_empty()
+    let b = Bent.new(7, 0)
+    let loud = run_console(mut b, 1400, 0.0)
+    // Two seconds of 60 pictures each, and not in silence.
+    assert b.nes.frames > 115 && b.nes.frames < 125 && loud > 0.05 && !b.nes.jammed
+    let colors: [bool; 64] = [false; 64]
+    for c in b.nes.screen { colors[c.to_u64()] = true }
+    let count: u64 = 0
+    for c in colors { if c { count += 1 } }
+    assert count > 9
+    let out: Vec<u8> = Vec.filled(SCREEN_W * SCREEN_H, 0)
+    assert b.show(mut out) && !b.show(mut out)
+    assert unlike(out, b.nes.screen) == 0
+}
+
+test "each contact spoils the game, and nothing happens without a pull" {
+    let plain = Bent.new(1, 0)
+    let _ = run_console(mut plain, 1000, 0.0)
+    for contact in 0..CONTACTS {
+        let quiet = Bent.new(1, 0)
+        assert quiet.set('t', (1u64 << contact).to_f32())
+        let _ = run_console(mut quiet, 1000, 0.05)
+        assert unlike(quiet.nes.screen, plain.nes.screen) == 0
+        // High or low: one of them differs from what the chip says.
+        let most: u64 = 0
+        for way in 0..2 {
+            let bent = Bent.new(1, 0)
+            assert bent.set('t', (1u64 << contact).to_f32())
+            let _ = run_console(mut bent, 1000, if way == 0 { 0.5 } else { -0.5 })
+            most = std.num.max(most, unlike(bent.nes.screen, plain.nes.screen))
+        }
+        assert most > 300
+    }
+}
+
+test "the program contact crashes the game, and RESET brings it back" {
+    let b = Bent.new(3, 0)
+    let _ = b.set('t', 128.0)
+    let _ = run_console(mut b, 400, 0.0)
+    assert !b.nes.jammed
+    let _ = b.set('b', 1.0)
+    let _ = run_console(mut b, 400, 0.0)
+    let _ = b.set('b', 0.0)
+    let before = b.nes.screen.clone()
+    let _ = run_console(mut b, 200, 0.0)
+    assert unlike(before, b.nes.screen) == 0
+    let _ = b.set('x', 1.0)
+    let _ = run_console(mut b, 400, 0.0)
+    assert !b.nes.jammed && unlike(before, b.nes.screen) > 1000
+}
+
+test "a switched off console is silent and dark" {
+    let b = Bent.new(3, 0)
+    let _ = run_console(mut b, 200, 0.0)
+    let out: Vec<u8> = Vec.filled(SCREEN_W * SCREEN_H, 0)
+    assert b.show(mut out)
+    let _ = b.set('o', 0.0)
+    assert run_console(mut b, 100, 0.0) == 0.0
+    assert b.show(mut out) && out[0] == 64 && !b.show(mut out)
+}
+
+test "files that are no cartridge are refused, also cut off ones and unknown chips" {
+    assert !refuses([]).is_empty() && !refuses(Vec.filled(40000, 78u8)).is_empty()
+    let file = cartridge()
+    assert !refuses(file[0..20000]).is_empty()
+    file[6] = 0x50
+    assert refuses(file).contains("MAPPER 5")
+    file[6] = 1
+    file[4] = 0
+    assert !refuses(file).is_empty()
+}
+
+test "a cartridge arrives in pieces, and a bad one changes nothing" {
+    let b = Bent.new(3, 0)
+    let file = cartridge()
+    let pieces: Vec<f32> = []
+    for byte in file { pieces.push(byte.to_f32()) }
+    let _ = run_console(mut b, 300, 0.0)
+    assert b.fill(pieces.len(), 0, pieces[0..10000]) && b.nes.frames > 10
+    assert !b.fill(pieces.len(), 500, pieces[500..600])
+    assert b.fill(pieces.len(), 10000, pieces[10000..])
+    let shown = b.nes.frames
+    let _ = run_console(mut b, 300, 0.0)
+    assert b.nes.frames > shown && !b.nes.jammed
+    let bad: Vec<f32> = Vec.filled(100, 1.0)
+    assert b.fill(100, 0, bad)
+    let _ = run_console(mut b, 30, 0.0)
+    assert !b.nes.jammed
+}
+
+/// A started desk with one console, and its number.
+priv fn with_console() -> (App, u64) {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let id = a.add_box(CONSOLE, 250, 60)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.out.clear()
+    (a, id)
+}
+
+priv fn says(a: App, name: str) -> Option<f32> {
+    let last: Option<f32> = .None
+    for m in a.out { if m.name == name { last = .Some(m.value) } }
+    last
+}
+
+priv fn press_at(mut a: App, id: u64, x: i64, y: i64) {
+    let o = a.offset()
+    a.mouse_down((a.nodes[id].x + x + o.x).to_f64(), (a.nodes[id].y + y + o.y).to_f64(), false)
+    a.mouse_up()
+}
+
+test "clicking contacts clips the wire on and off, and that can be undone and saved" {
+    let (a, id) = with_console()
+    let serial = a.nodes[id].serial
+    press_at(mut a, id, clip_x(3) + 3, CLIP_Y + 4)
+    assert a.nodes[id].clips == 8 && says(a, "~t$serial") == .Some(8.0f32)
+    a.step(1.1)
+    press_at(mut a, id, clip_x(0) + 3, CLIP_Y + 4)
+    assert a.nodes[id].clips == 9
+    a.step(1.2)
+    assert a.patch_text().contains("clips 9\n")
+    assert a.travel(false) && a.nodes[id].clips == 8 && says(a, "~t$serial") == .Some(8.0f32)
+    let s = read_patch(a.patch_text())
+    assert s.why.is_empty()
+    let found = false
+    for n in s.nodes { if n.kind == CONSOLE && n.clips == 8 { found = true } }
+    assert found
+}
+
+test "the keys play the game while the television is watched, and the pad works with the mouse" {
+    let (a, id) = with_console()
+    let pad = "~j${a.nodes[id].serial}"
+    let _ = a.key('X', true)
+    assert says(a, pad) is .None
+    let _ = a.key('X', false)
+    // The cables of the first desk lie over the television.
+    while !a.cables.is_empty() { let _ = a.unplug(0) }
+    let _ = a.draw(DESK_W, DESK_H)
+    press_at(mut a, id, 60, 60)
+    assert a.player() == .Some(id)
+    assert a.key('X', true)
+    assert a.nodes[id].pad == 1
+    assert a.key(2, true)
+    assert a.nodes[id].pad == 129
+    assert says(a, pad) == .Some(129.0f32)
+    assert a.key('X', false) && a.nodes[id].pad == 128
+    a.release_all()
+    assert a.nodes[id].pad == 0
+    assert a.key(ESCAPE, true) && a.player() is .None && a.started
+    let o = a.offset()
+    a.mouse_down((a.nodes[id].x + 107 + o.x).to_f64(), (a.nodes[id].y + 153 + o.y).to_f64(), false)
+    assert a.nodes[id].pad == 1
+    a.mouse_up()
+    assert a.nodes[id].pad == 0
+}
+
+test "a chosen cartridge goes to the console, and undoing brings the old one back" {
+    let (a, id) = with_console()
+    let serial = a.nodes[id].serial
+    press_at(mut a, id, 170, 20)
+    assert a.wants_cartridge
+    a.step(1.1)
+    a.take_cartridge("nes MY GAME.nes", cartridge())
+    a.next_cartridge()
+    assert a.nodes[id].cartridge == "nes MY GAME.nes"
+    if a.load is .Some(l) { assert l.serial == serial && l.samples.len() == cartridge().len() && l.samples[0] == 78.0 } else { assert false }
+    a.load = .None
+    a.step(1.2)
+    assert a.patch_text().contains("clips 0 nes MY GAME.nes\n")
+    assert a.travel(false) && a.nodes[id].cartridge.is_empty()
+    a.step(1.3)
+    assert says(a, "~c$serial") is .Some(_)
+    assert a.travel(true)
+    a.step(1.4)
+    a.next_cartridge()
+    assert a.load is .Some(_)
+}
+
+test "a desk file asks for its cartridge, and may not name other places" {
+    let (a, id) = with_console()
+    a.nodes[id].cartridge = "nes OTHER.nes"
+    let text = a.patch_text()
+    assert a.load_patch("X", text)
+    a.step(1.1)
+    assert a.bank.wants.contains("nes OTHER.nes")
+    a.take_cartridge("nes OTHER.nes", [])
+    assert a.notice.contains("OTHER.NES")
+    for bad in ["nes ../OTHER.nes", "nes .X.nes", "wav OTHER.wav", "nes OTHER.txt"] { assert !read_patch(text.replace("nes OTHER.nes", bad)).why.is_empty() }
+}
+
+test "a picture of the sound engine reaches the television" {
+    let (a, id) = with_console()
+    let picture: Vec<u8> = Vec.filled(SCREEN_W * SCREEN_H, 0x21)
+    a.take_picture(a.nodes[id].serial, picture)
+    assert a.nodes[id].tube.len() == TUBE_W * TUBE_H && a.nodes[id].tube[500] == 0xff64b0ff
+    a.take_picture(a.nodes[id].serial, Vec.filled(SCREEN_W * SCREEN_H, 200u8))
+    assert a.nodes[id].tube[500] == 0xff64b0ff
+    a.take_picture(a.nodes[id].serial, Vec.filled(SCREEN_W * SCREEN_H, 64u8))
+    assert a.nodes[id].tube.is_empty()
+}
+
+test "the console plays through Pure Data, and what comes in bends it" {
+    let heard: Vec<Vec<f32>> = []
+    for bent in 0..2 {
+        let s = Sound.new(44100.0)
+        assert s.take(std.bytes.of_str("+$CONSOLE"), 5.0) && s.take(std.bytes.of_str("+$AMP"), 6.0) && s.take(std.bytes.of_str("+$KEYS"), 7.0)
+        let n = make_node(CONSOLE)
+        n.serial = 5
+        n.clips = if bent == 1 { 32 } else { 0 }
+        let out: Vec<Message> = []
+        for i in 0..n.knobs.len() { send_knob(mut out, n, i) }
+        for m in out { let _ = s.take(std.bytes.of_str(m.name), m.value) }
+        let _ = s.take(std.bytes.of_str("~t5"), n.clips.to_f32())
+        let _ = s.take(std.bytes.of_str("~b5"), -0.5)
+        let _ = s.take(std.bytes.of_str("n6-in1"), 5.0)
+        let _ = s.take(std.bytes.of_str("n6-level"), 1.0)
+        let mic: Vec<f32> = Vec.filled(64, 0.0)
+        let line: Vec<f32> = Vec.filled(128, 0.0)
+        let all: Vec<f32> = []
+        for _ in 0..1500 {
+            s.tick(mic, mut line)
+            all.push(line[0])
+        }
+        heard.push(move all)
+    }
+    let most: f32 = 0.0
+    let apart: f32 = 0.0
+    for i in 0..heard[0].len() {
+        most = std.f32.max(most, std.f32.abs(heard[0][i]))
+        apart = std.f32.max(apart, std.f32.abs(heard[0][i] - heard[1][i]))
+    }
+    assert most > 0.01 && apart > 0.01
+}
+
+test "a cartridge that looks nothing up can be bent too" {
+    // It says four numbers to the sound chip and waits. They are parts of its instructions, as if they came from memory.
+    let file: Vec<u8> = Vec.filled(16 + 16384, 0xea)
+    let start: [u8; 16] = ['N', 'E', 'S', 26, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..16 { file[i] = start[i] }
+    let program: [u8; 23] = [0xa9, 1, 0x8d, 0x15, 0x40, 0xa9, 0xbf, 0x8d, 0, 0x40, 0xa9, 0, 0x8d, 2, 0x40, 0xa9, 1, 0x8d, 3, 0x40, 0x4c, 20, 0xc0]
+    for i in 0..23 { file[16 + i] = program[i] }
+    for i in 0..3 {
+        file[16 + 0x3ffa + i * 2] = 0
+        file[16 + 0x3ffb + i * 2] = 0xc0
+    }
+    assert refuses(file).is_empty()
+    for contact in 5..7 {
+        let heard: Vec<Vec<f32>> = []
+        for way in 0..3 {
+            let b = Bent.new(1, 0)
+            b.nes.insert(file)
+            assert b.set('t', (1u64 << contact).to_f32()) && b.set('b', way.to_f32() - 1.0)
+            let all: Vec<f32> = []
+            let line: Vec<f32> = Vec.filled(128, 0.0)
+            for _ in 0..200 {
+                for i in 0..128 { line[i] = 0.0 }
+                b.play(mut line, 44100.0)
+                all.push(line[0])
+            }
+            assert !b.nes.jammed
+            heard.push(move all)
+        }
+        for way in [0u64, 2] {
+            let apart: f32 = 0.0
+            for i in 0..200 { apart += std.f32.abs(heard[way][i] - heard[1][i]) }
+            assert apart > 0.5
+        }
+    }
+}
+
+test "a clipped contact bends at once when nothing is plugged in, and leaves BIAS alone otherwise" {
+    let (a, id) = with_console()
+    let serial = a.nodes[id].serial
+    while !a.cables.is_empty() { let _ = a.unplug(0) }
+    a.begin(.Single)
+    a.step(1.05)
+    let _ = a.draw(DESK_W, DESK_H)
+    press_at(mut a, id, clip_x(3) + 3, CLIP_Y + 4)
+    assert a.nodes[id].clips == 8 && a.nodes[id].knobs[1].value == 0.5 && says(a, "~b$serial") == .Some(0.5f32)
+    // One step back takes both away.
+    a.step(1.1)
+    assert a.travel(false) && a.nodes[id].clips == 0 && a.nodes[id].knobs[1].value == 0.0
+    // The player's own setting stays, and so does the middle when a cable brings the voltage.
+    a.nodes[id].knobs[1].value = -0.7
+    press_at(mut a, id, clip_x(2) + 3, CLIP_Y + 4)
+    assert a.nodes[id].clips == 4 && a.nodes[id].knobs[1].value == -0.7
+    a.nodes[id].knobs[1].value = 0.0
+    let drone = a.add_box(DRONE, 20, 20)
+    assert a.connect(drone, id, 0, 0)
+    a.step(1.2)
+    press_at(mut a, id, clip_x(0) + 3, CLIP_Y + 4)
+    assert a.nodes[id].clips == 5 && a.nodes[id].knobs[1].value == 0.0
+}

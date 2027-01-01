@@ -1,0 +1,350 @@
+/// The sound chip of the console in `nes.blood`: two square waves, a triangle, noise, and recorded sound of one bit.
+namespace manticore
+
+priv const LENGTHS: [u8; 32] = [10, 254, 20, 2, 40, 4, 80, 6, 160, 8, 60, 10, 14, 12, 26, 14, 12, 16, 24, 18, 48, 20, 96, 22, 192, 24, 72, 26, 16, 28, 32, 30]
+/// For each shape of the square wave, when it is up.
+priv const SHAPES: [u8; 4] = [0x40, 0x60, 0x78, 0x9f]
+priv const NOISES: [u64; 16] = [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068]
+priv const RATES: [u64; 16] = [428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54]
+
+/// Where the clock that lets everything fall begins its round. When a program sets it back, that takes two or three cycles more, so there is
+/// room below.
+priv const ROUND: u64 = 7
+
+/// A volume that stays or falls by itself.
+@derive(Copy)
+priv struct Falling { start: bool, again: bool, fixed: bool, size: u64, left: u64, level: u64 }
+
+priv fn Falling.new() -> Falling { Falling { start: false, again: false, fixed: false, size: 0, left: 0, level: 0 } }
+
+priv fn Falling.set(mut f: Falling, value: u64) {
+    f.again = value & 32 != 0
+    f.fixed = value & 16 != 0
+    f.size = value & 15
+}
+
+priv fn Falling.tick(mut f: Falling) {
+    if f.start {
+        f.start = false
+        f.level = 15
+        f.left = f.size
+    } else if f.left > 0 { f.left -= 1 } else {
+        f.left = f.size
+        if f.level > 0 { f.level -= 1 } else if f.again { f.level = 15 }
+    }
+}
+
+@inline
+priv fn Falling.now(f: Falling) -> u64 { if f.fixed { f.size } else { f.level } }
+
+priv struct Pulse {
+    on: bool
+    /// The second one slides down a little further than the first.
+    second: bool
+    fall: Falling
+    shape: u64
+    place: u64
+    period: u64
+    left: u64
+    length: u64
+    slide: u64
+    slide_left: u64
+    slide_start: bool
+}
+
+priv fn Pulse.new(second: bool) -> Pulse { Pulse { on: false, second, fall: Falling.new(), shape: 0, place: 0, period: 0, left: 0, length: 0, slide: 0, slide_left: 0, slide_start: false } }
+
+priv fn Pulse.set(mut q: Pulse, which: u64, value: u64) {
+    match which {
+        0 => {
+            q.shape = value >> 6
+            q.fall.set(value)
+        }
+        1 => {
+            q.slide = value
+            q.slide_start = true
+        }
+        2 => q.period = (q.period & 0x700) | value
+        _ => {
+            q.period = (q.period & 255) | (value & 7) << 8
+            if q.on { q.length = LENGTHS[value >> 3].to_u64() }
+            q.place = 0
+            q.fall.start = true
+        }
+    }
+}
+
+/// The period that it slides to.
+priv fn Pulse.target(q: Pulse) -> u64 {
+    let by = q.period >> (q.slide & 7)
+    if q.slide & 8 == 0 { return q.period + by }
+    let down = by + (if q.second { 0 } else { 1 })
+    if down > q.period { 0 } else { q.period - down }
+}
+
+priv fn Pulse.half(mut q: Pulse) {
+    if q.length > 0 && !q.fall.again { q.length -= 1 }
+    if q.slide_left == 0 && q.slide & 128 != 0 && q.slide & 7 != 0 && q.period >= 8 && q.target() < 0x800 { q.period = q.target() }
+    if q.slide_left == 0 || q.slide_start {
+        q.slide_left = q.slide >> 4 & 7
+        q.slide_start = false
+    } else { q.slide_left -= 1 }
+}
+
+priv fn Pulse.loud(q: Pulse) -> u64 { if q.length == 0 || q.period < 8 || q.target() >= 0x800 || (SHAPES[q.shape].to_u64() >> (7 - q.place)) & 1 == 0 { 0 } else { q.fall.now() } }
+
+pub struct NesSound {
+    priv pulses: [Pulse; 2]
+    // The triangle.
+    priv tri_on: bool
+    priv tri_period: u64
+    priv tri_left: u64
+    priv tri_place: u64
+    priv tri_length: u64
+    priv tri_set: u64
+    priv tri_line: u64
+    priv tri_start: bool
+    // The noise.
+    priv hiss_on: bool
+    priv hiss_fall: Falling
+    priv hiss_period: u64
+    priv hiss_left: u64
+    priv hiss_bits: u64
+    priv hiss_short: bool
+    priv hiss_length: u64
+    // Recorded sound.
+    priv tape_rate: u64
+    priv tape_left: u64
+    priv tape_level: u64
+    priv tape_loop: bool
+    priv tape_call: bool
+    priv tape_irq: bool
+    priv tape_from: u64
+    priv tape_size: u64
+    pub sample_at: u64
+    priv sample_left: u64
+    priv tape_byte: u64
+    priv tape_bits: u64
+    priv tape_next: u64
+    priv tape_full: bool
+    priv tape_quiet: bool
+    /// 1 if it waits for the next byte.
+    pub wants: u64
+    // The clock that lets everything fall.
+    priv clock: u64
+    priv five: bool
+    priv no_call: bool
+    priv call: bool
+    priv odd: bool
+    /// How loud it is now. It changes only when one of its parts does.
+    priv level: f32
+    priv stale: bool
+}
+
+pub fn NesSound.new() -> NesSound {
+    NesSound {
+        pulses: [Pulse.new(false), Pulse.new(true)], tri_on: false, tri_period: 0, tri_left: 0, tri_place: 0, tri_length: 0, tri_set: 0, tri_line: 0, tri_start: false
+        hiss_on: false, hiss_fall: Falling.new(), hiss_period: 4, hiss_left: 4, hiss_bits: 1, hiss_short: false, hiss_length: 0
+        tape_rate: 428, tape_left: 428, tape_level: 0, tape_loop: false, tape_call: false, tape_irq: false, tape_from: 0xc000, tape_size: 1, sample_at: 0xc000, sample_left: 0
+        tape_byte: 0, tape_bits: 8, tape_next: 0, tape_full: false, tape_quiet: true, wants: 0, clock: 0, five: false, no_call: false, call: false, odd: false, level: 0.0, stale: true
+    }
+}
+
+pub fn NesSound.reset(mut s: NesSound) {
+    s.set(0x15, 0)
+    s.call = false
+    s.tape_irq = false
+    s.clock = ROUND
+}
+
+pub fn NesSound.irq(s: NesSound) -> bool { s.call || s.tape_irq }
+
+/// What the program reads to see which parts still play.
+pub fn NesSound.report(mut s: NesSound) -> u64 {
+    let out: u64 = 0
+    if s.pulses[0].length > 0 { out |= 1 }
+    if s.pulses[1].length > 0 { out |= 2 }
+    if s.tri_length > 0 { out |= 4 }
+    if s.hiss_length > 0 { out |= 8 }
+    if s.sample_left > 0 { out |= 16 }
+    if s.call { out |= 64 }
+    if s.tape_irq { out |= 128 }
+    s.call = false
+    out
+}
+
+pub fn NesSound.set(mut s: NesSound, which: u64, value: u64) {
+    s.stale = true
+    match which {
+        0 | 1 | 2 | 3 => s.pulses[0].set(which, value)
+        4 | 5 | 6 | 7 => s.pulses[1].set(which - 4, value)
+        8 => s.tri_set = value
+        10 => s.tri_period = (s.tri_period & 0x700) | value
+        11 => {
+            s.tri_period = (s.tri_period & 255) | (value & 7) << 8
+            if s.tri_on { s.tri_length = LENGTHS[value >> 3].to_u64() }
+            s.tri_start = true
+        }
+        12 => s.hiss_fall.set(value)
+        14 => {
+            s.hiss_short = value & 128 != 0
+            s.hiss_period = NOISES[value & 15]
+        }
+        15 => {
+            if s.hiss_on { s.hiss_length = LENGTHS[value >> 3].to_u64() }
+            s.hiss_fall.start = true
+        }
+        16 => {
+            s.tape_call = value & 128 != 0
+            s.tape_loop = value & 64 != 0
+            s.tape_rate = RATES[value & 15]
+            if !s.tape_call { s.tape_irq = false }
+        }
+        17 => s.tape_level = value & 127
+        18 => s.tape_from = 0xc000 | value << 6
+        19 => s.tape_size = value << 4 | 1
+        0x15 => {
+            s.pulses[0].on = value & 1 != 0
+            s.pulses[1].on = value & 2 != 0
+            s.tri_on = value & 4 != 0
+            s.hiss_on = value & 8 != 0
+            for i in 0..2 { if !s.pulses[i].on { s.pulses[i].length = 0 } }
+            if !s.tri_on { s.tri_length = 0 }
+            if !s.hiss_on { s.hiss_length = 0 }
+            s.tape_irq = false
+            if value & 16 == 0 { s.sample_left = 0 } else if s.sample_left == 0 {
+                s.sample_at = s.tape_from
+                s.sample_left = s.tape_size
+            }
+            s.wants = if s.sample_left > 0 && !s.tape_full { 1 } else { 0 }
+        }
+        0x17 => {
+            s.five = value & 128 != 0
+            s.no_call = value & 64 != 0
+            if s.no_call { s.call = false }
+            s.clock = if s.odd { ROUND - 2 } else { ROUND - 3 }
+            if s.five {
+                s.quarter()
+                s.half()
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The byte of recorded sound that it waited for.
+pub fn NesSound.feed(mut s: NesSound, byte: u64) {
+    s.wants = 0
+    s.tape_next = byte
+    s.tape_full = true
+    s.sample_at = if s.sample_at == 0xffff { 0x8000 } else { s.sample_at + 1 }
+    s.sample_left -= 1
+    if s.sample_left > 0 { return }
+    if s.tape_loop {
+        s.sample_at = s.tape_from
+        s.sample_left = s.tape_size
+    } else if s.tape_call { s.tape_irq = true }
+}
+
+priv fn NesSound.quarter(mut s: NesSound) {
+    s.pulses[0].fall.tick()
+    s.pulses[1].fall.tick()
+    s.hiss_fall.tick()
+    if s.tri_start { s.tri_line = s.tri_set & 127 } else if s.tri_line > 0 { s.tri_line -= 1 }
+    if s.tri_set & 128 == 0 { s.tri_start = false }
+    s.stale = true
+}
+
+priv fn NesSound.half(mut s: NesSound) {
+    s.pulses[0].half()
+    s.pulses[1].half()
+    if s.tri_length > 0 && s.tri_set & 128 == 0 { s.tri_length -= 1 }
+    if s.hiss_length > 0 && !s.hiss_fall.again { s.hiss_length -= 1 }
+}
+
+priv fn NesSound.frame(mut s: NesSound) {
+    match s.clock {
+        7465 | 22379 => s.quarter()
+        14921 => {
+            s.quarter()
+            s.half()
+        }
+        29836 => if !s.five && !s.no_call { s.call = true }
+        29837 => if !s.five {
+            s.quarter()
+            s.half()
+            if !s.no_call { s.call = true }
+            s.clock = ROUND
+        }
+        37289 => {
+            s.quarter()
+            s.half()
+            s.clock = ROUND
+        }
+        _ => {}
+    }
+}
+
+priv fn NesSound.tape(mut s: NesSound) {
+    s.tape_left = s.tape_rate
+    if !s.tape_quiet {
+        if s.tape_byte & 1 == 1 { if s.tape_level <= 125 { s.tape_level += 2 } } else if s.tape_level >= 2 { s.tape_level -= 2 }
+        s.stale = true
+    }
+    s.tape_byte = s.tape_byte >> 1
+    s.tape_bits -= 1
+    if s.tape_bits > 0 { return }
+    s.tape_bits = 8
+    s.tape_quiet = !s.tape_full
+    s.tape_byte = s.tape_next
+    s.tape_full = false
+    if s.sample_left > 0 { s.wants = 1 }
+}
+
+/// Moves on by so many cycles. Answers how loud it was in each, added up. The parts are mixed as in the chip, where loud ones press each other down.
+pub fn NesSound.run(mut s: NesSound, cycles: u64) -> f32 {
+    let sum: f32 = 0.0
+    for _ in 0..cycles {
+        s.clock += 1
+        if s.clock >= 7465 { s.frame() }
+        s.odd = !s.odd
+        if s.odd {
+            for i in 0..2 {
+                if s.pulses[i].left == 0 {
+                    s.pulses[i].left = s.pulses[i].period
+                    s.pulses[i].place = (s.pulses[i].place + 1) & 7
+                    s.stale = true
+                } else { s.pulses[i].left -= 1 }
+            }
+        }
+        if s.tri_left == 0 {
+            s.tri_left = s.tri_period
+            // Above what can be heard it stands still, or it would only be a click.
+            if s.tri_length > 0 && s.tri_line > 0 && s.tri_period > 1 {
+                s.tri_place = (s.tri_place + 1) & 31
+                s.stale = true
+            }
+        } else { s.tri_left -= 1 }
+        s.hiss_left -= 1
+        if s.hiss_left == 0 {
+            s.hiss_left = s.hiss_period
+            let bit = (s.hiss_bits ^ s.hiss_bits >> (if s.hiss_short { 6 } else { 1 })) & 1
+            s.hiss_bits = s.hiss_bits >> 1 | bit << 14
+            s.stale = true
+        }
+        s.tape_left -= 1
+        if s.tape_left == 0 { s.tape() }
+        if s.stale { s.mix() }
+        sum += s.level
+    }
+    sum
+}
+
+priv fn NesSound.mix(mut s: NesSound) {
+    s.stale = false
+    let square = (s.pulses[0].loud() + s.pulses[1].loud()).to_f32()
+    let triangle = (if s.tri_place < 16 { 15 - s.tri_place } else { s.tri_place - 16 }).to_f32()
+    let hiss = (if s.hiss_bits & 1 == 1 || s.hiss_length == 0 { 0 } else { s.hiss_fall.now() }).to_f32()
+    let rest = triangle / 8227.0 + hiss / 12241.0 + s.tape_level.to_f32() / 22638.0
+    s.level = (if square == 0.0 { 0.0 } else { 95.88 / (8128.0 / square + 100.0) }) + (if rest == 0.0 { 0.0 } else { 159.79 / (1.0 / rest + 100.0) })
+}

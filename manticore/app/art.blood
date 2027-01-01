@@ -49,6 +49,7 @@ priv fn skin(id: u64) -> [u32; 5] {
         TESLA => [0xff231a10, 0xff3c2d1a, 0xff5e4826, 0xff8f7038, 0xffe8cf86]
         LOOPER => [0xff43101a, 0xff701a24, 0xff9c2a30, 0xffc8463e, 0xfff09a78]
         KALIMBA => [0xff3a1c12, 0xff5e301c, 0xff8a4c2a, 0xffb06c3c, 0xffe0a468]
+        CONSOLE => [0xff5a5348, 0xff97907f, 0xffc9c2b0, 0xffdfd9c9, 0xfff6f2e6]
         STEPPER => [0xff57503f, 0xff9a9078, 0xffc4baa0, 0xffddd5bd, 0xfff6f0dc]
         HALO => [0xff2b2347, 0xff443a6e, 0xff655a98, 0xff8f86c0, 0xffc3bce0]
         _ => [0xff6e5a48, 0xffa08863, 0xffcdb68a, 0xffe9d8b0, 0xfffff2d2]
@@ -152,7 +153,7 @@ priv fn draw_tray(mut p: Picture, shelf: u64) {
     p.dither(left - 23, y + 6, 17, 41, STEEL1, { _, j => j / 44.0 })
     let word: [str; 5] = ["T", "O", "O", "L", "S"]
     for i in 0..5 { p.text(word[i], left - 16, y + 9 + i.to_i64() * 7, INK) }
-    let labels: [str; 21] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "SEQUENCER", "STICKER", "JNB", "BENGAWAN"]
+    let labels: [str; 22] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "SEQUENCER", "FAMIKLON", "STICKER", "JNB", "BENGAWAN"]
     let count = slots(w)
     for side in ZERO..2 {
         if if side == 0 { shelf == 0 } else { shelf + count >= KINDS } { continue }
@@ -222,6 +223,24 @@ priv fn draw_icon(mut p: Picture, kind: u64, x: i64, y: i64) {
             let at = from[j] + i.to_i64() * 4
             p.text(words[j][i..i + 1], x + at, y - 8 + j.to_i64() * 7 - (at + 17) / 10, WHITE)
         } }
+        return
+    }
+    if kind == CONSOLE {
+        // A television with the street of the ride, and the board of the cartridge beside it.
+        p.soft(x - 18, y - 13, 24, 23, INK)
+        p.soft(x - 17, y - 12, 22, 21, STEEL0)
+        p.box(x - 15, y - 10, 18, 15, 0xff5c007e)
+        p.box(x - 15, y - 5, 18, 4, 0xffe07a4a)
+        p.box(x - 15, y - 1, 18, 6, 0xff666666)
+        p.box(x - 9, y - 6, 5, 5, 0xfff7d8a5)
+        for i in ZERO..3 { p.box(x - 14 + i * 7, y + 2, 4, 1, WHITE) }
+        p.soft(x + 5, y - 2, 14, 17, INK)
+        p.box(x + 6, y - 1, 12, 15, s[3])
+        p.box(x + 7, y - 9, 10, 10, INK)
+        p.box(x + 8, y - 8, 8, 8, BOARD)
+        for i in ZERO..4 { p.box(x + 8 + i * 2, y - 2, 1, 3, GOLD) }
+        p.box(x + 9, y - 6, 5, 3, INK)
+        p.box(x + 8, y + 9, 8, 2, RED)
         return
     }
     if kind == STEPPER {
@@ -369,6 +388,17 @@ pub fn draw_shadow(mut p: Picture, n: Node) {
         for i in ZERO..n.w { p.box(n.x + i + 1, n.y + banner_top(i) + 1, 1, BANNER_H - BANNER_TILT, INK) }
         return
     }
+    if n.kind == CONSOLE {
+        // Three things: the television, the game pad and the console.
+        let parts: [(i64, i64, i64, i64); 3] = [(0, 0, 138, 136), (18, 139, 104, 33), (139, 40, 73, 132)]
+        for q in parts {
+            let (x, y, w, h) = q
+            p.dither_even(n.x + x + w, n.y + y + 5, 4, h, INK, 0.5)
+            p.dither_even(n.x + x + 4, n.y + y + h, w, 5, INK, 0.5)
+            p.box(n.x + x + 2, n.y + y + 3, w, h, INK)
+        }
+        return
+    }
     if n.kind == TESLA {
         p.dither_even(n.x + n.w, n.y + 114, 4, n.h - 109, INK, 0.5)
         p.dither_even(n.x + 4, n.y + n.h, n.w, 5, INK, 0.5)
@@ -457,10 +487,11 @@ pub fn draw_still(n: Node) -> Stamp {
         .Tesla => still_tesla(mut p, n)
         .Looper => still_looper(mut p, n)
         .Stepper => still_stepper(mut p, n)
+        .Console => still_console(mut p, n)
         .Kalimba => still_kalimba(mut p, n)
         .Sticker => if id == JNB { still_jnb(mut p) } else if id == BENGAWAN { still_bengawan(mut p) } else { still_sticker(mut p) }
     }
-    let marks = if n.model is .Line | .Amp | .Mixer | .Delay | .Benjolin { STEEL3 } else if n.model is .Drone | .Fog { INK } else if n.model is .Keys { skin(id)[0] } else { skin(id)[4] }
+    let marks = if n.model is .Line | .Amp | .Mixer | .Delay | .Benjolin { STEEL3 } else if n.model is .Drone | .Fog | .Console { INK } else if n.model is .Keys { skin(id)[0] } else { skin(id)[4] }
     for k in n.knobs { if k.travel == 0 { knob_base(mut p, k, marks) } }
     Stamp.new(move p)
 }
@@ -978,6 +1009,153 @@ priv fn still_looper(mut p: Picture, n: Node) {
     p.disc(75, 30, 17, 0xff17141c)
     jack(mut p, 5, 42)
     jack(mut p, 144, 30)
+}
+
+/// The green lacquer of a circuit board, and where copper runs under it.
+priv const BOARD: u32 = 0xff1f6b45
+priv const TRACK: u32 = 0xff2f8a58
+
+/// A cheap copy of a game console with its lid off, a small television, and one game pad. Between them the desk shows.
+priv fn still_console(mut p: Picture, n: Node) {
+    let s = skin(CONSOLE)
+    // The television.
+    p.soft(0, 0, 138, 134, INK)
+    p.soft(1, 1, 136, 132, 0xff2b2a33)
+    p.dither(2, 2, 134, 130, 0xff45434f, { i, j => 0.75 - i / 190.0 - j / 150.0 })
+    p.box(3, 1, 132, 1, 0xff6d6a7a)
+    p.soft(3, 3, 132, 124, INK)
+    p.box(22, 134, 20, 3, INK)
+    p.box(96, 134, 20, 3, INK)
+    p.text("MANTICOLOR", 7, 127, 0xff6d6a7a)
+    // The game pad.
+    p.soft(18, 139, 104, 33, INK)
+    p.soft(19, 140, 102, 31, s[2])
+    p.box(21, 140, 98, 1, s[4])
+    p.soft(21, 142, 98, 27, 0xff2b2a33)
+    p.box(32, 143, 8, 24, INK)
+    p.box(24, 151, 24, 8, INK)
+    p.soft(53, 147, 30, 19, s[1])
+    p.text("SEL", 56, 149, INK)
+    p.text("ST", 71, 149, INK)
+    // The console.
+    p.soft(139, 40, 73, 132, INK)
+    p.soft(140, 41, 71, 130, s[2])
+    p.dither(141, 42, 69, 128, s[3], { i, j => 0.8 - i / 120.0 - j / 150.0 })
+    p.box(142, 41, 67, 1, s[4])
+    p.box(140, 124, 71, 1, s[1])
+    p.box(140, 144, 71, 1, s[1])
+    p.soft(141, 125, 69, 19, 0xff8c2340)
+    p.text("FAMIKLON", 160, 163, 0xff8c2340)
+    for k in n.knobs { p.centered(k.label, k.x + 1, k.y + 9, INK) }
+    p.text("BEND", 157, 151, INK)
+    p.text("OUT", 185, 151, INK)
+    jack(mut p, 150, 153)
+    jack(mut p, 203, 153)
+    // The board of the cartridge, without its shell.
+    p.soft(142, 0, 68, 47, INK)
+    p.box(143, 1, 66, 46, BOARD)
+    p.box(143, 1, 66, 1, 0xff58b080)
+    for i in 0..8 {
+        let x = clip_x(i) + 3
+        p.box(x, 24, 1, 22, TRACK)
+        p.box(x - 1 - i.to_i64() % 3, 24 - i.to_i64() % 4 * 2, 1, 6, TRACK)
+    }
+    for i in ZERO..2 {
+        let x = 147 + i * 31
+        p.box(x, 7, 27, 18, INK)
+        p.box(x + 1, 8, 25, 16, 0xff26252d)
+        p.box(x + 1, 8, 25, 1, 0xff4d4b58)
+        p.disc(x + 3, 16, 1, INK)
+        for k in ZERO..6 {
+            p.box(x + 2 + k * 4, 5, 2, 2, STEEL3)
+            p.box(x + 2 + k * 4, 25, 2, 2, STEEL3)
+        }
+        p.text(if i == 0 { "PROG" } else { "PICT" }, x + 7, 14, STEEL3)
+    }
+    // Its contacts go down into the slot.
+    p.box(141, 43, 69, 19, INK)
+    for i in 0..8 {
+        p.box(clip_x(i) + 1, CLIP_Y, 5, 14, 0xffa87a24)
+        p.box(clip_x(i) + 1, CLIP_Y, 4, 13, GOLD)
+        p.box(clip_x(i) + 1, CLIP_Y, 1, 13, 0xffffe58a)
+        p.text("${i + 1}", clip_x(i) + 2, 64, INK)
+    }
+}
+
+priv fn moving_console(mut p: Picture, n: Node, step: i64) {
+    // The picture on the tube, with round corners and every second line a little darker.
+    if n.tube.len() == TUBE_W * TUBE_H && n.on {
+        for y in 0..TUBE_H {
+            let cut: u64 = if y < 2 || y >= TUBE_H - 2 { 2 } else if y < 4 || y >= TUBE_H - 4 { 1 } else { 0 }
+            for x in cut..TUBE_W - cut {
+                let c = n.tube[y * TUBE_W + x]
+                p.dot(TUBE_X + x.to_i64(), TUBE_Y + y.to_i64(), if y % 2 == 0 { c } else { 0xff000000 | (c & 0xffffff) - ((c >> 3) & 0x1f1f1f) })
+            }
+        }
+    } else {
+        p.soft(TUBE_X, TUBE_Y, TUBE_W.to_i64(), TUBE_H.to_i64(), 0xff17181d)
+        p.dither(TUBE_X + 2, TUBE_Y + 2, TUBE_W.to_i64() - 4, 70, 0xff2c3038, { i, j => 0.7 - std.f64.hypot(i - 30.0, j - 16.0) / 60.0 })
+    }
+    if n.watched { for i in ZERO..4 {
+        let x = TUBE_X + 2 + (i % 2) * 118
+        let y = TUBE_Y + 2 + (i / 2) * 115
+        p.box(x, y, 6, 1, GOLD)
+        p.box(if i % 2 == 0 { x } else { x + 5 }, if i < 2 { y } else { y - 4 }, 1, 5, GOLD)
+    } }
+    p.box(127, 128, 3, 2, if n.on { GREEN } else { 0xff4a2226 })
+    // The wire goes round to each contact that it is clipped to.
+    let color: u32 = if n.pulled { 0xffff6a4a } else { RED }
+    let any = false
+    for i in 0..8 {
+        if n.clips >> i & 1 == 0 { continue }
+        any = true
+        let x = clip_x(i) + 3
+        p.box(x - 3, CLIP_Y - 4, 7, 13, INK)
+        p.box(x - 2, CLIP_Y - 3, 5, 9, color)
+        p.box(x - 2, CLIP_Y - 3, 1, 9, 0xffff9a80)
+        p.box(x - 1, CLIP_Y + 6, 3, 3, STEEL3)
+        p.box(x, CLIP_Y - 8, 1, 5, color)
+    }
+    if any {
+        let first: u64 = 8
+        for i in 0..8 { if n.clips >> i & 1 == 1 && first == 8 { first = i } }
+        let last = first
+        for i in first..8 { if n.clips >> i & 1 == 1 { last = i } }
+        p.box(clip_x(first) + 3, CLIP_Y - 8, (last - first).to_i64() * 8 + 1, 1, color)
+        p.box(141, CLIP_Y - 8, clip_x(first) + 3 - 141, 1, color)
+        p.box(141, CLIP_Y - 8, 1, 110, color)
+        p.box(141, CLIP_Y + 101, 9, 1, color)
+        p.box(149, CLIP_Y + 101, 1, 3, color)
+    }
+    for b in n.buttons {
+        let held = n.pressed == .Some(b.action)
+        match b.action {
+            .Switch => {
+                p.box(b.x, b.y, b.w, b.h, INK)
+                p.box(if n.on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 8, if n.on { RED } else { STEEL2 })
+                p.box(if n.on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 1, WHITE)
+            }
+            .Reset => {
+                // It blinks when the program has crashed.
+                let calls = n.crashed && n.on && step / 12 % 2 == 0
+                p.soft(b.x, b.y, b.w, b.h, INK)
+                p.soft(b.x + 1, b.y + (if held { 2 } else { 1 }), b.w - 2, b.h - (if held { 3 } else { 3 }), if calls { GOLD } else { CREAM })
+                p.centered("RESET", b.x + b.w / 2 + 1, b.y + (if held { 4 } else { 3 }), INK)
+            }
+            .Pad(bit) => {
+                let down = n.pad & bit != 0
+                if bit <= 2 {
+                    p.disc(b.x + 6, b.y + 7, 6, INK)
+                    p.disc(b.x + 6, b.y + (if down { 7 } else { 6 }), 5, if down { 0xff9c2a30 } else { RED })
+                    p.text(if bit == 1 { "A" } else { "B" }, b.x + 5, b.y + (if down { 5 } else { 4 }), WHITE)
+                } else if bit <= 8 {
+                    p.soft(b.x, b.y, b.w, b.h, INK)
+                    p.box(b.x + 1, b.y + 1, b.w - 2, b.h - 3, if down { STEEL1 } else { STEEL2 })
+                } else { p.soft(b.x + 1, b.y + 1, b.w - 2, b.h - 2, if down { STEEL2 } else { STEEL0 }) }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The colours of the step keys, one for each row.
@@ -1668,6 +1846,7 @@ pub fn draw_moving(mut p: Picture, n: Node, step: i64) {
         .Tesla => moving_tesla(mut p, n, step)
         .Looper => moving_looper(mut p, n, step)
         .Stepper => moving_stepper(mut p, n)
+        .Console => moving_console(mut p, n, step)
         .Kalimba => moving_kalimba(mut p, n, step)
         .Sticker => {}
         .Mixer => {

@@ -1,0 +1,157 @@
+/// The FAMIKLON on the audio thread: the console of `nes.blood` with one wire to the contacts of its cartridge.
+///
+/// The wire has a voltage: the BIAS knob, and what comes in from a cable on top of it. High pulls the contacts that it touches up, low pulls
+/// them down, and in the middle it does nothing. That is decided once for each sample of sound, so a tone from another box bends the game
+/// thousands of times a second.
+namespace manticore
+
+/// The middle, where the wire lets go.
+pub const LOOSE: f32 = 0.08
+
+/// What a contact of the cartridge is, for the bar.
+pub fn contact_name(i: u64) -> str {
+    let names: [str; 8] = [
+        "PICTURES, ADDRESS: LINES CHANGE PLACES", "PICTURES, ADDRESS: THE COLOURS GO WRONG", "PICTURES, ADDRESS: OTHER PIECES", "PICTURES, DATA: LINES DOWN THE SCREEN"
+        "MAP: THE OTHER SCREEN SHOWS", "PROGRAM, DATA: WRONG NOTES, WRONG PICTURES", "PROGRAM, ADDRESS: NOTES GET LOST OR COME FROM ELSEWHERE", "PROGRAM, CODE: CRASHES AT ONCE"
+    ]
+    names[i].clone()
+}
+
+pub struct Bent {
+    pub serial: u64
+    pub place: u64
+    pub nes: Nes
+    priv on: bool
+    priv speed: f64
+    priv bias: f32
+    priv gain: f32
+    /// The part of a cycle that is left from the last sample, and the cycles that the processor is ahead of the sound: some of its instructions
+    /// take longer than a sample.
+    priv owed: f64
+    priv ahead: u64
+    priv last: f32
+    /// Two filters that take away what stands still, and some of the highest treble, as the console's own output does.
+    priv still: f32
+    priv soft: f32
+    /// How much is left of the sound while the cartridge is changed.
+    priv loud: f32
+    /// A cartridge that is on its way here, and how much of it has come.
+    priv parcel: Vec<u8>
+    /// How many pictures were given away.
+    priv shown: u64
+    priv blocks: u64
+    priv said: u64
+}
+
+pub fn Bent.new(serial: u64, place: u64) -> Bent {
+    let b = Bent { serial, place, nes: Nes.new(), on: true, speed: 1.0, bias: 0.0, gain: 1.0, owed: 0.0, ahead: 0, last: 0.0, still: 0.0, soft: 0.0, loud: 0.0, parcel: [], shown: 0, blocks: 0, said: 99 }
+    b.reuse(serial, place)
+    b
+}
+
+/// Makes it a new one for another box. Asking for the memory again would take too long.
+pub fn Bent.reuse(mut b: Bent, serial: u64, place: u64) {
+    b.serial = serial
+    b.place = place
+    b.parcel = []
+    b.said = 99
+    b.loud = 0.0
+    b.nes.touched = 0
+    b.nes.pad = 0
+    b.nes.insert(cartridge())
+}
+
+/// Takes a setting: `r` is the speed of its clock, `b` and `g` are the knobs of the wire, `t` says which contacts it touches, `j` which
+/// buttons of the pad are down, `x` is RESET, `c` puts its own cartridge back,
+/// and `o` is the switch.
+pub fn Bent.set(mut b: Bent, key: u8, value: f32) -> bool {
+    match key {
+        'r' => b.speed = std.f64.clamp(value.to_f64(), 0.02, 2.0)
+        'b' => b.bias = value
+        'g' => b.gain = value
+        't' => b.nes.touched = value.to_u64() & 255
+        'j' => b.nes.pad = value.to_u64() & 255
+        'x' => b.nes.reset()
+        'c' => {
+            b.nes.insert(cartridge())
+            b.loud = 0.0
+        }
+        'o' => {
+            let on = value > 0.5
+            if on && !b.on { b.nes.power() }
+            b.on = on
+        }
+        _ => { return false }
+    }
+    true
+}
+
+/// A piece of a cartridge file, one byte for each number. Pieces come in order, and the last one puts the cartridge in.
+pub fn Bent.fill(mut b: Bent, size: u64, at: u64, bytes: [f32]) -> bool {
+    if at == 0 { b.parcel = Vec.with_capacity(size) }
+    if b.parcel.len() != at { return false }
+    for x in bytes { b.parcel.push(x.to_u8()) }
+    if b.parcel.len() < size { return true }
+    if refuses(b.parcel).is_empty() { b.nes.insert(b.parcel) }
+    b.parcel = []
+    b.loud = 0.0
+    true
+}
+
+/// Plays 64 samples. `line` has the cable's sound, left and right taken together in every second place, and gets the console's.
+pub fn Bent.play(mut b: Bent, mut line: [f32], rate: f64) {
+    let pace = NES_CLOCK * b.speed / rate
+    for i in 0..64 {
+        let volts = b.bias + line[i * 2] * b.gain
+        line[i * 2 + 1] = 0.0
+        if !b.on {
+            b.still *= 0.999
+            line[i * 2] = 0.0
+            continue
+        }
+        b.nes.pull = if volts > LOOSE { 1 } else if volts < 0.0 - LOOSE { -1 } else { 0 }
+        b.owed += pace
+        let count = b.owed.to_u64()
+        b.owed -= count.to_f64()
+        let left = count
+        let sum: f32 = 0.0
+        while left > 0 {
+            if b.ahead == 0 { b.ahead = b.nes.step() }
+            let now = std.num.min(b.ahead, left)
+            sum += b.nes.audio.run(now)
+            b.ahead -= now
+            left -= now
+        }
+        if count > 0 { b.last = sum / count.to_f32() }
+        let x = b.last
+        b.still += (x - b.still) * 0.005
+        b.soft += (x - b.still - b.soft) * 0.75
+        if b.loud < 1.0 { b.loud = std.f32.min(1.0, b.loud + 0.0005) }
+        line[i * 2] = b.soft * b.loud * 1.4
+    }
+}
+
+/// Copies the picture, if there is a new one. Dark if it is off.
+pub fn Bent.show(mut b: Bent, mut out: [u8]) -> bool {
+    if out.len() < SCREEN_W * SCREEN_H { return false }
+    if !b.on {
+        if b.shown == 0 { return false }
+        b.shown = 0
+        for i in 0..SCREEN_W * SCREEN_H { out[i] = 64 }
+        return true
+    }
+    if b.nes.frames == b.shown { return false }
+    b.shown = b.nes.frames
+    let _ = std.slice.copy_from(mut out[0..SCREEN_W * SCREEN_H], b.nes.screen)
+    true
+}
+
+/// Says now and then how it is: 1 if the program has crashed, and 2 if it is pulled up or down by the wire.
+pub fn Bent.report(mut b: Bent) -> Option<str> {
+    b.blocks += 1
+    if b.blocks % 20 != 0 { return .None }
+    let word: u64 = (if b.nes.jammed { 1 } else { 0 }) + (if b.nes.pull != 0 { 2 } else { 0 })
+    if word == b.said { return .None }
+    b.said = word
+    .Some("c-${b.serial}: $word\n")
+}

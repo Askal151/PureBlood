@@ -54,6 +54,12 @@ static struct { float *samples; uint64_t serial, at; atomic_ullong size; atomic_
 // See SETTLE in host.blood.
 #define SETTLE 40
 
+// Pictures of consoles on their way to the main thread. If nobody fetches them, they are dropped.
+#define PICTURE (256 * 240)
+#define PICTURES 4
+static struct { uint64_t serial; uint8_t colors[PICTURE]; } pictures[PICTURES];
+static atomic_uint pictures_in, pictures_out;
+
 // ---- sound ----
 
 // Mixes the sound of the cutter in, and turns the desk down meanwhile. A loop goes round, and a sound for the bank plays once.
@@ -109,11 +115,19 @@ static void run_block(float *out) {
     if (!loading) settled = 0;
     else if (++settled > SETTLE) {
         uint64_t n = MIN(PIECE, loading - load.at);
-        if (mtc_sound_fill(sound, load.serial, loading, load.at, load.samples + load.at, n)) load.at += n; else if (load.at) load.at = loading;
+        if (mtc_sound_fill(sound, load.serial, loading, load.at, load.samples + load.at, n)) load.at += n;
+        // The box is gone, or never came.
+        else if (load.at || settled > SETTLE + 2000) load.at = loading;
         if (load.at >= loading) atomic_store(&load.done, true);
     }
     if (!mtc_sound_tick(sound, in, BLOCK, out, BLOCK * 2)) { memset(out, 0, BLOCK * 2 * sizeof *out); failed++; }
     play_clip(out);
+
+    unsigned slot = atomic_load_explicit(&pictures_in, memory_order_relaxed);
+    if (slot - atomic_load_explicit(&pictures_out, memory_order_acquire) < PICTURES) {
+        uint64_t serial = mtc_sound_picture(sound, pictures[slot % PICTURES].colors, PICTURE);
+        if (serial) { pictures[slot % PICTURES].serial = serial; atomic_store_explicit(&pictures_in, slot + 1, memory_order_release); }
+    }
 
     static int count;
     if (++count % 12) return;
@@ -183,6 +197,10 @@ static void pump(void) {
     for (unsigned i = 0; i < size; i++) text[i] = log_bytes[(at + i) % LOG];
     atomic_store_explicit(&log_out, at + size, memory_order_release);
     if (size) mtc_read_log(app, text, size);
+
+    unsigned seen = atomic_load_explicit(&pictures_out, memory_order_relaxed);
+    for (unsigned end = atomic_load_explicit(&pictures_in, memory_order_acquire); seen != end; seen++) mtc_take_picture(app, pictures[seen % PICTURES].serial, pictures[seen % PICTURES].colors, PICTURE);
+    atomic_store_explicit(&pictures_out, seen, memory_order_release);
 
     unsigned to = atomic_load_explicit(&messages_in, memory_order_relaxed);
     while (to - atomic_load_explicit(&messages_out, memory_order_acquire) < MESSAGES) {
@@ -317,6 +335,38 @@ static bool take_clip(NSURL *url, NSString *why, Clip *c, NSString *path) {
     return true;
 }
 
+// ---- cartridges ----
+
+#define LARGEST_CARTRIDGE (2 << 20)
+
+static NSString *cartridge_folder(void) { return [music_folder() stringByAppendingPathComponent:@"Cartridges"]; }
+
+static NSData *read_cartridge(NSURL *url) {
+    NSData *file = [[NSFileHandle fileHandleForReadingFromURL:url error:nil] readDataUpToLength:LARGEST_CARTRIDGE + 1 error:nil];
+    return file.length > LARGEST_CARTRIDGE ? nil : file;
+}
+
+static void give_cartridge(NSData *word, NSData *file) { mtc_take_cartridge(app, (uint8_t *)word.bytes, word.length, (uint8_t *)(file.bytes ?: ""), file.length); }
+
+// Copies a file that the player chose into our folder, because desk files only say the name. An older one of that name stays.
+static void choose_cartridge(NSURL *url) {
+    NSData *file = read_cartridge(url);
+    if (!mtc_try_cartridge(app, (uint8_t *)(file.bytes ?: ""), file.length)) return;
+    NSString *name = [[NSString alloc] initWithData:plain(url.lastPathComponent.stringByDeletingPathExtension) encoding:NSASCIIStringEncoding];
+    for (NSString *sign in @[@"/", @":"]) name = [name stringByReplacingOccurrencesOfString:sign withString:@"-"];
+    while ([name hasPrefix:@"."]) name = [name substringFromIndex:1];
+    if (!name.length) name = @"Cartridge";
+    if (name.length > 180) name = [name substringToIndex:180];
+    [NSFileManager.defaultManager createDirectoryAtPath:cartridge_folder() withIntermediateDirectories:YES attributes:nil error:NULL];
+    for (int i = 1; i < 1000; i++) {
+        NSString *full = i == 1 ? [name stringByAppendingString:@".nes"] : [NSString stringWithFormat:@"%@ %d.nes", name, i], *path = [cartridge_folder() stringByAppendingPathComponent:full];
+        if ([[NSData dataWithContentsOfFile:path] isEqualToData:file] || [file writeToFile:path options:NSDataWritingWithoutOverwriting error:NULL]) { give_cartridge(plain([@"nes " stringByAppendingString:full]), file); return; }
+        if (![NSFileManager.defaultManager fileExistsAtPath:path]) break;
+    }
+    const char *why = "THE CARTRIDGE CAN'T BE COPIED TO THE MUSIC FOLDER";
+    mtc_refuse_file(app, (uint8_t *)why, strlen(why));
+}
+
 static NSString *library_folder(void) { return [music_folder() stringByAppendingPathComponent:@"Library"]; }
 
 // The names of what is in a folder, in order. Patches know only plain signs, so other names are left out.
@@ -410,6 +460,7 @@ static void read_bank(void) {
     for (size_t size; (size = mtc_wants_wav(app, name, sizeof name));) {
         NSData *word = [NSData dataWithBytes:name length:size];
         NSString *file = [[NSString alloc] initWithData:word encoding:NSASCIIStringEncoding];
+        if ([file hasPrefix:@"nes "]) { give_cartridge(word, read_cartridge([NSURL fileURLWithPath:[cartridge_folder() stringByAppendingPathComponent:[file substringFromIndex:4]]])); continue; }
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             Clip *c = NULL;
             NSString *path = nil;
@@ -464,7 +515,7 @@ static void read_bank(void) {
     [self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
     self.accessibilityElement = YES;
     self.accessibilityRole = NSAccessibilityImageRole;
-    self.accessibilityLabel = @"A desk with two cassette players, a small keyboard, three effect pedals, a delay, a drone box, a Benjolin, a box of grains, two mixers, a pocket synthesizer and an amplifier";
+    self.accessibilityLabel = @"A desk with two cassette players, a small keyboard, three effect pedals, a delay, a drone box, a Benjolin, a box of grains, two mixers, a pocket synthesizer and an amplifier. More can be added, such as a game console with a small television";
     return self;
 }
 
@@ -609,6 +660,15 @@ enum { LARGEST_PATCH = 1 << 20 };
 
 - (void)ask {
     [self askPatch];
+    if (mtc_wants_cartridge(app)) {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        UTType *type = [UTType typeWithFilenameExtension:@"nes"];
+        if (type) panel.allowedContentTypes = @[type];
+        panel.message = @"Choose a cartridge: a .nes file with mapper 0, 1, 2, 3, 4 or 7";
+        [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse answer) {
+            if (answer == NSModalResponseOK && panel.URL) choose_cartridge(panel.URL); else mtc_refuse_file(app, (uint8_t *)"", 0);
+        }];
+    }
     if (!mtc_wants_file(app)) return;
     if (reading) return;
     NSOpenPanel *panel = [NSOpenPanel openPanel];
@@ -627,6 +687,11 @@ enum { LARGEST_PATCH = 1 << 20 };
     NSURL *url = [self dropped:info];
     NSPoint p = [self convertPoint:info.draggingLocation fromView:nil];
     double k = self.window.backingScaleFactor / MAX(1, scale);
+    if (url && [url.pathExtension.lowercaseString isEqual:@"nes"]) {
+        if (!mtc_drop_cartridge(app, floor(p.x * k), floor(p.y * k))) return NO;
+        choose_cartridge(url);
+        return YES;
+    }
     if (!url || reading || !mtc_drop_file(app, floor(p.x * k), floor(p.y * k))) return NO;
     [self load:url];
     return YES;
@@ -681,11 +746,14 @@ enum { LARGEST_PATCH = 1 << 20 };
 
 - (BOOL)key:(NSEvent *)e down:(bool)down {
     NSString *s = e.charactersIgnoringModifiers.uppercaseString;
+    // The arrows, for the game of a console.
+    unichar arrows[] = { NSLeftArrowFunctionKey, NSRightArrowFunctionKey, NSUpArrowFunctionKey, NSDownArrowFunctionKey };
+    for (int i = 0; i < 4; i++) if (s.length && [s characterAtIndex:0] == arrows[i]) return mtc_key(app, (uint8_t)(i + 1), down);
     if (!s.length || [s characterAtIndex:0] > 127) return NO;
     return mtc_key(app, (uint8_t)[s characterAtIndex:0], down);
 }
 - (void)keyDown:(NSEvent *)e { if ([self type:e]) return; if (!e.isARepeat && ![self key:e down:true]) [super keyDown:e]; }
-- (void)keyUp:(NSEvent *)e { [self key:e down:false]; }
+- (void)keyUp:(NSEvent *)e { [self key:e down:false]; pump(); }
 - (void)windowDidResignKey:(NSNotification *)n { mtc_release_all(app); }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)a { return YES; }
 
@@ -792,8 +860,9 @@ static int cut(const char *file, const char *png, const char *out) {
     Clip *c = NULL;
     NSString *path = nil, *why = read_file(url, out != NULL, &c, &path);
     mtc_drop_file(app, 0, 0);
+    double length = c ? (double)c->size / RATE : 0; // take_clip frees it
     if (!take_clip(url, why, c, path)) { fprintf(stderr, "%s\n", why.UTF8String ?: "not taken"); return 1; }
-    printf("%.3f s read in %.0f ms\n", (double)c->size / RATE, (CACurrentMediaTime() - from) * 1000);
+    printf("%.3f s read in %.0f ms\n", length, (CACurrentMediaTime() - from) * 1000);
     mtc_key(app, ' ', true);
     play_offline(&now, 1.3);
     mtc_draw(app, w, h, w, px, w * h);

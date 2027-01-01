@@ -479,6 +479,29 @@ priv fn Patch.looper(mut p: Patch, channel: u64) {
     p.links.push(Wire { from: read, to: wet, inlet: 0, outlet: 0 })
 }
 
+/// A game console. Blood is all of its chips; Pure Data brings the cable to the wire, and sets how loud the television is.
+priv fn Patch.console(mut p: Patch, channel: u64) {
+    p.stage("BEND IN", 0, 0, "Takes the sound from the cable. Here it isn't sound any more: it is a voltage on a wire.")
+    let dry = p.input(1)
+    let hand = p.obj("dac~ ${channel + 1}", [dry])
+    p.stage("VOLUME", 4, 0, "Takes the sound over from Blood, and sets how loud it is.")
+    let wet = p.obj("adc~ $channel")
+    let line = p.scale([wet], "level")
+    p.stage("OUT", 5, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
+    p.output(line)
+    p.stage("WIRE", 1, 0, "BIAS and the cable together make the voltage. High pulls the contacts up, low pulls them down, and near zero it lets go.")
+    p.stages[p.stage].knobs.push(1)
+    p.stages[p.stage].knobs.push(2)
+    let wire = p.native("Bent.pull", [hand])
+    p.stage("CARTRIDGE", 2, 0, "Two chips, one with the program and one with the pictures. What the wire touches isn't what the chip said.", CONTACTS)
+    let chip = p.native("Nes.bend", [wire])
+    p.stage("CONSOLE", 3, 0, "The processor follows the program, the picture chip draws 60 pictures a second, and the sound chip has five voices. SPEED is the clock of all three.")
+    p.stages[p.stage].knobs.push(0)
+    let core = p.native("Nes.step", [chip])
+    let voices = p.native("NesSound.run", [core])
+    p.links.push(Wire { from: voices, to: wet, inlet: 0, outlet: 0 })
+}
+
 /// A step sequencer. Blood counts the steps and plays the soundbank; Pure Data only sets how loud it is.
 priv fn Patch.stepper(mut p: Patch, channel: u64) {
     p.stage("VOLUME", 3, 0, "Takes the sound over from Blood, and sets how loud the whole box is.")
@@ -821,6 +844,7 @@ pub fn make_patch(kind: u64, serial: u64, channel: u64 = 1, frames: u64 = 0) -> 
         FOG => p.fog(channel)
         TESLA => p.tesla()
         LOOPER => p.looper(channel)
+        CONSOLE => p.console(channel)
         STEPPER => p.stepper(channel)
         KALIMBA => p.kalimba()
         // A sticker has no sound, and so no steps.

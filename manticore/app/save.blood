@@ -11,7 +11,7 @@ pub struct Sample { pub slot: u64, pub source: str, pub start: i64, pub end: i64
 
 /// The name of a kind in files. Unlike its number, it must never change.
 pub fn kind_word(kind: u64) -> str {
-    let words: [str; 21] = ["keys", "line", "tape-a", "tape-b", "mixer", "warm", "echo", "halo", "amp", "neo", "delay", "drone", "benjolin", "fog", "tesla", "looper", "kalimba", "sequencer", "noise-fest", "jnb", "bengawan"]
+    let words: [str; 22] = ["keys", "line", "tape-a", "tape-b", "mixer", "warm", "echo", "halo", "amp", "neo", "delay", "drone", "benjolin", "fog", "tesla", "looper", "kalimba", "sequencer", "console", "noise-fest", "jnb", "bengawan"]
     words[kind].clone()
 }
 
@@ -49,6 +49,7 @@ pub fn write_patch(nodes: [Node], order: [u64], cables: [Cable], routes: [Vec<Pi
             out.push("\n")
         }
         for i in 0..n.lanes.len() { out.push("lane $i ${n.lanes[i].sound} ${n.lanes[i].steps}\n") }
+        if n.kind == CONSOLE { out.push("clips ${n.clips}${if n.cartridge.is_empty() { "" } else { " " }}${n.cartridge}\n") }
         if n.kind == NEO {
             out.push("board ${n.board.which} ${flag(n.board.one_bit)} ${n.board.show}\n")
             for i in 0..n.board.formulas.len() { out.push("formula $i ${n.board.formulas[i]}\n") }
@@ -233,6 +234,17 @@ priv fn Saved.read_line(mut s: Saved, line: str, base: [Option<Node>]) -> bool {
             if kind != DRONE { return false }
             let .Some(v) = numbers(words, 6) else { return false }
             for i in 0..6 { s.nodes[id].held[i] = v[i] != 0.0 }
+            true
+        }
+        "clips" => {
+            if kind != CONSOLE || words.len() < 2 { return false }
+            let .Some(v) = real(words[1]) else { return false }
+            let .Some(clips) = index(v, 1u64 << CONTACTS) else { return false }
+            let head = 7 + words[1].len()
+            let source = if line.len() > head { line[head..].clone() } else { "" }
+            if !source.is_empty() && !good_cartridge(source) { return false }
+            s.nodes[id].clips = clips
+            s.nodes[id].cartridge = source
             true
         }
         "board" => {

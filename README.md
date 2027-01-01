@@ -110,10 +110,11 @@ Paths begin at that folder, and every line is one paragraph. Manticore turns the
 | LOOPER | Two pedals, layers, undo, reverse and variable speed |
 | KALIMBA | A thumb piano with a pickup and a preamp: pluck the tines, or drag across them |
 | SEQUENCER | Four rows of eight steps that play the soundbank, with swing, and tuning and level for each row |
+| FAMIKLON | A game console with an open cartridge and a small television. Clip a wire to its contacts, and a cable or a knob bends picture, music and program |
 | STICKER, JNB, BENGAWAN | Merchandise, no sound: drop a sticker on a box and it moves with the box. Press `I` to read about the scene behind it |
 | AMP | The speakers |
 
-Most boxes are small Pure Data patches, made when the box is put on the desk. The NEO's chip, FOG and LOOPER compute their sound in Blood. Press `I` over a box to read about it. There are three pages:
+Most boxes are small Pure Data patches, made when the box is put on the desk. The NEO's chip, FOG, LOOPER, SEQUENCER and FAMIKLON compute their sound in Blood. Press `I` over a box to read about it. There are three pages:
 
 - **About**: what kind of instrument it is, where it comes from, how people play it on stage, something to try, and a few words to know.
 - **How it works**: the way of the sound in four pictures, and what the knobs do, in plain words.
@@ -124,6 +125,20 @@ Most boxes are small Pure Data patches, made when the box is put on the desk. Th
 ![How FOG works](docs/how.png)
 
 ![The patch of the Benjolin](docs/schematic.png)
+
+## Bending a cartridge
+
+![The FAMIKLON, bent by the drone box](docs/famiklon.png)
+
+FAMIKLON is an emulator of the NES, written in Blood. Its cartridge has eight contacts. Click one, and a red clip connects it to the wire.
+
+1. A cable in BEND pulls the wire up and down with its sound, thousands of times a second. GAIN says how strongly. Without a cable, BIAS pulls it: clipping a contact turns it up by itself.
+2. Contacts 1 to 4 spoil the pictures, 5 swaps the map of the screen, 6 and 7 change mostly the music, and 8 reaches the program itself.
+3. Contact 8 mostly crashes it. Nothing is broken: unclip it and press RESET.
+
+The cartridge that comes with it is a small game made for this project, a ride through Yogyakarta. Its source is in `manticore/cartridge`. It plays by itself. Click the television to play: arrows, `X` to jump, `Z`, `Enter` and `C`. `Esc` gives the keys back.
+
+Click the cartridge, or drop a file on it, to use your own `.nes` file with mapper 0, 1, 2, 3, 4 or 7. It is copied to `Music/Manticore/Cartridges`, and desk files only keep its name. This project has no games of others.
 
 ## The engine
 
@@ -142,6 +157,8 @@ Two programs compare the ports with the originals:
 - `pd-blood/parity/run.sh` plays test patches through this engine and through [libpd](https://github.com/libpd/libpd). Set `LIBPD` to its checkout and `LIBPD_A` to its static library, built without fused or reordered floating-point math.
 - `manticore/parity/grains.sh` runs the C++ of Clouds and prints the checksums that FOG's tests expect. Give it a checkout of [eurorack](https://github.com/pichenettes/eurorack) with its `stmlib`. They match sample by sample. That covers the processor itself, not the knobs and rate conversion around it, so the box can sound different from the module.
 
+`manticore/parity/console.sh` runs public test programs on FAMIKLON's console. Give it a checkout of [nes-test-roms](https://github.com/christopherpow/nes-test-roms). All 8991 lines of the nestest log have the same registers, and 70 of 105 programs pass. Most of the others check the picture chip, interrupts or the sound chip to a few cycles, which this console doesn't do, so some games may show small faults.
+
 [CLAUDE.md](CLAUDE.md) says how to port more, and which traps to expect.
 
 ## Credits
@@ -150,3 +167,4 @@ Two programs compare the ports with the originals:
 - Pure Data by Miller Puckette and others ([license](pd-blood/LICENSE-PD.txt))
 - Clouds by Emilie Gillet, Mutable Instruments ([license](manticore/LICENSE-CLOUDS.txt))
 - The Benjolin by Rob Hordijk, and the 8Bit Mixtape Neo, were models for the boxes here. None of these makers is connected with this project.
+- FAMIKLON isn't connected with Nintendo. The NES is their console

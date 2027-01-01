@@ -21,6 +21,8 @@ export PATH=$R/.toolchain/bin:$PATH BLOOD_CC=$R/.toolchain/clang/bin/clang
 | `manticore/` | `blood test .`, `blood lint .` and `./build.sh`, at the same time |
 | `manticore/`, sound or drawing | also `build/Manticore.app/Contents/MacOS/Manticore --bench`, and `--run 12` for real audio |
 | `pd-blood/` | `blood test .`, `blood lint .`, then `sh parity/run.sh` and `REOPEN=1 sh parity/run.sh` |
+| FAMIKLON's own cartridge | `python3 cartridge/build.py`, which writes `app/cart.blood` |
+| FAMIKLON's chips | `sh manticore/parity/console.sh <checkout of christopherpow/nes-test-roms>`. The number that passes must not fall |
 | FOG's reference numbers | `sh manticore/parity/grains.sh <checkout of pichenettes/eurorack with stmlib>` |
 
 `--shot` and `--sheet` in `mac/host.m` save a picture without opening a window. Look at one after every drawing change.
@@ -91,6 +93,8 @@ Sound that leaves Pure Data for Blood and comes back is one block late each way.
 The soundbank (`bank.blood`) is for every box that plays samples. Such a box keeps only slot numbers, in `Node.lanes` if it has rows, so that the bank's screen counts and sets them. Its button for a sound has the action `Pick`, which opens the bank and takes dropped files. On the audio thread it calls `Sampler.strike(serial, row, slot, ...)` and `Sampler.play(serial, line)`, and `Sampler.leave` when it goes; `stepper.blood` is the example. `Sampler.strike` with 0 as the owner is the player trying a sound out.
 
 A slot says where its sound comes from: `kit 3`, `wav NAME.wav` in our folder in Music, or `lib FOLDER/PATH` in the library there. Desk files and undo only have that and the cut. The host reads a file again when `Bank.wants` names it.
+
+The console (`nes.blood`, `nes_sound.blood`) runs in the sound block, in `bent.blood`, because the cable bends it at every sample. Its pictures go from the audio thread to the window through a small queue in `mac/host.m`. Cartridge files go the other way with the loops for tapes, one byte in each number. `console.blood` has the cartridges and the game pad of the desk. An instruction can take longer than a sample, so the processor runs ahead and the sound follows: without that, each picture makes a click. Never commit a cartridge of somebody else.
 
 The library (`library.blood`) lies over the bank's screen. `read_library` in `mac/host.m` makes one text of all folders, from their `library.txt` or from the names of the files. The sound that is tried out sits in the cutter, so that cutting needs nothing more. `photo.blood` turns photos into pixel art when the host has read them. `library/SonicLab` is the work of Living Sonic Lab, without a stated licence; it is in Git because the owner of this project asked for it. Don't add other people's recordings, photos or texts without asking, and always give a `credit`.
 

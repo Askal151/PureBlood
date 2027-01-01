@@ -1,0 +1,1012 @@
+/// A game console of 1983 with its cartridge open: the 6502 processor, the picture chip, and the wires of the cartridge, which can be bent.
+/// `nes_sound.blood` has the sound chip, and `bent.blood` puts it all into a box on the desk.
+///
+/// The processor works one instruction at a time. The picture chip follows in pieces of eight pixels, so that a game can change the
+/// picture in the middle of a line, as many do.
+namespace manticore
+
+/// Processor cycles in a second. The picture chip draws three dots in each.
+pub const NES_CLOCK: f64 = 1789772.727
+pub const SCREEN_W: u64 = 256
+pub const SCREEN_H: u64 = 240
+
+@derive(Copy)
+priv enum Task {
+    Adc, Alr, Anc, And, Arr, Asl, Axs, Bcc, Bcs, Beq, Bit, Bmi, Bne, Bpl, Brk, Bvc, Bvs, Clc, Cld, Cli, Clv, Cmp, Cpx, Cpy, Dcp, Dec, Dex, Dey, Eor, Inc, Inx, Iny, Isc
+    Jmp, Jsr, Kil, Lax, Lda, Ldx, Ldy, Lsr, Nop, Ora, Pha, Php, Pla, Plp, Rla, Rol, Ror, Rra, Rti, Rts, Sax, Sbc, Sec, Sed, Sei, Shx, Shy, Slo, Sre, Sta, Stx, Sty, Tax, Tay, Tsx
+    Txa, Txs, Tya
+}
+
+/// Where an instruction finds what it works on.
+@derive(Copy)
+priv enum Mode { Implied, Accumulator, Immediate, Zero, ZeroX, ZeroY, Absolute, AbsoluteX, AbsoluteY, Indirect, IndirectX, IndirectY, Relative }
+
+priv const OPS: [Task; 256] = [
+    .Brk, .Ora, .Kil, .Slo, .Nop, .Ora, .Asl, .Slo, .Php, .Ora, .Asl, .Anc, .Nop, .Ora, .Asl, .Slo
+    .Bpl, .Ora, .Kil, .Slo, .Nop, .Ora, .Asl, .Slo, .Clc, .Ora, .Nop, .Slo, .Nop, .Ora, .Asl, .Slo
+    .Jsr, .And, .Kil, .Rla, .Bit, .And, .Rol, .Rla, .Plp, .And, .Rol, .Anc, .Bit, .And, .Rol, .Rla
+    .Bmi, .And, .Kil, .Rla, .Nop, .And, .Rol, .Rla, .Sec, .And, .Nop, .Rla, .Nop, .And, .Rol, .Rla
+    .Rti, .Eor, .Kil, .Sre, .Nop, .Eor, .Lsr, .Sre, .Pha, .Eor, .Lsr, .Alr, .Jmp, .Eor, .Lsr, .Sre
+    .Bvc, .Eor, .Kil, .Sre, .Nop, .Eor, .Lsr, .Sre, .Cli, .Eor, .Nop, .Sre, .Nop, .Eor, .Lsr, .Sre
+    .Rts, .Adc, .Kil, .Rra, .Nop, .Adc, .Ror, .Rra, .Pla, .Adc, .Ror, .Arr, .Jmp, .Adc, .Ror, .Rra
+    .Bvs, .Adc, .Kil, .Rra, .Nop, .Adc, .Ror, .Rra, .Sei, .Adc, .Nop, .Rra, .Nop, .Adc, .Ror, .Rra
+    .Nop, .Sta, .Nop, .Sax, .Sty, .Sta, .Stx, .Sax, .Dey, .Nop, .Txa, .Nop, .Sty, .Sta, .Stx, .Sax
+    .Bcc, .Sta, .Kil, .Nop, .Sty, .Sta, .Stx, .Sax, .Tya, .Sta, .Txs, .Nop, .Shy, .Sta, .Shx, .Nop
+    .Ldy, .Lda, .Ldx, .Lax, .Ldy, .Lda, .Ldx, .Lax, .Tay, .Lda, .Tax, .Lax, .Ldy, .Lda, .Ldx, .Lax
+    .Bcs, .Lda, .Kil, .Lax, .Ldy, .Lda, .Ldx, .Lax, .Clv, .Lda, .Tsx, .Nop, .Ldy, .Lda, .Ldx, .Lax
+    .Cpy, .Cmp, .Nop, .Dcp, .Cpy, .Cmp, .Dec, .Dcp, .Iny, .Cmp, .Dex, .Axs, .Cpy, .Cmp, .Dec, .Dcp
+    .Bne, .Cmp, .Kil, .Dcp, .Nop, .Cmp, .Dec, .Dcp, .Cld, .Cmp, .Nop, .Dcp, .Nop, .Cmp, .Dec, .Dcp
+    .Cpx, .Sbc, .Nop, .Isc, .Cpx, .Sbc, .Inc, .Isc, .Inx, .Sbc, .Nop, .Sbc, .Cpx, .Sbc, .Inc, .Isc
+    .Beq, .Sbc, .Kil, .Isc, .Nop, .Sbc, .Inc, .Isc, .Sed, .Sbc, .Nop, .Isc, .Nop, .Sbc, .Inc, .Isc
+]
+
+priv const MODES: [Mode; 256] = [
+    .Implied, .IndirectX, .Implied, .IndirectX, .Zero, .Zero, .Zero, .Zero
+    .Implied, .Immediate, .Accumulator, .Immediate, .Absolute, .Absolute, .Absolute, .Absolute
+    .Relative, .IndirectY, .Implied, .IndirectY, .ZeroX, .ZeroX, .ZeroX, .ZeroX
+    .Implied, .AbsoluteY, .Implied, .AbsoluteY, .AbsoluteX, .AbsoluteX, .AbsoluteX, .AbsoluteX
+    .Absolute, .IndirectX, .Implied, .IndirectX, .Zero, .Zero, .Zero, .Zero
+    .Implied, .Immediate, .Accumulator, .Immediate, .Absolute, .Absolute, .Absolute, .Absolute
+    .Relative, .IndirectY, .Implied, .IndirectY, .ZeroX, .ZeroX, .ZeroX, .ZeroX
+    .Implied, .AbsoluteY, .Implied, .AbsoluteY, .AbsoluteX, .AbsoluteX, .AbsoluteX, .AbsoluteX
+    .Implied, .IndirectX, .Implied, .IndirectX, .Zero, .Zero, .Zero, .Zero
+    .Implied, .Immediate, .Accumulator, .Immediate, .Absolute, .Absolute, .Absolute, .Absolute
+    .Relative, .IndirectY, .Implied, .IndirectY, .ZeroX, .ZeroX, .ZeroX, .ZeroX
+    .Implied, .AbsoluteY, .Implied, .AbsoluteY, .AbsoluteX, .AbsoluteX, .AbsoluteX, .AbsoluteX
+    .Implied, .IndirectX, .Implied, .IndirectX, .Zero, .Zero, .Zero, .Zero
+    .Implied, .Immediate, .Accumulator, .Immediate, .Indirect, .Absolute, .Absolute, .Absolute
+    .Relative, .IndirectY, .Implied, .IndirectY, .ZeroX, .ZeroX, .ZeroX, .ZeroX
+    .Implied, .AbsoluteY, .Implied, .AbsoluteY, .AbsoluteX, .AbsoluteX, .AbsoluteX, .AbsoluteX
+    .Immediate, .IndirectX, .Immediate, .IndirectX, .Zero, .Zero, .Zero, .Zero
+    .Implied, .Immediate, .Implied, .Immediate, .Absolute, .Absolute, .Absolute, .Absolute
+    .Relative, .IndirectY, .Implied, .IndirectY, .ZeroX, .ZeroX, .ZeroY, .ZeroY
+    .Implied, .AbsoluteY, .Implied, .AbsoluteY, .AbsoluteX, .AbsoluteX, .AbsoluteY, .AbsoluteY
+    .Immediate, .IndirectX, .Immediate, .IndirectX, .Zero, .Zero, .Zero, .Zero
+    .Implied, .Immediate, .Implied, .Immediate, .Absolute, .Absolute, .Absolute, .Absolute
+    .Relative, .IndirectY, .Implied, .IndirectY, .ZeroX, .ZeroX, .ZeroY, .ZeroY
+    .Implied, .AbsoluteY, .Implied, .AbsoluteY, .AbsoluteX, .AbsoluteX, .AbsoluteY, .AbsoluteY
+    .Immediate, .IndirectX, .Immediate, .IndirectX, .Zero, .Zero, .Zero, .Zero
+    .Implied, .Immediate, .Implied, .Immediate, .Absolute, .Absolute, .Absolute, .Absolute
+    .Relative, .IndirectY, .Implied, .IndirectY, .ZeroX, .ZeroX, .ZeroX, .ZeroX
+    .Implied, .AbsoluteY, .Implied, .AbsoluteY, .AbsoluteX, .AbsoluteX, .AbsoluteX, .AbsoluteX
+    .Immediate, .IndirectX, .Immediate, .IndirectX, .Zero, .Zero, .Zero, .Zero
+    .Implied, .Immediate, .Implied, .Immediate, .Absolute, .Absolute, .Absolute, .Absolute
+    .Relative, .IndirectY, .Implied, .IndirectY, .ZeroX, .ZeroX, .ZeroX, .ZeroX
+    .Implied, .AbsoluteY, .Implied, .AbsoluteY, .AbsoluteX, .AbsoluteX, .AbsoluteX, .AbsoluteX
+]
+
+priv const CYCLES: [u8; 256] = [
+    7, 6, 2, 8, 3, 3, 5, 5, 3, 2, 2, 2, 4, 4, 6, 6, 2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7
+    6, 6, 2, 8, 3, 3, 5, 5, 4, 2, 2, 2, 4, 4, 6, 6, 2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7
+    6, 6, 2, 8, 3, 3, 5, 5, 3, 2, 2, 2, 3, 4, 6, 6, 2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7
+    6, 6, 2, 8, 3, 3, 5, 5, 4, 2, 2, 2, 5, 4, 6, 6, 2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7
+    2, 6, 2, 6, 3, 3, 3, 3, 2, 2, 2, 2, 4, 4, 4, 4, 2, 6, 2, 6, 4, 4, 4, 4, 2, 5, 2, 5, 5, 5, 5, 5
+    2, 6, 2, 6, 3, 3, 3, 3, 2, 2, 2, 2, 4, 4, 4, 4, 2, 5, 2, 5, 4, 4, 4, 4, 2, 4, 2, 4, 4, 4, 4, 4
+    2, 6, 2, 8, 3, 3, 5, 5, 2, 2, 2, 2, 4, 4, 6, 6, 2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7
+    2, 6, 2, 8, 3, 3, 5, 5, 2, 2, 2, 2, 4, 4, 6, 6, 2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7
+]
+
+// The bits of the processor's flags.
+priv const CARRY: u64 = 1
+priv const NOTHING: u64 = 2
+priv const NO_IRQ: u64 = 4
+priv const DECIMAL: u64 = 8
+priv const BREAK: u64 = 16
+priv const ALWAYS: u64 = 32
+priv const OVER: u64 = 64
+priv const MINUS: u64 = 128
+
+/// The contacts of the cartridge that a wire can touch.
+pub const CONTACTS: u64 = 8
+
+/// How the two tables of the background hang together.
+@derive(Copy, Eq)
+priv enum Mirror { Across, Down, First, Second }
+
+pub struct Nes {
+    /// The processor: three registers, the stack, the flags, and where it is in the program.
+    priv a: u64
+    priv x: u64
+    priv y: u64
+    priv s: u64
+    priv p: u64
+    priv pc: u64
+    /// It met a byte that stops it. Only RESET helps.
+    pub jammed: bool
+    priv nmi: bool
+    /// The same, but after one more instruction.
+    priv nmi_soon: bool
+    priv spent: u64
+    priv ram: Vec<u8>
+    // The cartridge.
+    priv prg: Vec<u8>
+    priv chr: Vec<u8>
+    priv chr_writes: bool
+    priv extra: Vec<u8>
+    priv mapper: u64
+    priv mirror: Mirror
+    /// Where each 8 KB of the program and each 1 KB of the pictures are.
+    priv prg_at: [u64; 4]
+    priv chr_at: [u64; 8]
+    priv shift: u64
+    priv control: u64
+    priv regs: [u64; 8]
+    priv pick: u64
+    priv irq_from: u64
+    priv irq_left: u64
+    priv irq_again: bool
+    priv irq_on: bool
+    priv irq: bool
+    // The picture chip.
+    priv line: u64
+    priv dot: u64
+    priv v: u64
+    priv t: u64
+    priv fine: u64
+    priv second: bool
+    priv ctrl: u64
+    priv mask: u64
+    priv status: u64
+    priv buffer: u64
+    priv latch: u64
+    priv names: Vec<u8>
+    priv palette: [u8; 32]
+    priv oam: Vec<u8>
+    priv oam_at: u64
+    priv low: u64
+    priv high: u64
+    priv tint: u64
+    /// The sprites of the line that comes next: a colour for each dot, and 32 more if it is behind the background, or 64 if it is the first sprite.
+    priv ghosts: Vec<u8>
+    priv ghosts_here: bool
+    /// The picture as colours of the chip's 64, and how many were finished.
+    pub screen: Vec<u8>
+    pub frames: u64
+    pub audio: NesSound
+    /// The buttons of the pad that are down, and what the program still has to read of them.
+    pub pad: u64
+    priv pad_left: u64
+    priv pad_open: bool
+    /// Which contacts the wire touches, as bits, and what it does to them: -1 pulls down, 1 pulls up, and 0 leaves them alone.
+    pub touched: u64
+    pub pull: i64
+}
+
+pub fn Nes.new() -> Nes {
+    Nes {
+        a: 0, x: 0, y: 0, s: 0, p: 0, pc: 0, jammed: false, nmi: false, nmi_soon: false, spent: 0, ram: Vec.filled(2048, 0), prg: Vec.filled(32768, 2), chr: Vec.filled(8192, 0), chr_writes: true
+        extra: Vec.filled(8192, 0), mapper: 0, mirror: .Down, prg_at: [0, 8192, 16384, 24576], chr_at: [0, 1024, 2048, 3072, 4096, 5120, 6144, 7168], shift: 16, control: 12
+        regs: [0; 8], pick: 0, irq_from: 0, irq_left: 0, irq_again: false, irq_on: false, irq: false, line: 0, dot: 0, v: 0, t: 0, fine: 0, second: false, ctrl: 0, mask: 0
+        status: 0, buffer: 0, latch: 0, names: Vec.filled(2048, 0), palette: [0; 32], oam: Vec.filled(256, 0), oam_at: 0, low: 0, high: 0, tint: 0
+        ghosts: Vec.filled(256, 0), ghosts_here: false, screen: Vec.filled(SCREEN_W * SCREEN_H, 15), frames: 0, audio: NesSound.new(), pad: 0, pad_left: 0, pad_open: false
+        touched: 0, pull: 0
+    }
+}
+
+/// What is wrong with a cartridge file, or nothing if this console can play it.
+pub fn refuses(file: [u8]) -> str {
+    if file.len() < 16 || file[0] != 'N' || file[1] != 'E' || file[2] != 'S' || file[3] != 26 { return "THAT IS NO NES FILE" }
+    let prg = file[4].to_u64() * 16384
+    let chr = file[5].to_u64() * 8192
+    let skip: u64 = if file[6] & 4 != 0 { 528 } else { 16 }
+    if prg == 0 || file.len() < skip + prg + chr { return "THE FILE IS CUT OFF" }
+    let mapper = (file[6] >> 4).to_u64() | (file[7] & 0xf0).to_u64()
+    if mapper > 4 && mapper != 7 { return "THIS CARTRIDGE HAS A CHIP THAT ISN'T KNOWN HERE: MAPPER $mapper" }
+    ""
+}
+
+/// Puts a cartridge in and switches on. Only for a file that isn't refused. The pieces of the file can be larger than what was there, so
+/// this asks for memory.
+pub fn Nes.insert(mut n: Nes, file: [u8]) {
+    let prg = file[4].to_u64() * 16384
+    let chr = file[5].to_u64() * 8192
+    let from: u64 = if file[6] & 4 != 0 { 528 } else { 16 }
+    n.prg = file[from..from + prg].to_vec()
+    n.chr_writes = chr == 0
+    n.chr = if chr == 0 { Vec.filled(8192, 0) } else { file[from + prg..from + prg + chr].to_vec() }
+    n.mapper = (file[6] >> 4).to_u64() | (file[7] & 0xf0).to_u64()
+    n.mirror = if file[6] & 1 != 0 { .Across } else { .Down }
+    n.power()
+}
+
+/// As if it was switched off and on.
+pub fn Nes.power(mut n: Nes) {
+    for i in 0..2048 { n.ram[i] = 0 }
+    for i in 0..2048 { n.names[i] = 0 }
+    for i in 0..8192 { n.extra[i] = 0 }
+    n.a = 0
+    n.x = 0
+    n.y = 0
+    n.s = 0
+    n.p = NO_IRQ | ALWAYS
+    n.regs = [0, 2, 4, 5, 6, 7, 0, 1]
+    n.control = 12
+    n.shift = 16
+    n.pick = 0
+    n.line = 0
+    n.dot = 0
+    n.reset()
+}
+
+/// The button: the program starts again, and the memory stays as it is.
+pub fn Nes.reset(mut n: Nes) {
+    n.s = (n.s + 253) & 255
+    n.p |= NO_IRQ
+    n.jammed = false
+    n.nmi = false
+    n.nmi_soon = false
+    n.irq = false
+    n.irq_on = false
+    n.ctrl = 0
+    n.mask = 0
+    n.second = false
+    n.buffer = 0
+    n.audio.reset()
+    n.shift = 16
+    n.control |= 12
+    let last = n.prg.len() - 8192
+    if n.mapper == 1 { n.arrange_one() } else if n.mapper == 4 { n.arrange_four() } else if n.mapper == 7 { n.prg_at = [0, 8192, 16384, 24576] } else { n.prg_at = [0, 8192 % n.prg.len(), last - 8192, last] }
+    if n.mapper != 1 && n.mapper != 4 { for i in 0..8 { n.chr_at[i] = i * 1024 % n.chr.len() } }
+    n.pc = n.word(0xfffc)
+}
+
+// ---- the cartridge ----
+
+/// A contact that the wire touches has the wire's level, whatever the chip says.
+@inline
+priv fn Nes.bend(n: Nes, contact: u64, value: u64, bit: u64) -> u64 {
+    if n.pull == 0 || (n.touched >> contact) & 1 == 0 { return value }
+    if n.pull > 0 { value | bit } else { value & ~bit }
+}
+
+/// A byte of the program chip that is part of the program itself.
+@inline
+priv fn Nes.code(mut n: Nes, at: u64) -> u64 {
+    if at < 0x8000 { return n.read(at) }
+    let byte = n.prg[n.prg_at[(at >> 13) & 3] + (at & 8191)].to_u64()
+    if n.touched == 0 { byte } else { n.bend(7, byte, 1) }
+}
+
+/// A byte of the program chip that the program looks up: music, maps and words. Here the wire can't stop the program itself.
+@inline
+priv fn Nes.table(n: Nes, at: u64) -> u64 {
+    if n.touched == 0 { return n.prg[n.prg_at[(at >> 13) & 3] + (at & 8191)].to_u64() }
+    let place = n.bend(6, at, 32)
+    n.bend(5, n.prg[n.prg_at[(place >> 13) & 3] + (place & 8191)].to_u64(), 4)
+}
+
+priv fn Nes.word(n: Nes, at: u64) -> u64 { n.prg[n.prg_at[(at >> 13) & 3] + (at & 8191)].to_u64() | n.prg[n.prg_at[(at >> 13) & 3] + ((at + 1) & 8191)].to_u64() << 8 }
+
+/// A byte of the picture chip: eight dots of a tile, in one of two layers.
+@inline
+priv fn Nes.dots(n: Nes, at: u64) -> u64 {
+    if n.touched == 0 { return n.chr[n.chr_at[at >> 10] + (at & 1023)].to_u64() }
+    let place = n.bend(2, n.bend(1, n.bend(0, at, 2), 8), 64)
+    n.bend(3, n.chr[n.chr_at[place >> 10] + (place & 1023)].to_u64(), 16)
+}
+
+/// Where in the console's picture memory a tile of the map is. The cartridge decides that with one wire.
+@inline
+priv fn Nes.map_at(n: Nes, at: u64) -> u64 {
+    let which = match n.mirror {
+        .Across => (at >> 10) & 1
+        .Down => (at >> 11) & 1
+        .First => 0
+        .Second => 1
+    }
+    n.bend(4, which, 1) * 1024 + (at & 1023)
+}
+
+priv fn Nes.arrange_one(mut n: Nes) {
+    n.mirror = match n.control & 3 {
+        0 => .First
+        1 => .Second
+        2 => .Across
+        _ => .Down
+    }
+    let size = n.prg.len()
+    let bank = (n.regs[2] & 15) * 16384
+    let first = if n.control & 8 == 0 { bank & ~0x7fffu64 } else if n.control & 4 == 0 { 0 } else { bank }
+    let second = if n.control & 8 == 0 { first + 16384 } else if n.control & 4 == 0 { bank } else { size - 16384 }
+    n.prg_at = [first % size, (first + 8192) % size, second % size, (second + 8192) % size]
+    let low = if n.control & 16 == 0 { n.regs[0] & ~1u64 } else { n.regs[0] }
+    let high = if n.control & 16 == 0 { low + 1 } else { n.regs[1] }
+    for i in 0..4 {
+        n.chr_at[i] = (low * 4096 + i * 1024) % n.chr.len()
+        n.chr_at[i + 4] = (high * 4096 + i * 1024) % n.chr.len()
+    }
+}
+
+priv fn Nes.arrange_four(mut n: Nes) {
+    let size = n.prg.len()
+    let a = n.regs[6] * 8192 % size
+    let b = n.regs[7] * 8192 % size
+    n.prg_at = if n.pick & 64 == 0 { [a, b, size - 16384, size - 8192] } else { [size - 16384, b, a, size - 8192] }
+    let turn: u64 = if n.pick & 128 == 0 { 0 } else { 4 }
+    let pieces: [u64; 8] = [n.regs[0] & ~1u64, n.regs[0] | 1, n.regs[1] & ~1u64, n.regs[1] | 1, n.regs[2], n.regs[3], n.regs[4], n.regs[5]]
+    for i in 0..8 { n.chr_at[i ^ turn] = pieces[i] * 1024 % n.chr.len() }
+}
+
+/// The program writes to its own cartridge, to change which part of it is there.
+priv fn Nes.switch(mut n: Nes, at: u64, value: u64) {
+    let size = n.prg.len()
+    match n.mapper {
+        1 => {
+            if value & 128 != 0 {
+                n.shift = 16
+                n.control |= 12
+            } else {
+                let full = n.shift & 1 == 1
+                n.shift = n.shift >> 1 | (value & 1) << 4
+                if !full { return }
+                if at < 0xa000 { n.control = n.shift } else { n.regs[((at >> 13) & 3) - 1] = n.shift }
+                n.shift = 16
+            }
+            n.arrange_one()
+        }
+        2 => {
+            let first = value * 16384 % size
+            n.prg_at[0] = first
+            n.prg_at[1] = first + 8192
+        }
+        3 => { for i in 0..8 { n.chr_at[i] = (value * 8192 + i * 1024) % n.chr.len() } }
+        4 => {
+            match (at >> 13 & 3) * 2 + (at & 1) {
+                0 => n.pick = value
+                1 => n.regs[n.pick & 7] = value
+                2 => n.mirror = if value & 1 == 0 { .Across } else { .Down }
+                4 => n.irq_from = value
+                5 => {
+                    n.irq_left = 0
+                    n.irq_again = true
+                }
+                6 => {
+                    n.irq_on = false
+                    n.irq = false
+                }
+                7 => n.irq_on = true
+                _ => {}
+            }
+            n.arrange_four()
+        }
+        7 => {
+            for i in 0..4 { n.prg_at[i] = ((value & 7) * 32768 + i * 8192) % size }
+            n.mirror = if value & 16 == 0 { .First } else { .Second }
+        }
+        _ => {}
+    }
+}
+
+// ---- what the processor sees ----
+
+priv fn Nes.read(mut n: Nes, at: u64) -> u64 {
+    if at < 0x2000 { return n.ram[at & 2047].to_u64() }
+    if at >= 0x8000 { return n.table(at) }
+    if at < 0x4000 { return n.look(at & 7) }
+    if at >= 0x6000 { return n.extra[at & 8191].to_u64() }
+    if at == 0x4015 { return n.audio.report() }
+    if at == 0x4016 {
+        if n.pad_open { return 0x40 | (n.pad & 1) }
+        let bit = n.pad_left & 1
+        n.pad_left = n.pad_left >> 1 | 128
+        return 0x40 | bit
+    }
+    0x40
+}
+
+priv fn Nes.write(mut n: Nes, at: u64, value: u64) {
+    if at < 0x2000 {
+        n.ram[at & 2047] = value.to_u8()
+        return
+    }
+    if at >= 0x8000 {
+        n.switch(at, value)
+        return
+    }
+    if at < 0x4000 {
+        // Only what is a picture or a colour. The other registers decide whether the picture chip works at all.
+        n.tell(at & 7, if at & 7 == 7 { n.bend(5, value, 4) } else { value })
+        return
+    }
+    if at >= 0x6000 {
+        n.extra[at & 8191] = value.to_u8()
+        return
+    }
+    if at == 0x4014 {
+        for i in 0..256 {
+            let byte = n.bend(5, n.read(value << 8 | i), 4)
+            n.oam[(n.oam_at + i) & 255] = byte.to_u8()
+        }
+        n.spent += 513
+        return
+    }
+    if at == 0x4016 {
+        n.pad_open = value & 1 == 1
+        n.pad_left = n.pad
+        return
+    }
+    // Everything that goes to the other chips passes the contacts of the cartridge too. Programs that keep their music in the console's memory
+    // are bent here, because they hardly look anything up.
+    let place = n.bend(6, at, 4)
+    if place < 0x4014 || place == 0x4015 || place == 0x4017 { n.audio.set(place & 31, n.bend(5, value, 4)) }
+}
+
+// ---- the picture chip ----
+
+/// The program reads one of the eight registers.
+priv fn Nes.look(mut n: Nes, which: u64) -> u64 {
+    if which == 2 {
+        n.latch = (n.status & 0xe0) | (n.latch & 31)
+        n.status &= 127
+        n.second = false
+    } else if which == 4 { n.latch = n.oam[n.oam_at].to_u64() } else if which == 7 {
+        let at = n.v & 0x3fff
+        if at >= 0x3f00 {
+            n.latch = n.palette[shade(at)].to_u64()
+            n.buffer = n.names[n.map_at(at)].to_u64()
+        } else {
+            n.latch = n.buffer
+            n.buffer = if at < 0x2000 { n.dots(at) } else { n.names[n.map_at(at)].to_u64() }
+        }
+        n.v = (n.v + (if n.ctrl & 4 == 0 { 1 } else { 32 })) & 0x7fff
+    }
+    n.latch
+}
+
+/// Four of the 32 colours are there twice.
+@inline
+priv fn shade(at: u64) -> u64 { if at & 0x13 == 0x10 { at & 15 } else { at & 31 } }
+
+priv fn Nes.tell(mut n: Nes, which: u64, value: u64) {
+    n.latch = value
+    match which {
+        0 => {
+            if value & 128 != 0 && n.ctrl & 128 == 0 && n.status & 128 != 0 { n.nmi_soon = true }
+            n.ctrl = value
+            n.t = (n.t & ~0xc00u64) | (value & 3) << 10
+        }
+        1 => n.mask = value
+        3 => n.oam_at = value
+        4 => {
+            n.oam[n.oam_at] = value.to_u8()
+            n.oam_at = (n.oam_at + 1) & 255
+        }
+        5 => {
+            if n.second { n.t = (n.t & 0xc1f) | (value & 7) << 12 | (value & 0xf8) << 2 } else {
+                n.t = (n.t & 0x7fe0) | value >> 3
+                n.fine = value & 7
+            }
+            n.second = !n.second
+        }
+        6 => {
+            if n.second {
+                n.t = (n.t & 0x7f00) | value
+                if n.mapper == 4 && n.t & 0x1000 != 0 && n.v & 0x1000 == 0 { n.count_line() }
+                n.v = n.t
+            } else { n.t = (n.t & 255) | (value & 63) << 8 }
+            n.second = !n.second
+        }
+        7 => {
+            let at = n.v & 0x3fff
+            if at >= 0x3f00 { n.palette[shade(at)] = (value & 63).to_u8() } else if at >= 0x2000 {
+                let place = n.map_at(at)
+                n.names[place] = value.to_u8()
+            } else if n.chr_writes {
+                let place = n.chr_at[at >> 10] + (at & 1023)
+                n.chr[place] = value.to_u8()
+            }
+            n.v = (n.v + (if n.ctrl & 4 == 0 { 1 } else { 32 })) & 0x7fff
+        }
+        _ => {}
+    }
+}
+
+/// Fetches the next tile of the background into the right half of the shift registers, and goes on to the one beside it.
+priv fn Nes.fetch(mut n: Nes) {
+    let v = n.v
+    let tile = n.names[n.map_at(v & 0xfff)].to_u64()
+    let corner = n.names[n.map_at(0x3c0 | (v & 0xc00) | (v >> 4 & 0x38) | (v >> 2 & 7))].to_u64() >> ((v >> 4 & 4) | (v & 2)) & 3
+    let at = (n.ctrl & 16) << 8 | tile << 4 | v >> 12 & 7
+    n.low = (n.low << 8 | n.dots(at)) & 0xffff
+    n.high = (n.high << 8 | n.dots(at | 8)) & 0xffff
+    n.tint = (n.tint << 8 | corner) & 0xffff
+    n.v = if v & 31 == 31 { (v & ~31u64) ^ 0x400 } else { v + 1 }
+}
+
+/// Draws the eight dots that end at this one.
+priv fn Nes.paint(mut n: Nes) {
+    let from = n.dot - 8
+    let row = n.line * SCREEN_W + from
+    if n.mask & 24 == 0 {
+        // Nothing is switched on: the whole screen has one colour.
+        let at = n.v & 0x3fff
+        let color = n.palette[if at >= 0x3f00 { shade(at) } else { 0 }]
+        for i in 0..8 { n.screen[row + i] = color }
+        return
+    }
+    let grey: u64 = if n.mask & 1 == 0 { 63 } else { 48 }
+    let ground = n.mask & 8 != 0 && (from > 0 || n.mask & 2 != 0)
+    let ghosts = n.ghosts_here && n.mask & 16 != 0 && (from > 0 || n.mask & 4 != 0)
+    for i in 0..8 {
+        let bit = 15 - n.fine - i
+        let dot = if ground { (n.low >> bit & 1) | (n.high >> bit & 1) << 1 } else { 0 }
+        let color = if dot == 0 { 0 } else { (if bit >= 8 { n.tint >> 8 } else { n.tint & 3 }) << 2 | dot }
+        if ghosts {
+            let g = n.ghosts[from + i].to_u64()
+            if g & 3 != 0 {
+                if g & 64 != 0 && dot != 0 && from + i < 255 { n.status |= 64 }
+                if dot == 0 || g & 32 == 0 { color = 16 | (g & 15) }
+            }
+        }
+        n.screen[row + i] = (n.palette[color].to_u64() & grey).to_u8()
+    }
+}
+
+/// Looks which sprites are on the line that comes next. There is room for eight.
+priv fn Nes.gather(mut n: Nes) {
+    if n.ghosts_here { for i in 0..256 { n.ghosts[i] = 0 } }
+    n.ghosts_here = false
+    let tall: u64 = if n.ctrl & 32 == 0 { 8 } else { 16 }
+    let line = n.line
+    let found: u64 = 0
+    for i in 0..64 {
+        let top = n.oam[i * 4].to_u64()
+        if line < top || line >= top + tall { continue }
+        if found == 8 {
+            n.status |= 32
+            break
+        }
+        found += 1
+        let tile = n.oam[i * 4 + 1].to_u64()
+        let how = n.oam[i * 4 + 2].to_u64()
+        let left = n.oam[i * 4 + 3].to_u64()
+        let row = if how & 128 == 0 { line - top } else { tall - 1 - (line - top) }
+        let at = if tall == 8 { (n.ctrl & 8) << 9 | tile << 4 | row } else { (tile & 1) << 12 | (tile & 254) << 4 | (row & 8) << 1 | (row & 7) }
+        let low = n.dots(at)
+        let high = n.dots(at | 8)
+        if low | high == 0 { continue }
+        n.ghosts_here = true
+        let rest = (how & 3) << 2 | (how & 32) | (if i == 0 { 64 } else { 0 })
+        for k in 0..std.num.min(8, 256 - left) {
+            let bit = if how & 64 == 0 { 7 - k } else { k }
+            let dot = (low >> bit & 1) | (high >> bit & 1) << 1
+            if dot != 0 && n.ghosts[left + k] & 3 == 0 { n.ghosts[left + k] = (rest | dot).to_u8() }
+        }
+    }
+}
+
+/// Moves the picture on by so many dots. A line has 341 of them, and a picture 262 lines. What can't be seen is the time for the program to
+/// change things.
+priv fn Nes.draw_on(mut n: Nes, count: u64) {
+    let left = count
+    while left > 0 {
+        let busy = n.line < 240 || n.line == 261
+        let next: u64 = if !busy { if n.dot < 1 { 1 } else { 341 } } else if n.dot < 256 { if n.dot == 0 && n.line == 261 { 1 } else { (n.dot | 7) + 1 } } else if n.dot < 257 { 257 } else if n.dot < 260 { 260 } else if n.dot < 304 { 304 } else if n.dot < 328 { 328 } else { 341 }
+        if next - n.dot > left {
+            n.dot += left
+            return
+        }
+        left -= next - n.dot
+        n.dot = next
+        let on = n.mask & 24 != 0
+        if !busy {
+            if next == 1 && n.line == 241 {
+                n.status |= 128
+                n.frames += 1
+                if n.ctrl & 128 != 0 { n.nmi = true }
+            }
+        } else if next <= 256 {
+            if next == 1 { n.status = 0 } else {
+                if n.line < 240 { n.paint() }
+                if on { n.fetch() }
+                if next == 256 && on { n.v = below(n.v) }
+            }
+        } else if next == 257 {
+            if on {
+                n.v = (n.v & ~0x41fu64) | (n.t & 0x41f)
+                if n.line < 240 { n.gather() } else if n.ghosts_here {
+                    for i in 0..256 { n.ghosts[i] = 0 }
+                    n.ghosts_here = false
+                }
+            }
+        } else if next == 260 {
+            if on && n.mapper == 4 { n.count_line() }
+        } else if next == 304 {
+            if on && n.line == 261 { n.v = (n.v & 0x41f) | (n.t & ~0x41fu64) }
+        } else if next == 328 {
+            if on {
+                n.fetch()
+                n.fetch()
+            }
+        }
+        if next == 341 {
+            n.dot = 0
+            n.line = if n.line == 261 { 0 } else { n.line + 1 }
+            // Every second picture is one dot shorter.
+            if n.line == 0 && on && n.frames & 1 == 1 { n.dot = 1 }
+        }
+    }
+}
+
+/// The same place one dot further down.
+priv fn below(v: u64) -> u64 {
+    if v & 0x7000 != 0x7000 { return v + 0x1000 }
+    let row = v >> 5 & 31
+    let top = v & 0xc1f
+    if row == 29 { top ^ 0x800 } else if row == 31 { top } else { top | (row + 1) << 5 }
+}
+
+/// One kind of cartridge counts lines, and calls the processor when a part of the picture is done.
+priv fn Nes.count_line(mut n: Nes) {
+    if n.irq_left == 0 || n.irq_again {
+        n.irq_left = n.irq_from
+        n.irq_again = false
+    } else { n.irq_left -= 1 }
+    if n.irq_left == 0 && n.irq_on { n.irq = true }
+}
+
+// ---- the processor ----
+
+@inline
+priv fn Nes.push(mut n: Nes, value: u64) {
+    n.ram[256 + n.s] = (value & 255).to_u8()
+    n.s = (n.s + 255) & 255
+}
+
+@inline
+priv fn Nes.pop(mut n: Nes) -> u64 {
+    n.s = (n.s + 1) & 255
+    n.ram[256 + n.s].to_u64()
+}
+
+/// Remembers whether a number is zero or has its highest bit set.
+@inline
+priv fn Nes.judge(mut n: Nes, value: u64) { n.p = (n.p & ~(NOTHING | MINUS)) | (if value == 0 { NOTHING } else { 0 }) | (value & 128) }
+
+@inline
+priv fn Nes.carry(mut n: Nes, on: bool) { n.p = if on { n.p | CARRY } else { n.p & ~CARRY } }
+
+priv fn Nes.add(mut n: Nes, value: u64) {
+    let sum = n.a + value + (n.p & 1)
+    n.carry(sum > 255)
+    n.p = if (n.a ^ sum) & (value ^ sum) & 128 != 0 { n.p | OVER } else { n.p & ~OVER }
+    n.a = sum & 255
+    n.judge(n.a)
+}
+
+priv fn Nes.compare(mut n: Nes, with: u64, value: u64) {
+    n.carry(with >= value)
+    n.judge((with + 256 - value) & 255)
+}
+
+/// Goes to the routine whose place is at `where`, and remembers the way back.
+priv fn Nes.call(mut n: Nes, where: u64, flags: u64) {
+    n.push(n.pc >> 8)
+    n.push(n.pc)
+    n.push(n.p & ~BREAK | flags)
+    n.p |= NO_IRQ
+    n.pc = n.word(where)
+}
+
+priv fn Nes.branch(mut n: Nes, at: u64, go: bool) {
+    if !go { return }
+    n.spent += if (n.pc ^ at) & 0xff00 == 0 { 1 } else { 2 }
+    n.pc = at
+}
+
+/// Moves the bits of a number, as four instructions do it in different ways.
+priv fn Nes.slide(mut n: Nes, op: Task, value: u64) -> u64 {
+    let old = n.p & 1
+    let out = match op {
+        .Asl | .Slo => value << 1 & 255
+        .Rol | .Rla => (value << 1 | old) & 255
+        .Lsr | .Sre => value >> 1
+        _ => value >> 1 | old << 7
+    }
+    n.carry(if op is .Asl | .Slo | .Rol | .Rla { value & 128 != 0 } else { value & 1 != 0 })
+    n.judge(out)
+    out
+}
+
+/// One instruction. Answers how many cycles it took.
+pub fn Nes.step(mut n: Nes) -> u64 {
+    if n.audio.wants > 0 {
+        // The sound chip stops the processor to fetch a byte of a recorded sound.
+        let at = n.audio.sample_at
+        let byte = n.table(at)
+        n.audio.feed(byte)
+        n.draw_on(12)
+        return 4
+    }
+    if n.jammed {
+        n.draw_on(6)
+        return 2
+    }
+    if n.nmi {
+        n.nmi = false
+        n.call(0xfffa, ALWAYS)
+        n.draw_on(21)
+        return 7
+    }
+    if (n.irq || n.audio.irq()) && n.p & NO_IRQ == 0 {
+        n.call(0xfffe, ALWAYS)
+        n.draw_on(21)
+        return 7
+    }
+    if n.nmi_soon {
+        n.nmi_soon = false
+        n.nmi = true
+    }
+    let code = n.code(n.pc)
+    let op = OPS[code]
+    let mode = MODES[code]
+    n.spent = CYCLES[code].to_u64()
+    let pc = n.pc + 1
+    let crossed = false
+    let at: u64 = match mode {
+        .Implied | .Accumulator => 0
+        .Immediate => {
+            pc += 1
+            pc - 1
+        }
+        .Zero | .ZeroX | .ZeroY => {
+            pc += 1
+            (n.code(pc - 1) + (if mode is .ZeroX { n.x } else if mode is .ZeroY { n.y } else { 0 })) & 255
+        }
+        .Relative => {
+            pc += 1
+            let by = n.code(pc - 1)
+            (pc + by + (if by >= 128 { 0xff00 } else { 0 })) & 0xffff
+        }
+        .IndirectX => {
+            pc += 1
+            let from = n.code(pc - 1) + n.x
+            n.ram[from & 255].to_u64() | n.ram[(from + 1) & 255].to_u64() << 8
+        }
+        .IndirectY => {
+            pc += 1
+            let from = n.code(pc - 1)
+            let base = n.ram[from].to_u64() | n.ram[(from + 1) & 255].to_u64() << 8
+            crossed = (base & 255) + n.y > 255
+            (base + n.y) & 0xffff
+        }
+        _ => {
+            pc += 2
+            let low = n.code(pc - 2)
+            let base = low | n.code((pc - 1) & 0xffff) << 8
+            if mode is .Indirect {
+                // It doesn't carry into the next page. That is a fault of the original.
+                n.peek(base) | n.peek((base & 0xff00) | ((base + 1) & 255)) << 8
+            } else {
+                let more = if mode is .AbsoluteX { n.x } else if mode is .AbsoluteY { n.y } else { 0 }
+                crossed = low + more > 255
+                (base + more) & 0xffff
+            }
+        }
+    }
+    n.pc = pc & 0xffff
+    // An instruction touches the picture chip at its end, and the chip has gone on until then.
+    let early: u64 = 0
+    if at >> 13 == 1 && !(mode is .Immediate | .Relative) {
+        early = n.spent - 1 + (if crossed && !(op is .Sta) { 1 } else { 0 })
+        n.draw_on(early * 3)
+    }
+    n.perform(op, mode, at, crossed)
+    n.draw_on((n.spent - early) * 3)
+    n.spent
+}
+
+/// Reads without doing anything else. Used for places that hold an address.
+@inline
+priv fn Nes.peek(mut n: Nes, at: u64) -> u64 { if at >= 0x8000 { n.code(at) } else { n.read(at) } }
+
+/// What an instruction works on. The byte after an instruction is part of the program.
+@inline
+priv fn Nes.operand(mut n: Nes, mode: Mode, at: u64, crossed: bool) -> u64 {
+    if mode is .Immediate { return n.code(at) }
+    if crossed { n.spent += 1 }
+    n.read(at)
+}
+
+priv fn Nes.perform(mut n: Nes, op: Task, mode: Mode, at: u64, crossed: bool) {
+    match op {
+        .Lda => {
+            n.a = n.operand(mode, at, crossed)
+            n.judge(n.a)
+        }
+        .Ldx => {
+            n.x = n.operand(mode, at, crossed)
+            n.judge(n.x)
+        }
+        .Ldy => {
+            n.y = n.operand(mode, at, crossed)
+            n.judge(n.y)
+        }
+        .Lax => {
+            n.a = n.operand(mode, at, crossed)
+            n.x = n.a
+            n.judge(n.a)
+        }
+        .Sta => n.write(at, n.a)
+        .Stx => n.write(at, n.x)
+        .Sty => n.write(at, n.y)
+        .Sax => n.write(at, n.a & n.x)
+        .Bne => n.branch(at, n.p & NOTHING == 0)
+        .Beq => n.branch(at, n.p & NOTHING != 0)
+        .Bpl => n.branch(at, n.p & MINUS == 0)
+        .Bmi => n.branch(at, n.p & MINUS != 0)
+        .Bcc => n.branch(at, n.p & CARRY == 0)
+        .Bcs => n.branch(at, n.p & CARRY != 0)
+        .Bvc => n.branch(at, n.p & OVER == 0)
+        .Bvs => n.branch(at, n.p & OVER != 0)
+        .And => {
+            n.a &= n.operand(mode, at, crossed)
+            n.judge(n.a)
+        }
+        .Ora => {
+            n.a |= n.operand(mode, at, crossed)
+            n.judge(n.a)
+        }
+        .Eor => {
+            n.a ^= n.operand(mode, at, crossed)
+            n.judge(n.a)
+        }
+        .Adc => {
+            let value = n.operand(mode, at, crossed)
+            n.add(value)
+        }
+        .Sbc => {
+            let value = n.operand(mode, at, crossed)
+            n.add(value ^ 255)
+        }
+        .Cmp => {
+            let value = n.operand(mode, at, crossed)
+            n.compare(n.a, value)
+        }
+        .Cpx => {
+            let value = n.operand(mode, at, crossed)
+            n.compare(n.x, value)
+        }
+        .Cpy => {
+            let value = n.operand(mode, at, crossed)
+            n.compare(n.y, value)
+        }
+        .Bit => {
+            let value = n.read(at)
+            n.p = (n.p & ~(NOTHING | OVER | MINUS)) | (if value & n.a == 0 { NOTHING } else { 0 }) | (value & (OVER | MINUS))
+        }
+        .Asl | .Lsr | .Rol | .Ror => if mode is .Accumulator { n.a = n.slide(op, n.a) } else {
+            let old = n.read(at)
+            let value = n.slide(op, old)
+            n.write(at, value)
+        }
+        .Slo | .Rla | .Sre | .Rra => {
+            let old = n.read(at)
+            let value = n.slide(op, old)
+            n.write(at, value)
+            match op {
+                .Slo => n.a |= value
+                .Rla => n.a &= value
+                .Sre => n.a ^= value
+                _ => n.add(value)
+            }
+            n.judge(n.a)
+        }
+        .Inc | .Isc => {
+            let value = (n.read(at) + 1) & 255
+            n.write(at, value)
+            if op is .Isc { n.add(value ^ 255) } else { n.judge(value) }
+        }
+        .Dec | .Dcp => {
+            let value = (n.read(at) + 255) & 255
+            n.write(at, value)
+            if op is .Dcp { n.compare(n.a, value) } else { n.judge(value) }
+        }
+        .Inx => {
+            n.x = (n.x + 1) & 255
+            n.judge(n.x)
+        }
+        .Iny => {
+            n.y = (n.y + 1) & 255
+            n.judge(n.y)
+        }
+        .Dex => {
+            n.x = (n.x + 255) & 255
+            n.judge(n.x)
+        }
+        .Dey => {
+            n.y = (n.y + 255) & 255
+            n.judge(n.y)
+        }
+        .Tax => {
+            n.x = n.a
+            n.judge(n.x)
+        }
+        .Tay => {
+            n.y = n.a
+            n.judge(n.y)
+        }
+        .Txa => {
+            n.a = n.x
+            n.judge(n.a)
+        }
+        .Tya => {
+            n.a = n.y
+            n.judge(n.a)
+        }
+        .Tsx => {
+            n.x = n.s
+            n.judge(n.x)
+        }
+        .Txs => n.s = n.x
+        .Jmp => n.pc = at
+        .Jsr => {
+            let back = (n.pc + 0xffff) & 0xffff
+            n.push(back >> 8)
+            n.push(back)
+            n.pc = at
+        }
+        .Rts => {
+            let low = n.pop()
+            n.pc = ((low | n.pop() << 8) + 1) & 0xffff
+        }
+        .Rti => {
+            n.p = n.pop() & ~BREAK | ALWAYS
+            let low = n.pop()
+            n.pc = low | n.pop() << 8
+        }
+        .Pha => n.push(n.a)
+        .Php => n.push(n.p | BREAK | ALWAYS)
+        .Pla => {
+            n.a = n.pop()
+            n.judge(n.a)
+        }
+        .Plp => n.p = n.pop() & ~BREAK | ALWAYS
+        .Clc => n.p &= ~CARRY
+        .Sec => n.p |= CARRY
+        .Cli => n.p &= ~NO_IRQ
+        .Sei => n.p |= NO_IRQ
+        .Cld => n.p &= ~DECIMAL
+        .Sed => n.p |= DECIMAL
+        .Clv => n.p &= ~OVER
+        .Brk => {
+            n.pc = (n.pc + 1) & 0xffff
+            n.call(0xfffe, BREAK | ALWAYS)
+        }
+        .Shx | .Shy => {
+            // The place itself gets into the number.
+            let more = if op is .Shx { n.y } else { n.x }
+            let page = ((at + 0x10000 - more) >> 8) & 255
+            let value = (if op is .Shx { n.x } else { n.y }) & (page + 1)
+            n.write(if crossed { value << 8 | (at & 255) } else { at }, value)
+        }
+        .Nop => if n.spent == 4 && !(mode is .Implied | .Immediate) && crossed { n.spent += 1 }
+        // What follows was never planned. The chip does it all the same, and bent programs find it.
+        .Anc => {
+            n.a &= n.code(at)
+            n.judge(n.a)
+            n.carry(n.a & 128 != 0)
+        }
+        .Alr => {
+            n.a &= n.code(at)
+            n.carry(n.a & 1 != 0)
+            n.a = n.a >> 1
+            n.judge(n.a)
+        }
+        .Arr => {
+            n.a &= n.code(at)
+            n.a = n.a >> 1 | (n.p & 1) << 7
+            n.judge(n.a)
+            n.carry(n.a & 64 != 0)
+            n.p = if (n.a >> 6 ^ n.a >> 5) & 1 != 0 { n.p | OVER } else { n.p & ~OVER }
+        }
+        .Axs => {
+            let value = n.code(at)
+            let both = n.a & n.x
+            n.carry(both >= value)
+            n.x = (both + 256 - value) & 255
+            n.judge(n.x)
+        }
+        .Kil => n.jammed = true
+    }
+}

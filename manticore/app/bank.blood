@@ -146,8 +146,11 @@ pub fn good_sound(source: str, start: i64, end: i64) -> bool {
     (source.starts_with("wav ") && plain_name(source[4..])) || (source.starts_with("lib ") && library_path(source[4..]))
 }
 
-priv fn plain_name(name: str) -> bool {
-    if name.len() < 5 || name.len() > 200 || name.byte(0) == '.' || !name.ends_with(".wav") { return false }
+/// Whether this can be the cartridge of a console: a file in our own folder, and no other place.
+pub fn good_cartridge(source: str) -> bool { source.starts_with("nes ") && plain_name(source[4..], ".nes") }
+
+priv fn plain_name(name: str, ending: str = ".wav") -> bool {
+    if name.len() < 5 || name.len() > 200 || name.byte(0) == '.' || !name.ends_with(ending) { return false }
     for i in 0..name.len() { if name.byte(i) < 32 || name.byte(i) > 126 || name.byte(i) == '/' || name.byte(i) == ':' { return false } }
     true
 }

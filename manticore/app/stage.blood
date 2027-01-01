@@ -127,7 +127,7 @@ priv fn Iso.walls(s: Iso, mut p: Picture, r: Patch4, from: f64, to: f64, left: u
 }
 
 /// How high a box is.
-priv fn box_height(kind: u64) -> f64 { if kind == AMP { 15.0 } else if kind == DRONE || kind == BENJOLIN || kind == STEPPER { 6.0 } else if kind == NEO { 2.0 } else if is_sticker(kind) { 0.0 } else { 4.0 } }
+priv fn box_height(kind: u64) -> f64 { if kind == AMP || kind == CONSOLE { 15.0 } else if kind == DRONE || kind == BENJOLIN || kind == STEPPER { 6.0 } else if kind == NEO { 2.0 } else if is_sticker(kind) { 0.0 } else { 4.0 } }
 
 /// The ground of each table.
 priv fn App.grounds(a: App) -> Vec<Ground> {

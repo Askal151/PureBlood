@@ -29,18 +29,20 @@ pub const LOOPER: u64 = 15
 pub const KALIMBA: u64 = 16
 /// A step sequencer that plays the soundbank.
 pub const STEPPER: u64 = 17
+/// A game console with an open cartridge, and a small television. Its chips are in `nes.blood`.
+pub const CONSOLE: u64 = 18
 /// How many kinds make or change sound. They come first.
-pub const DEVICES: u64 = 18
+pub const DEVICES: u64 = 19
 // The rest are stickers. They make no sound, and stick to the box that they're dropped on.
-pub const STICKER: u64 = 18
+pub const STICKER: u64 = 19
 /// Of the Jogja Noise Bombing festival.
-pub const JNB: u64 = 19
+pub const JNB: u64 = 20
 /// Of the Bengawan Noise Syndicate.
-pub const BENGAWAN: u64 = 20
-pub const KINDS: u64 = 21
+pub const BENGAWAN: u64 = 21
+pub const KINDS: u64 = 22
 
 @derive(Copy, Eq)
-pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Sticker }
+pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Console, Sticker }
 
 /// A rotary knob, or a fader if `travel` isn't 0. A fader's place is the top of its slot.
 pub struct Knob {
@@ -76,6 +78,9 @@ pub enum Action {
     Seed, Mode, Rough
     /// The step sequencer's: one step of a row, and the sound of a row.
     Beat { row: u64, at: u64 }, Pick(u64)
+    /// The console's: clips the wire to a contact of the cartridge, starts the program again, changes the cartridge, gives the computer's
+    /// keys to the game, and holds a button of the game pad.
+    Clip(u64), Reset, Cartridge, Watch, Pad(u64)
 }
 
 @derive(Copy)
@@ -147,6 +152,18 @@ pub struct Node {
     /// The rows of a step sequencer, and the step that is heard, or -1.
     pub lanes: Vec<Lane>
     pub beat: i64
+    /// The contacts of the console's cartridge that the wire is clipped to, and the buttons of the game pad that are down, as bits.
+    pub clips: u64
+    pub pad: u64
+    /// Its cartridge: nothing for the one that comes with it, or `nes NAME.nes` in our folder in Music. And the one that the sound engine has.
+    pub cartridge: str
+    pub fitted: str
+    /// What its television shows, `TUBE_W` by `TUBE_H`, or nothing while it is dark.
+    pub tube: Vec<u32>
+    /// The program has crashed, the wire pulls, and the computer's keys play the game.
+    pub crashed: bool
+    pub pulled: bool
+    pub watched: bool
     /// The box that a sticker sticks to.
     pub stuck: Option<u64>
 }
@@ -198,7 +215,7 @@ priv fn node(kind: u64, title: str, model: Model, w: i64, h: i64, move knobs: Ve
         kind, serial: 0, title: title.clone(), model, x: 0, y: 0, w, h, knobs, buttons: [], inputs: [], output: .None, on: true, record: false, pressed: .None
         spin: 0.0, turn: 0.0, lid: 0.0, tape: 0, level: 0.0, needle: 0.0, parts: [0.0; 4], mute: [false; 4], held: [], voices: []
         board: Board { formulas: [], which: 0, program: read_formula("").program, why: "", at: 0, one_bit: false, show: 0, clock: 0.0, lights: [0.0; 8], hue: 0.0 }
-        hold: false, mode: GRAIN, rough: false, taps: 0, first_tap: 0.0, last_tap: 0.0, sound: "", frames: empty_tape(kind), next: [], steps: [], dots: [], reel: Reel { state: EMPTY, place: 0.0, undone: false, layers: 0, seconds: 0.0 }, lanes: [], beat: -1, stuck: .None
+        hold: false, mode: GRAIN, rough: false, taps: 0, first_tap: 0.0, last_tap: 0.0, sound: "", frames: empty_tape(kind), next: [], steps: [], dots: [], clips: 0, pad: 0, cartridge: "", fitted: "", tube: [], crashed: false, pulled: false, watched: false, reel: Reel { state: EMPTY, place: 0.0, undone: false, layers: 0, seconds: 0.0 }, lanes: [], beat: -1, stuck: .None
     }
 }
 
@@ -218,6 +235,16 @@ priv fn pedal(kind: u64, title: str, move knobs: Vec<Knob>) -> Node {
     n.output = .Some(Spot { x: 57, y: 50 })
     n
 }
+
+/// The size and the place of the console's television picture. It is half as large as the console draws it.
+pub const TUBE_W: u64 = 128
+pub const TUBE_H: u64 = 120
+pub const TUBE_X: i64 = 5
+pub const TUBE_Y: i64 = 5
+/// Where the contacts of its cartridge are.
+pub const CLIP_Y: i64 = 46
+
+pub fn clip_x(i: u64) -> i64 { 144 + i.to_i64() * 8 }
 
 /// Where the steps and the rows of the step sequencer are.
 pub fn beat_x(i: u64) -> i64 { 104 + i.to_i64() * 12 + (if i >= 4 { 4 } else { 0 }) }
@@ -358,6 +385,24 @@ pub fn make_node(kind: u64) -> Node {
             n.on = false
             n.lanes = [Lane { sound: 0, steps: 49 }, Lane { sound: 1, steps: 68 }, Lane { sound: 3, steps: 255 }, Lane { sound: 9, steps: 136 }]
             n.output = .Some(Spot { x: 203, y: 129 })
+            n
+        }
+        CONSOLE => {
+            let n = node(kind, "FAMIKLON", .Console, 212, 172, [knob("SPEED", 159, 81, 1.0, 0.05, 2.0), knob("BIAS", 194, 81, 0.0, -1.0, 1.0), knob("GAIN", 159, 107, 0.5), knob("VOL", 194, 107, 0.6)])
+            for i in 0..CONTACTS { n.buttons.push(Button { action: .Clip(i), x: clip_x(i), y: CLIP_Y - 2, w: 8, h: 19 }) }
+            n.buttons.push(Button { action: .Cartridge, x: 143, y: 0, w: 66, h: 40 })
+            n.buttons.push(Button { action: .Switch, x: 147, y: 131, w: 16, h: 10 })
+            n.buttons.push(Button { action: .Reset, x: 173, y: 130, w: 32, h: 12 })
+            n.buttons.push(Button { action: .Watch, x: TUBE_X, y: TUBE_Y, w: TUBE_W.to_i64(), h: TUBE_H.to_i64() })
+            // The bits are the console's own: A, B, SELECT, START, up, down, left and right.
+            let x: [i64; 8] = [101, 86, 56, 69, 32, 32, 24, 40]
+            let y: [i64; 8] = [147, 150, 157, 157, 143, 159, 151, 151]
+            for i in 0..8 {
+                let w: i64 = if i < 2 { 13 } else if i < 4 { 11 } else { 8 }
+                n.buttons.push(Button { action: .Pad(1u64 << i), x: x[i], y: y[i], w, h: if i < 2 { 13 } else if i < 4 { 6 } else { 8 } })
+            }
+            n.inputs.push(Spot { x: 150, y: 153 })
+            n.output = .Some(Spot { x: 203, y: 153 })
             n
         }
         LOOPER => {
@@ -578,6 +623,12 @@ pub fn send_knob(mut out: Vec<Message>, n: Node, which: u64) {
                 out.push(Message { name: "~b${n.serial}", value: if n.hold { 1.0 } else { 0.0 } })
             }
         }
+        .Console => match which {
+            0 => out.push(Message { name: "~r${n.serial}", value: v.to_f32() })
+            1 => out.push(Message { name: "~b${n.serial}", value: v.to_f32() })
+            2 => out.push(Message { name: "~g${n.serial}", value: (v * v * 8.0).to_f32() })
+            _ => put(mut out, name, "level", if n.on { v } else { 0.0 })
+        }
         .Stepper => {
             let letters: [str; 10] = ["m", "n", "o", "p", "i", "j", "k", "l", "t", "w"]
             let value = if which < 4 { std.f64.pow(2.0, round(v).to_f64() / 12.0) } else if which < 8 { v * 1.25 } else if which == 8 { round(v).to_f64() } else { v }
@@ -713,6 +764,8 @@ priv fn show_fog(n: Node, which: u64) -> str {
 pub fn show_knob(n: Node, which: u64) -> str {
     let id = n.kind
     let v = n.knobs[which].value
+    if id == CONSOLE && which == 0 { return "${round(v * 100.0)}%" }
+    if id == CONSOLE && which == 1 { return if v > LOOSE.to_f64() { "PULLS UP" } else if v < 0.0 - LOOSE.to_f64() { "PULLS DOWN" } else { "LOOSE" } }
     if id == NEO && which == 1 { return "${round(v)}" }
     if id == BENJOLIN && which % 3 == 0 && which < 7 {
         let hz = if which == 6 { curve(40.0, 8000.0, v) } else { wild_pitch(v) }

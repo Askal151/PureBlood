@@ -141,6 +141,12 @@ pub struct App {
     /// The tape that waits for a file, and whether the host has to ask the player for one.
     pub file_for: Option<u64>
     pub wants_file: bool
+    /// The console that waits for a cartridge, whether the host has to ask the player for one, those that were read, and the consoles that
+    /// wait for theirs.
+    pub cartridge_for: Option<u64>
+    pub wants_cartridge: bool
+    pub roms: Vec<Rom>
+    pub parcels: Vec<u64>
     /// What the host has to do with a file. After `Clear` it forgets the file.
     pub wants: Option<Errand>
     /// The desk as it was saved or loaded last, and an errand that waits for a second click.
@@ -194,6 +200,7 @@ pub struct App {
     pub stage_hover: StageHit
     priv stage: Picture
     priv wood_old: bool
+    priv tops: Vec<Top>
     /// The same tables six times smaller, for the views from above and from the side.
     pub small_wood: Picture
     /// The size of the small view: 0 is off, 1 small, and 2 large.
@@ -208,9 +215,9 @@ pub fn App.new() -> App {
     let a = App {
         nodes: [], stills, shelf: 0, roll: 0.0, cables: [], ropes: [], loose: .None, fingers: .None, moved_at: 0.0, tag: .None, next_serial: 1, keyboard: 0, out: [], wants_mic: false, started: false, played: false
         notice: "", mic: false, now: 0.0, began: -1.0, order: [], writing: .None, caret: 0, sheet: .None, cutter: .None, cutting: false, cutter_new: false, plays: 0, bank: Bank.new(), banking: false, library: Library.new(), browsing: false, bank_for: .None, bank_hover: .Nothing, cut_for: .None, file_slot: .None, file_for: .None, wants_file: false, wants: .None, kept: "", armed: .None, history: History.new(), desk_number: 0, asleep: [], load: .None, piano: make_piano(), timers: [], drag: .Nothing, hover: .Nothing, x: 0.0, y: 0.0
-        wires: 0, log: "", wood: Picture.new(0, 0), pan: 0, pan_want: 0, desk_pan: 0, desk: Picture.new(0, 0), base: Picture.new(0, 0), base_old: true, drawn: -1, touched: true, paths: [], tangle: Picture.new(0, 0), tangled: []
+        wires: 0, cartridge_for: .None, wants_cartridge: false, roms: [], parcels: [], log: "", wood: Picture.new(0, 0), pan: 0, pan_want: 0, desk_pan: 0, desk: Picture.new(0, 0), base: Picture.new(0, 0), base_old: true, drawn: -1, touched: true, paths: [], tangle: Picture.new(0, 0), tangled: []
         screen: Picture.new(0, 0), shown: Picture.new(0, 0), splash: Splash.new(1, 1)
-        tables: first_tables(), preparing: false, chosen: 0, held_at: .None, stage_hover: .Nothing, stage: Picture.new(0, 0), wood_old: true, small_wood: Picture.new(0, 0), map: 1, map_view: Iso.none(), map_picture: Picture.new(0, 0)
+        tables: first_tables(), preparing: false, chosen: 0, held_at: .None, stage_hover: .Nothing, stage: Picture.new(0, 0), wood_old: true, tops: [], small_wood: Picture.new(0, 0), map: 1, map_view: Iso.none(), map_picture: Picture.new(0, 0)
     }
     for q in first_places() { let _ = a.add_box(q.kind, q.x, q.y) }
     // The first NEO, the drone box, the Benjolin and the Tesla coil wait, so that the opening phrase is quiet.
@@ -244,6 +251,7 @@ pub fn App.open_box(mut a: App, move n: Node) -> u64 {
         a.make_room()
         a.send("+$kind", n.serial.to_f64())
     }
+    if fresh { n.fitted = "" }
     let id = a.nodes.len()
     // Use the place of a box that is gone.
     for i in 0..a.nodes.len() { if !a.order.contains(i) { id = i } }
@@ -270,6 +278,9 @@ pub fn App.remove_box(mut a: App, id: u64) {
     a.stop_phrase()
     a.release_all()
     if a.writing == .Some(id) { a.writing = .None }
+    if a.cartridge_for == .Some(id) { a.cartridge_for = .None }
+    a.nodes[id].watched = false
+    a.nodes[id].pad = 0
     if a.file_for == .Some(id) { a.file_for = .None }
     if a.cutter is .Some(c) { if c.slot is .None && c.node == id { a.cutter = .None } }
     let i: u64 = 0
@@ -433,6 +444,11 @@ priv fn send_settings(mut out: Vec<Message>, n: Node) {
     for i in 0..n.knobs.len() { send_knob(mut out, n, i) }
     for row in 0..n.lanes.len() { send_lane(mut out, n, row) }
     if n.kind == STEPPER { out.push(Message { name: "~z${n.serial}", value: if n.on { 1.0 } else { 0.0 } }) }
+    if n.kind == CONSOLE {
+        out.push(Message { name: "~t${n.serial}", value: n.clips.to_f32() })
+        out.push(Message { name: "~j${n.serial}", value: n.pad.to_f32() })
+        out.push(Message { name: "~o${n.serial}", value: if n.on { 1.0 } else { 0.0 } })
+    }
     if n.kind == NEO {
         out.push(Message { name: "~b${n.serial}", value: if n.board.one_bit { 1.0 } else { 0.0 } })
         out.push(Message { name: "~o${n.serial}", value: if n.on { 1.0 } else { 0.0 } })
@@ -736,6 +752,7 @@ pub fn App.release_all(mut a: App) {
     for id in a.order.clone() {
         // A pedal that a key holds down.
         if a.nodes[id].pressed is .Some(_) && a.drag != .Button(id) { a.lift(id) }
+        if a.nodes[id].kind == CONSOLE { a.hold_pad(id, 255, false) }
         if a.nodes[id].kind != KEYS { continue }
         for note in ZERO..17 { if a.nodes[id].held[note.to_u64()] { a.let_go(id, note) } }
     }
@@ -775,6 +792,17 @@ pub fn App.read_log(mut a: App, text: [u8]) {
                 if a.nodes[id].serial != serial { continue }
                 if a.nodes[id].steps.len() >= 48 { a.nodes[id].steps = a.nodes[id].steps[24..].to_vec() }
                 a.nodes[id].steps.push(std.f64.clamp(number(words[1]), -1.0, 1.0))
+            }
+        } else if line.starts_with("c-") {
+            // A console: 1 if its program has crashed, and 2 more if the wire pulls.
+            let words = line[2..].clone().split(": ")
+            if words.len() != 2 { continue }
+            let serial = number(words[0]).to_u64()
+            let word = std.num.clamp(number(words[1]).to_i64(), 0, 3)
+            for id in a.order {
+                if a.nodes[id].serial != serial { continue }
+                a.nodes[id].crashed = word % 2 == 1
+                a.nodes[id].pulled = word >= 2
             }
         } else if line.starts_with("q-") {
             // The step of a sequencer: `q-9: 3`.
@@ -824,6 +852,7 @@ pub fn App.set_mic(mut a: App, ready: bool) {
 
 /// Lets go of a box's button. Some do something as long as they are held.
 priv fn App.lift(mut a: App, id: u64) {
+    if a.nodes[id].pressed is .Some(.Pad(bit)) { a.hold_pad(id, bit, false) }
     if a.nodes[id].pressed is .Some(.Halt) { a.send("~x${a.nodes[id].serial}", 0.0) }
     if a.nodes[id].pressed is .Some(.Seed) { a.send("~g${a.nodes[id].serial}", 0.0) }
     if a.nodes[id].pressed is .Some(.Touch) { a.send("n${a.nodes[id].serial}-touch", 0.0) }
@@ -846,6 +875,23 @@ priv fn App.press(mut a: App, id: u64, action: Action) {
             send_lane(mut a.out, a.nodes[id], row)
         }
         .Pick(row) => a.open_bank(.Some((id, row)))
+        .Clip(contact) => {
+            a.nodes[id].clips = a.nodes[id].clips ^ (1u64 << contact)
+            a.send("~t${a.nodes[id].serial}", a.nodes[id].clips.to_f64())
+            // A wire without a voltage does nothing, and that looks broken. If nothing is plugged in, BIAS gives it one.
+            if a.nodes[id].clips >> contact & 1 == 1 && a.wire_loose(id) { a.set_knob(id, 1, 0.5) }
+        }
+        .Reset => a.send("~x${a.nodes[id].serial}", 1.0)
+        .Cartridge => {
+            a.cartridge_for = .Some(id)
+            a.wants_cartridge = true
+        }
+        .Watch => {
+            let on = !a.nodes[id].watched
+            a.stop_game()
+            a.nodes[id].watched = on
+        }
+        .Pad(bit) => a.hold_pad(id, bit, true)
         .Next => {
             let count = a.nodes[id].board.formulas.len()
             a.nodes[id].board.which = (a.nodes[id].board.which + 1) % count
@@ -1067,6 +1113,7 @@ pub fn App.step(mut a: App, now: f64) {
         }
     }
     a.remember()
+    a.fit_all()
     a.glide_desk()
     let times = std.num.max(1, std.num.min(4, round(dt * 60.0)))
     a.stroke_cable(times)
@@ -1194,6 +1241,7 @@ pub fn App.take_file(mut a: App, name: str, path: str, samples: [f32]) -> bool {
 /// Says why there is no sound from a file.
 pub fn App.refuse_file(mut a: App, why: str) {
     a.file_for = .None
+    a.cartridge_for = .None
     a.file_slot = .None
     a.notice = why.clone()
     a.touched = true
@@ -1339,7 +1387,7 @@ pub fn App.look_at(mut a: App, id: u64) {
     if x < 0 || x + n.w > a.screen.w { a.pan_want = std.num.clamp(n.x + n.w / 2 + a.centre().x - a.screen.w / 2, 0, a.hidden()) }
 }
 
-priv fn App.offset(a: App) -> Spot { Spot { x: a.centre().x - a.pan, y: a.centre().y } }
+pub fn App.offset(a: App) -> Spot { Spot { x: a.centre().x - a.pan, y: a.centre().y } }
 
 /// The same without the desk's own movement, for what covers the desk.
 pub fn App.centre(a: App) -> Spot { Spot { x: std.num.max(0, (a.screen.w - DESK_W) / 2), y: std.num.max(0, (a.screen.h - DESK_H) / 2) } }
@@ -1406,6 +1454,8 @@ priv fn App.tray_top(a: App) -> i64 { a.screen.h - BAR - TRAY - a.offset().y }
 priv fn App.input_end(a: App, c: Cable) -> End {
     let n: view Node = a.nodes[c.to]
     let s = n.inputs[c.port]
+    // Under the console there is room, and to its left is the game pad.
+    if n.model is .Console { return End { x: n.x + s.x, y: n.y + s.y, dx: 0, dy: 1, reach: n.h - s.y + 7 } }
     if n.model is .Walkman | .Mixer { End { x: n.x + s.x, y: n.y + s.y, dx: 0, dy: -1, reach: s.y + 7 } } else if n.model is .Amp { End { x: n.x + s.x, y: n.y + s.y, dx: 1, dy: 0, reach: n.w - s.x + 6 } } else { End { x: n.x + s.x, y: n.y + s.y, dx: -1, dy: 0, reach: s.x + 7 } }
 }
 
@@ -1634,6 +1684,12 @@ priv fn App.place_freely(mut a: App, id: u64) {
     a.nodes[id].y = 40 + (a.nodes[id].serial % 7).to_i64() * 12
 }
 
+/// Whether the wire of a console has no voltage and can't get one: BIAS is in the middle, and nothing is plugged into BEND.
+priv fn App.wire_loose(a: App, id: u64) -> bool {
+    for c in a.cables { if c.to == id { return false } }
+    std.f64.abs(a.nodes[id].knobs[1].value) <= LOOSE.to_f64()
+}
+
 priv fn App.set_knob(mut a: App, id: u64, which: u64, value: f64) {
     a.touched = true
     let low = a.nodes[id].knobs[which].min
@@ -1753,6 +1809,7 @@ pub fn App.mouse_down(mut a: App, x: f64, y: f64, twice: bool) {
         }
         if !stays { a.writing = .None }
     }
+    if at is .Nothing | .Body(_) | .Tray | .Tool(_) | .Display(_) { a.stop_game() }
     match at {
         .Nothing => { a.drag = .Desk { x, pan: a.pan } }
         .More(right) => { a.pan_want = if right { a.hidden() } else { 0 } }
@@ -2080,6 +2137,7 @@ pub fn App.key(mut a: App, letter: u8, down: bool) -> bool {
         if down { a.bank_key(letter) }
         return true
     }
+    if a.sheet is .None && a.game_key(letter, down) { return true }
     if letter == 'B' {
         if down { a.open_bank(.None) }
         return true
@@ -2218,6 +2276,11 @@ priv fn App.hint(a: App) -> str {
                 .Lights => "NEXT LIGHT SHOW"
                 .Beat { row, at } => "STEP ${at + 1} OF ${a.bank.slots[a.nodes[node].lanes[row].sound].name()}. DRAG ACROSS TO SET SEVERAL"
                 .Pick(row) => "${a.bank.slots[a.nodes[node].lanes[row].sound].name()}. CLICK FOR THE SOUNDBANK, OR DROP A SOUND FILE HERE"
+                .Clip(i) => if a.nodes[node].clips >> i & 1 == 1 && !a.nodes[node].pulled { "THE WIRE HAS NO VOLTAGE NOW. TURN BIAS, OR PLUG A BOX THAT SOUNDS INTO BEND" } else { "${contact_name(i)}. CLICK TO ${if a.nodes[node].clips >> i & 1 == 1 { "TAKE THE WIRE OFF" } else { "CLIP THE WIRE ON" }}" }
+                .Reset => if a.nodes[node].crashed { "THE PROGRAM HAS CRASHED. RESET STARTS IT AGAIN" } else { "START THE PROGRAM AGAIN" }
+                .Cartridge => "${if a.nodes[node].cartridge.is_empty() { "THE RIDE, MADE FOR MANTICORE" } else { a.nodes[node].cartridge[4..].upper() }}. CLICK TO CHANGE IT, OR DROP A .NES FILE HERE"
+                .Watch => if a.nodes[node].crashed { "THE PROGRAM HAS CRASHED. PRESS RESET" } else if a.nodes[node].watched { "ARROWS, X JUMPS, Z, ENTER: START, C: SELECT.  ESC: DONE" } else { "CLICK TO PLAY WITH THE KEYS OF THE COMPUTER" }
+                .Pad(_) => "THE GAME PAD. CLICK THE TELEVISION TO PLAY WITH THE KEYS"
                 .Bits => if a.nodes[node].board.one_bit { "1 BIT SOUND" } else { "8 BIT SOUND" }
                 .Switch => if a.nodes[node].kind == STEPPER { if a.nodes[node].on { "STOP. SPACE DOES THE SAME" } else { "PLAY FROM STEP 1. SPACE STARTS ALL SEQUENCERS TOGETHER" } } else if a.nodes[node].on { "SWITCH OFF" } else { "SWITCH ON" }
             }
@@ -2322,7 +2385,7 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
         a.screen.h = h
         let wide = w + a.hidden()
         if a.wood_old || a.wood.w != wide || a.wood.h != h {
-            a.wood = draw_room(a.tables, a.centre().x, wide, h)
+            a.wood = draw_room(a.tables, a.centre().x, wide, h, mut a.tops)
             a.small_wood = shrink(a.wood)
             a.wood_old = false
             // The play mode has to look at it again too.
@@ -2389,7 +2452,7 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
         a.pan_want = std.num.min(a.pan_want, a.hidden())
         let wide = w + a.hidden()
         if a.wood_old || a.wood.w != wide || a.wood.h != h {
-            a.wood = draw_room(a.tables, a.centre().x, wide, h)
+            a.wood = draw_room(a.tables, a.centre().x, wide, h, mut a.tops)
             a.small_wood = shrink(a.wood)
             a.wood_old = false
             a.desk_pan = -1

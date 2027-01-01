@@ -99,23 +99,36 @@ pub fn free_place(tables: [Table], which: u64, t: Table) -> Option<Table> {
 // ---- how they look ----
 
 /// The whole row of tables, with the floor at both ends. `left` is where the first one begins.
-pub fn draw_room(tables: [Table], left: i64, w: i64, h: i64) -> Picture {
+pub fn draw_room(tables: [Table], left: i64, w: i64, h: i64, mut tops: Vec<Top>) -> Picture {
     let p = Picture.new(w, h)
     draw_floor(mut p, 0, 0, w, h)
+    // Tops of tables that are gone, or of another height.
+    tops.retain { top =>
+        let used = false
+        for t in tables { if top.fits(t, h) { used = true } }
+        used
+    }
     for i in 0..tables.len() {
         let t = tables[i]
         let x = left + table_start(tables, i)
         // It stands high above the floor, so its shadow is wide and soft.
         p.dither(x + t.wide, 0, 26, h, INK, { i, _ => 1.0 - i / 26.0 })
-        let top = draw_table(t, h)
+        let at = tops.len()
+        for k in 0..tops.len() { if tops[k].fits(t, h) { at = k } }
+        if at == tops.len() { tops.push(Top { wide: t.wide, look: t.look, marks: t.marks, picture: draw_table(t, h) }) }
         for y in 0..h {
             let from = (y * t.wide).to_u64()
             let to = (y * w + x).to_u64()
-            let _ = std.slice.copy_from(mut p.px.items.slice_mut(to, to + t.wide.to_u64()), top.px[from..from + t.wide.to_u64()])
+            let _ = std.slice.copy_from(mut p.px.items.slice_mut(to, to + t.wide.to_u64()), tops[at].picture.px[from..from + t.wide.to_u64()])
         }
     }
     p
 }
+
+/// The picture of a table's top, kept because drawing the wood takes long. Where the table stands doesn't change it.
+pub struct Top { pub wide: i64, pub look: u64, pub marks: u64, pub picture: Picture }
+
+pub fn Top.fits(top: Top, t: Table, h: i64) -> bool { top.wide == t.wide && top.look == t.look && top.marks == t.marks && top.picture.h == h }
 
 /// Worn concrete, with tape on it from other evenings.
 pub fn draw_floor(mut p: Picture, x: i64, y: i64, w: i64, h: i64) {

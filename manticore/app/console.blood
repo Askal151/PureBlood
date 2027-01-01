@@ -1,0 +1,178 @@
+/// The desk's side of a console: its cartridges, its television and its game pad. `bent.blood` is the one that plays.
+namespace manticore
+
+/// A cartridge file that was read.
+pub struct Rom { pub name: str, pub file: Vec<u8> }
+
+/// The 64 colours that the picture chip can make, and dark.
+priv const TINTS: [u32; 65] = [
+    0xff666666, 0xff002a88, 0xff1412a7, 0xff3b00a4, 0xff5c007e, 0xff6e0040, 0xff6c0600, 0xff561d00, 0xff333500, 0xff0b4800, 0xff005200, 0xff004f08, 0xff00404d, 0xff000000, 0xff000000, 0xff000000
+    0xffadadad, 0xff155fd9, 0xff4240ff, 0xff7527fe, 0xffa01acc, 0xffb71e7b, 0xffb53120, 0xff994e00, 0xff6b6d00, 0xff388700, 0xff0c9300, 0xff008f32, 0xff007c8d, 0xff000000, 0xff000000, 0xff000000
+    0xfffffeff, 0xff64b0ff, 0xff9290ff, 0xffc676ff, 0xfff36aff, 0xfffe6ecc, 0xfffe8170, 0xffea9e22, 0xffbcbe00, 0xff88d800, 0xff5ce430, 0xff45e082, 0xff48cdde, 0xff4f4f4f, 0xff000000, 0xff000000
+    0xfffffeff, 0xffc0dfff, 0xffd3d2ff, 0xffe8c8ff, 0xfffbc2ff, 0xfffec4ea, 0xfffeccc5, 0xfff7d8a5, 0xffe4e594, 0xffcfef96, 0xffbdf4ab, 0xffb3f3cc, 0xffb5ebf2, 0xffb8b8b8, 0xff000000, 0xff000000
+    0xff000000
+]
+
+/// The colour between two others.
+@inline
+priv fn halfway(a: u32, b: u32) -> u32 { (a & b) + (((a ^ b) & 0xfefefe) >> 1) }
+
+/// Makes a picture of the console half as large, for the small television.
+pub fn shrink_tube(picture: [u8]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(TUBE_W * TUBE_H)
+    for y in 0..TUBE_H { for x in 0..TUBE_W {
+        let at = y * 2 * SCREEN_W + x * 2
+        let top = halfway(TINTS[picture[at] & 127], TINTS[picture[at + 1] & 127])
+        out.push(halfway(top, halfway(TINTS[picture[at + SCREEN_W] & 127], TINTS[picture[at + SCREEN_W + 1] & 127])))
+    } }
+    out
+}
+
+/// The sound engine has drawn another picture.
+pub fn App.take_picture(mut a: App, serial: u64, picture: [u8]) {
+    if picture.len() < SCREEN_W * SCREEN_H { return }
+    for color in picture { if color > 64 { return } }
+    for id in a.order.clone() {
+        if a.nodes[id].serial != serial || a.nodes[id].kind != CONSOLE { continue }
+        a.nodes[id].tube = if picture[0] == 64 { [] } else { shrink_tube(picture) }
+        a.touched = true
+    }
+}
+
+// ---- cartridges ----
+
+/// The console that a file dropped here is for: the one at this place, or else the topmost.
+pub fn App.drop_cartridge(mut a: App, x: f64, y: f64) -> bool {
+    if !a.started || a.preparing || a.cutting || a.banking { return false }
+    a.touched = true
+    let o = a.offset()
+    let px = x.to_i64() - o.x
+    let py = y.to_i64() - o.y
+    a.cartridge_for = .None
+    for id in a.order {
+        let n: view Node = a.nodes[id]
+        if n.kind != CONSOLE { continue }
+        a.cartridge_for = .Some(id)
+        if px >= n.x && py >= n.y && px < n.x + n.w && py < n.y + n.h { return true }
+    }
+    if a.cartridge_for is .None { a.notice = "PUT A FAMIKLON ON THE DESK FIRST" }
+    a.cartridge_for is .Some(_)
+}
+
+pub fn App.try_cartridge(mut a: App, file: [u8]) -> bool {
+    let why = refuses(file)
+    a.touched = true
+    if why.is_empty() { return true }
+    a.notice = why
+    a.cartridge_for = .None
+    false
+}
+
+/// A cartridge was read: one that the player chose, or one that a desk file names.
+pub fn App.take_cartridge(mut a: App, name: str, file: [u8]) {
+    a.touched = true
+    let chosen = std.mem.take(mut a.cartridge_for)
+    if !good_cartridge(name) { return }
+    if !refuses(file).is_empty() {
+        a.notice = if file.is_empty() { "THE CARTRIDGE ${name[4..].upper()} ISN'T IN THE FOLDER MANTICORE/CARTRIDGES IN MUSIC" } else { refuses(file) }
+        return
+    }
+    a.roms.retain { r => r.name != name }
+    a.roms.push(Rom { name: name.clone(), file: file.to_vec() })
+    if chosen is .Some(id) {
+        if a.order.contains(id) && a.nodes[id].kind == CONSOLE {
+            a.begin(.Single)
+            a.nodes[id].cartridge = name.clone()
+            a.nodes[id].fitted = ""
+            a.notice = ""
+        }
+    }
+    for id in a.order.clone() { if a.nodes[id].kind == CONSOLE && a.nodes[id].cartridge == name { a.fit(id) } }
+}
+
+/// Sends a cartridge to the console, or asks for its file.
+priv fn App.fit(mut a: App, id: u64) {
+    let name = a.nodes[id].cartridge.clone()
+    a.nodes[id].fitted = name.clone()
+    let serial = a.nodes[id].serial
+    a.parcels.retain { k => k != serial }
+    if name.is_empty() {
+        a.send("~c$serial", 0.0)
+        return
+    }
+    for r in a.roms { if r.name == name {
+        a.parcels.push(serial)
+        return
+    } }
+    if !a.bank.wants.contains(name) { a.bank.wants.push(name) }
+}
+
+/// After undoing or loading, a console may need another cartridge than the one it has.
+pub fn App.fit_all(mut a: App) { for id in a.order.clone() { if a.nodes[id].kind == CONSOLE && a.nodes[id].fitted != a.nodes[id].cartridge { a.fit(id) } } }
+
+/// Puts the next cartridge on the way to the sound engine, one number for each byte.
+pub fn App.next_cartridge(mut a: App) {
+    if a.load is .Some(_) { return }
+    while !a.parcels.is_empty() {
+        let serial = a.parcels[0]
+        a.parcels.retain { k => k != serial }
+        for id in a.order {
+            if a.nodes[id].serial != serial { continue }
+            for r in a.roms {
+                if r.name != a.nodes[id].cartridge { continue }
+                let samples: Vec<f32> = Vec.with_capacity(r.file.len())
+                for byte in r.file { samples.push(byte.to_f32()) }
+                a.load = .Some(Load { serial, samples })
+                return
+            }
+        }
+    }
+}
+
+// ---- the game pad ----
+
+/// The button of the pad for a key of the computer: the arrows, X and Z, ENTER and C. 0 is none.
+priv fn pad_bit(letter: u8) -> u64 {
+    match letter {
+        'X' => 1
+        'Z' => 2
+        'C' => 4
+        13 => 8
+        3 => 16
+        4 => 32
+        1 => 64
+        2 => 128
+        _ => 0
+    }
+}
+
+/// The console that the computer's keys play.
+pub fn App.player(a: App) -> Option<u64> {
+    for id in a.order { if a.nodes[id].watched { return .Some(id) } }
+    .None
+}
+
+pub fn App.stop_game(mut a: App) { if a.player() is .Some(id) {
+    a.nodes[id].watched = false
+    a.hold_pad(id, 255, false)
+} }
+
+pub fn App.hold_pad(mut a: App, id: u64, bits: u64, down: bool) {
+    let pad = if down { a.nodes[id].pad | bits } else { a.nodes[id].pad & ~bits }
+    if pad == a.nodes[id].pad { return }
+    a.nodes[id].pad = pad
+    a.send("~j${a.nodes[id].serial}", pad.to_f64())
+}
+
+/// A key for the game. Answers false if the game has no use for it.
+pub fn App.game_key(mut a: App, letter: u8, down: bool) -> bool {
+    let .Some(id) = a.player() else { return false }
+    if letter == ESCAPE {
+        if down { a.stop_game() }
+        return true
+    }
+    let bit = pad_bit(letter)
+    if bit == 0 { return false }
+    a.hold_pad(id, bit, down)
+    true
+}
