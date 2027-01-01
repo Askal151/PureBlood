@@ -1,0 +1,765 @@
+/// What the control objects do with messages. Ported from `x_connective.c`, `x_time.c`,
+/// `x_arithmetic.c`, `x_acoustics.c`, `x_list.c`, `x_misc.c` and `x_interface.c`.
+namespace pd
+
+/// C's conversion from `float` to `int` on ARM: it stops at the ends of the range.
+pub fn to_int(f: f32) -> i64 { f.to_i32().to_i64() }
+
+pub fn to_f32(b: bool) -> f32 { if b { 1.0 } else { 0.0 } }
+
+priv fn Engine.no_method(mut e: Engine, id: u64, selector: u64) {
+    let class = e.symbols.name(e.objects[id].name)
+    let word = e.symbols.name(selector)
+    e.error("$class: no method for '$word'")
+}
+
+priv fn Engine.bad_arguments(mut e: Engine, id: u64, selector: u64) {
+    let class = e.symbols.name(e.objects[id].name)
+    let word = e.symbols.name(selector)
+    e.error("bad arguments for message '$word' to object '$class'")
+}
+
+/// A message at any inlet but the first.
+pub fn Engine.receive_cold(mut e: Engine, id: u64, inlet: u64, selector: u64, args: [Atom]) {
+    let kind = e.objects[id].kind
+    if kind is .ListAppend | .ListPrepend {
+        let kept: Vec<Atom> = []
+        if selector != S_LIST && selector != S_FLOAT && selector != S_SYMBOL && selector != S_BANG { kept.push(.Symbol(selector)) }
+        for atom in args { kept.push(atom) }
+        e.objects[id].atoms = move kept
+        return
+    }
+    let word = kind is .SymbolHolder | .Send | .Value
+    let expected = if kind is .Until | .Timer { S_BANG } else if word { S_SYMBOL } else { S_FLOAT }
+    if kind is .Pack && e.objects[id].atoms[inlet] is .Symbol(_) { expected = S_SYMBOL }
+    if (kind is .Select | .Route) && e.objects[id].atoms[0] is .Symbol(_) { expected = S_SYMBOL }
+    let one = selector == S_LIST && args.len() == 1
+    let sent = if one { selector_of(args[0]) } else if selector == S_LIST && args.len() == 0 { S_BANG } else { selector }
+    if sent != expected {
+        let want = e.symbols.name(expected)
+        let got = e.symbols.name(sent)
+        e.error("inlet: expected '$want' but got '$got'")
+        return
+    }
+    let f = number_at(args, 0)
+    let atom: Atom = if args.len() > 0 { args[0] } else { .Float(0.0) }
+    match kind {
+        .Float | .Int => { e.objects[id].hot = f }
+        .Pack => { e.objects[id].atoms[inlet] = atom }
+        .Select | .Route => { e.objects[id].atoms[0] = atom }
+        .SymbolHolder | .Send => { if atom is .Symbol(s) { e.objects[id].symbol = s } }
+        .Value => {
+            if atom is .Symbol(s) {
+                e.objects[id].symbol = s
+                if !e.values.contains(s) {
+                    e.values.insert(s, 0.0)
+                    e.bind(s, id)
+                }
+            }
+        }
+        .Until => { e.objects[id].n[0] = 0 }
+        .Timer => {
+            let elapsed = e.timer_elapsed(id) + e.objects[id].x[1]
+            e.output_float(id, 0, elapsed.to_f32())
+        }
+        .Metro => { e.objects[id].x[0] = if f <= 0.0 { 1.0 } else { f.to_f64() } }
+        .Delay => { e.objects[id].x[0] = if f < 0.0 { 0.0 } else { f.to_f64() } }
+        .Line => {
+            if inlet == 1 {
+                e.objects[id].x[3] = f.to_f64()
+                e.objects[id].n[0] = 1
+            } else {
+                e.objects[id].extra = f
+            }
+        }
+        .Osc => { e.objects[id].x[0] = (2048.0 * f).to_f64() }
+        .Phasor => { e.objects[id].x[0] = f.to_f64() }
+        .LineSignal => { e.objects[id].extra = f }
+        .HighPass => set_high_pass(mut e.objects[id], f)
+        .VoltageFilter => { e.objects[id].extra = if f < 0.0 { 0.0 } else { f } }
+        .BandPass => {
+            let q = if inlet == 2 { f } else { e.objects[id].extra }
+            let hz = if inlet == 1 { f } else { e.objects[id].cold }
+            set_band_pass(mut e.objects[id], hz, q)
+        }
+        _ => { if inlet == 1 { e.objects[id].cold = f } else { e.objects[id].extra = f } }
+    }
+}
+
+priv fn Engine.timer_elapsed(e: Engine, id: u64) -> f64 {
+    let unit = e.objects[id].unit
+    let passed = e.time - e.objects[id].x[0]
+    if unit > 0.0 { passed / unit } else {
+        passed / ((UNITS_PER_MSEC * 1000.0 / e.sample_rate.to_f64()) * (0.0 - unit))
+    }
+}
+
+/// A message at the first inlet, after lists have been sorted out.
+pub fn Engine.act(mut e: Engine, id: u64, kind: Kind, selector: u64, args: [Atom]) {
+    let f = number_at(args, 0)
+    let is_bang = selector == S_BANG
+    let is_float = selector == S_FLOAT
+    if is_float && args.len() > 0 && !(args[0] is .Float(_)) {
+        e.bad_arguments(id, selector)
+        return
+    }
+    if is_float && e.objects[id].signal_inlets & 1 == 1 {
+        e.set_scalar(id, 0, f)
+        return
+    }
+    match kind {
+        .Text => ()
+        .Message => e.act_message(id, selector, args)
+        .NumberBox | .SymbolBox => e.act_box(id, kind, selector, args)
+        .Outlet => {
+            let c = e.objects[id].canvas
+            let box = e.canvases[c].box
+            if box != NO_OBJECT {
+                let outlets = e.canvases[c].outlets.clone()
+                for i in 0..outlets.len() {
+                    if outlets[i] == id { e.output(box, i, selector, args) }
+                }
+            }
+        }
+        .Bang => e.output_bang(id, 0)
+        .Receive => e.output(id, 0, selector, args)
+        .Spigot => { if e.objects[id].cold != 0.0 { e.output(id, 0, selector, args) } }
+        .Send => {
+            let name = e.objects[id].symbol
+            let _ = e.send(name, selector, args)
+        }
+        .Print => e.print(id, selector, args)
+        .Trigger => e.act_trigger(id, selector, args)
+        .Route => e.act_route(id, selector, args)
+        .Pack => e.act_pack(id, selector, args)
+        .Unpack => {
+            let list = whole_list(selector, args)
+            let i = std.num.min(list.len(), e.objects[id].atoms.len())
+            while i > 0 {
+                i -= 1
+                let wants_float = e.objects[id].atoms[i] is .Float(_)
+                if wants_float != (list[i] is .Float(_)) {
+                    e.error("unpack: type mismatch")
+                } else {
+                    let one: [Atom; 1] = [list[i]]
+                    e.output(id, i, selector_of(list[i]), one)
+                }
+            }
+        }
+        .ListAppend | .ListPrepend => {
+            let sent = whole_list(selector, args)
+            let kept = e.objects[id].atoms.clone()
+            let list: Vec<Atom> = []
+            if kind == .ListPrepend { for atom in kept { list.push(atom) } }
+            for atom in sent { list.push(atom) }
+            if kind == .ListAppend { for atom in kept { list.push(atom) } }
+            e.output(id, 0, S_LIST, list)
+        }
+        .ListSplit => {
+            let list = whole_list(selector, args)
+            let n = std.num.max(to_int(e.objects[id].cold), 0).to_u64()
+            if list.len() >= n {
+                e.output(id, 1, S_LIST, list[n..])
+                e.output(id, 0, S_LIST, list[..n])
+            } else {
+                e.output(id, 2, S_LIST, list)
+            }
+        }
+        .ListTrim => {
+            if is_bang || is_float || selector == S_SYMBOL || selector == S_LIST {
+                e.output_rest(id, 0, args)
+            } else {
+                e.output(id, 0, selector, args)
+            }
+        }
+        .ListLength => e.output_float(id, 0, whole_list(selector, args).len().to_f32())
+        _ => {
+            let done = if is_bang { e.act_bang(id, kind) } else if is_float { e.act_float(id, kind, f) } else {
+                e.act_word(id, kind, selector, args)
+            }
+            if !done { e.no_method(id, selector) }
+        }
+    }
+}
+
+/// A message as one list. The selector goes first unless it only says what follows.
+priv fn whole_list(selector: u64, args: [Atom]) -> Vec<Atom> {
+    let list: Vec<Atom> = []
+    if selector != S_LIST && selector != S_FLOAT && selector != S_SYMBOL && selector != S_BANG { list.push(.Symbol(selector)) }
+    for atom in args { list.push(atom) }
+    list
+}
+
+priv fn Engine.act_message(mut e: Engine, id: u64, selector: u64, args: [Atom]) {
+    let word = e.symbols.name(selector)
+    match word {
+        "bang" | "float" | "symbol" | "list" => e.run_message(id, args)
+        "set" => { e.objects[id].atoms = args.to_vec() }
+        "add2" => { for atom in args { e.objects[id].atoms.push(atom) } }
+        "add" => {
+            for atom in args { e.objects[id].atoms.push(atom) }
+            e.objects[id].atoms.push(.Semi)
+        }
+        "addcomma" => e.objects[id].atoms.push(.Comma)
+        "addsemi" => e.objects[id].atoms.push(.Semi)
+        "adddollar" => e.objects[id].atoms.push(.Dollar(std.num.max(to_int(number_at(args, 0)), 0).to_u64()))
+        "adddollsym" => {
+            if args.len() > 0 && args[0] is .Symbol(s) {
+                let name = e.symbols.name(s)
+                let full = e.symbols.intern("$$${name}")
+                e.objects[id].atoms.push(.DollarSymbol(full))
+            }
+        }
+        _ => e.no_method(id, selector)
+    }
+}
+
+priv fn Engine.act_box(mut e: Engine, id: u64, kind: Kind, selector: u64, args: [Atom]) {
+    if selector != S_BANG && selector != S_SET && selector != S_LIST && selector != S_FLOAT && selector != S_SYMBOL {
+        e.no_method(id, selector)
+        return
+    }
+    if args.len() > 0 {
+        if kind == .NumberBox {
+            e.objects[id].hot = number_at(args, 0)
+        } else {
+            // Pd turns a number into the symbol `float`.
+            e.objects[id].n[0] = (if args[0] is .Symbol(s) { s } else { S_FLOAT }).to_i64()
+        }
+    }
+    if selector == S_SET { return }
+    let atom: Atom = if kind == .NumberBox { .Float(e.objects[id].hot) } else { .Symbol(e.objects[id].n[0].to_u64()) }
+    let one: [Atom; 1] = [atom]
+    e.output(id, 0, selector_of(atom), one)
+    let to = e.objects[id].symbol
+    if to != S_EMPTY { let _ = e.send(to, selector_of(atom), one) }
+}
+
+priv fn Engine.print(mut e: Engine, id: u64, selector: u64, args: [Atom]) {
+    let line = e.symbols.name(e.objects[id].symbol)
+    if line != "" { line.push(": ") }
+    if selector == S_BANG || (selector == S_LIST && args.len() == 0) {
+        line.push("bang")
+    } else {
+        // A list that starts with a number is printed without the word `list`.
+        let numbers = selector == S_FLOAT || (selector == S_LIST && args[0] is .Float(_))
+        if !numbers {
+            let word = if selector == S_LIST && args.len() == 1 { S_SYMBOL } else { selector }
+            line.push(e.symbols.name(word))
+        }
+        for i in 0..args.len() {
+            if i > 0 || !numbers { line.push(" ") }
+            line.push(atom_text(e.symbols, args[i]))
+        }
+    }
+    line.push("\n")
+    e.log.push(line)
+}
+
+priv fn Engine.act_trigger(mut e: Engine, id: u64, selector: u64, args: [Atom]) {
+    let plain = selector == S_BANG || selector == S_FLOAT || selector == S_SYMBOL || selector == S_LIST
+    let i = e.objects[id].atoms.len()
+    while i > 0 {
+        i -= 1
+        let sends = if e.objects[id].atoms[i] is .Symbol(s) { s } else { S_FLOAT }
+        if sends == S_BANG {
+            e.output_bang(id, i)
+        } else if sends == S_EMPTY {
+            e.output(id, i, selector, args)
+        } else if !plain {
+            e.error("trigger: generic messages can only be converted to 'b' or 'a'")
+        } else if sends == S_FLOAT {
+            e.output_float(id, i, number_at(args, 0))
+        } else if sends == S_LIST {
+            e.output(id, i, S_LIST, args)
+        } else if sends == S_SYMBOL {
+            let s = if args.len() == 0 { S_SYMBOL } else if args[0] is .Symbol(v) { v } else { S_FLOAT }
+            e.output_symbol(id, i, s)
+        } else {
+            e.error("trigger: bad pointer")
+        }
+    }
+}
+
+priv fn Engine.act_route(mut e: Engine, id: u64, selector: u64, args: [Atom]) {
+    let keys = e.objects[id].atoms.clone()
+    let reject = keys.len()
+    let plain = selector == S_LIST || selector == S_BANG || selector == S_FLOAT || selector == S_SYMBOL
+    if keys[0] is .Float(_) {
+        if plain && args.len() > 0 && args[0] is .Float(_) {
+            for i in 0..keys.len() {
+                if keys[i] == args[0] {
+                    e.output_rest(id, i, args[1..])
+                    return
+                }
+            }
+        }
+    } else {
+        // What Pd calls the message depends on how many atoms it has.
+        let word = selector
+        if plain {
+            word = if args.len() > 1 { S_LIST } else if args.len() == 0 { S_BANG } else { selector_of(args[0]) }
+        }
+        for i in 0..keys.len() {
+            if keys[i] == .Symbol(word) {
+                if word == S_BANG { e.output_bang(id, i) } else if plain && args.len() == 1 {
+                    e.output(id, i, word, args)
+                } else {
+                    e.output_rest(id, i, args)
+                }
+                return
+            }
+        }
+    }
+    e.output(id, reject, if plain { S_LIST } else { selector }, args)
+}
+
+priv fn Engine.act_pack(mut e: Engine, id: u64, selector: u64, args: [Atom]) {
+    let list = whole_list(selector, args)
+    let i: u64 = 1
+    while i < list.len() && i < e.objects[id].inlets {
+        let one: [Atom; 1] = [list[i]]
+        e.receive_cold(id, i, selector_of(list[i]), one)
+        i += 1
+    }
+    if list.len() > 0 {
+        let same = (e.objects[id].atoms[0] is .Float(_)) == (list[0] is .Float(_))
+        if !same {
+            e.error("pack_${if list[0] is .Float(_) { "float" } else { "symbol" }}: wrong type")
+            return
+        }
+        e.objects[id].atoms[0] = list[0]
+    }
+    let packed = e.objects[id].atoms.clone()
+    e.output(id, 0, S_LIST, packed)
+}
+
+/// Returns false if the object has no `bang` method.
+priv fn Engine.act_bang(mut e: Engine, id: u64, kind: Kind) -> bool {
+    let hot = e.objects[id].hot
+    let cold = e.objects[id].cold
+    match kind {
+        .Float | .Change => e.output_float(id, 0, hot)
+        .Int => e.output_float(id, 0, hot.to_i64().to_f32())
+        .SymbolHolder => e.output_symbol(id, 0, e.objects[id].symbol)
+        .Value => {
+            let f = e.values.lookup(e.objects[id].symbol) ?? 0.0
+            e.output_float(id, 0, f)
+        }
+        .Until => e.run_until(id, -1)
+        .Swap => {
+            e.output_float(id, 1, hot)
+            e.output_float(id, 0, e.objects[id].cold)
+        }
+        .Random => {
+            let state = next_random(e.objects[id].n[0].to_u32())
+            e.objects[id].n[0] = state.to_i64()
+            let range = std.num.max(to_int(cold), 1)
+            let value = (range.to_f64() * state.to_f64() * (1.0 / 4294967296.0)).to_i64()
+            e.output_float(id, 0, std.num.min(value, range - 1).to_f32())
+        }
+        .Clip => e.output_float(id, 0, clip(hot, cold, e.objects[id].extra))
+        .Binary(op) => e.output_float(id, 0, binary(op, hot, cold))
+        .Metro => return e.act_float(id, kind, 1.0)
+        .Delay => e.start_clock(id, e.objects[id].x[0])
+        .Timer => {
+            e.objects[id].x[0] = e.time
+            e.objects[id].x[1] = 0.0
+        }
+        .Snapshot => {
+            let one: [Atom; 1] = [.Float(hot)]
+            e.output(id, 0, S_LIST, one)
+        }
+        _ => return false
+    }
+    true
+}
+
+@overflow(wrap)
+priv fn next_random(state: u32) -> u32 { state * 472940017 + 832416023 }
+
+priv fn Engine.run_until(mut e: Engine, id: u64, count: i64) {
+    e.objects[id].n[0] = 1
+    e.objects[id].n[1] = count
+    while e.objects[id].n[0] != 0 && e.objects[id].n[1] != 0 {
+        e.objects[id].n[1] -= 1
+        e.output_bang(id, 0)
+    }
+}
+
+pub fn clip(f: f32, low: f32, high: f32) -> f32 { if f < low { low } else if f > high { high } else { f } }
+
+/// Returns false if the object has no `float` method.
+priv fn Engine.act_float(mut e: Engine, id: u64, kind: Kind, f: f32) -> bool {
+    match kind {
+        .SymbolHolder => {
+            e.objects[id].symbol = S_FLOAT
+            e.output_symbol(id, 0, S_FLOAT)
+        }
+        .Float | .Int | .Swap | .Binary(_) | .Clip => {
+            e.objects[id].hot = f
+            return e.act_bang(id, kind)
+        }
+        .Random => {
+            e.objects[id].cold = f
+            return e.act_bang(id, kind)
+        }
+        .Change => {
+            if f != e.objects[id].hot {
+                e.objects[id].hot = f
+                e.output_float(id, 0, f)
+            }
+        }
+        .Value => { e.values.insert(e.objects[id].symbol, f) }
+        .Until => e.run_until(id, to_int(if f < 0.0 { 0.0 } else { f }))
+        .Moses => e.output_float(id, if f < e.objects[id].cold { 0 } else { 1 }, f)
+        .Select => e.act_select(id, .Float(f))
+        .Unary(op) => e.output_float(id, 0, unary(op, f))
+        .Metro => {
+            if f != 0.0 { e.clock_fired(id) } else { e.stop_clock(id) }
+            e.objects[id].n[0] = 1
+        }
+        .Delay => {
+            e.objects[id].x[0] = if f < 0.0 { 0.0 } else { f.to_f64() }
+            return e.act_bang(id, kind)
+        }
+        .Line => e.act_line(id, f)
+        .Sig => { e.objects[id].hot = f }
+        .LineSignal => start_ramp(mut e.objects[id], f)
+        .VLine => {
+            let now = e.since(e.objects[id].x[2])
+            add_segment(mut e.objects[id], now, f)
+        }
+        .DelayRead => {
+            e.objects[id].cold = f
+            e.set_read_delay(id)
+        }
+        _ => return false
+    }
+    true
+}
+
+/// `line~` starts its ramp at the next block. Without a time it jumps.
+priv fn start_ramp(mut o: Object, f: f32) {
+    o.hot = f
+    if o.extra <= 0.0 {
+        o.cold = f
+        o.n[0] = 0
+        o.n[1] = 0
+    } else {
+        o.n[1] = 1
+        o.x[2] = o.extra.to_f64()
+        o.extra = 0.0
+    }
+}
+
+priv fn Engine.act_select(mut e: Engine, id: u64, atom: Atom) {
+    let count = e.objects[id].atoms.len()
+    for i in 0..count {
+        if e.objects[id].atoms[i] == atom {
+            e.output_bang(id, i)
+            return
+        }
+    }
+    let one: [Atom; 1] = [atom]
+    e.output(id, count, selector_of(atom), one)
+}
+
+/// `symbol` and everything else. Returns false if the object has no such method.
+priv fn Engine.act_word(mut e: Engine, id: u64, kind: Kind, selector: u64, args: [Atom]) -> bool {
+    let f = number_at(args, 0)
+    if selector == S_SYMBOL {
+        let s = if args.len() > 0 && args[0] is .Symbol(v) { v } else { S_EMPTY }
+        if kind is .Select {
+            e.act_select(id, .Symbol(s))
+            return true
+        }
+        if kind is .SymbolHolder {
+            e.objects[id].symbol = s
+            e.output_symbol(id, 0, s)
+            return true
+        }
+        if kind is .Float {
+            let text = e.symbols.name(s)
+            let parsed: Option<f64> = try std.num.parse_f64(text)
+            if parsed is .Some(x) { return e.act_float(id, kind, x.to_f32()) }
+            e.error("couldn't convert $text to float")
+            return true
+        }
+        return false
+    }
+    if kind is .SymbolHolder {
+        // Pd keeps the selector, even the word `list`. A list of one symbol is that symbol.
+        let s = if selector != S_LIST { selector } else if args.len() == 1 && args[0] is .Symbol(v) { v } else { S_LIST }
+        if selector == S_LIST && args.len() == 0 { s = e.objects[id].symbol }
+        e.objects[id].symbol = s
+        e.output_symbol(id, 0, s)
+        return true
+    }
+    if selector == S_SEND && (kind is .Float | .Int | .Value) {
+        let .Symbol(to) = (if args.len() > 0 { args[0] } else { Atom.Semi }) else {
+            e.bad_arguments(id, selector)
+            return true
+        }
+        let value = if kind is .Value { e.values.lookup(e.objects[id].symbol) ?? 0.0 } else { e.objects[id].hot }
+        if kind is .Int { value = value.to_i64().to_f32() }
+        let one: [Atom; 1] = [.Float(value)]
+        if !e.send(to, S_FLOAT, one) {
+            let name = e.symbols.name(to)
+            e.error("$name: no such object")
+        }
+        return true
+    }
+    if selector == S_TEMPO && (kind is .Metro | .Delay | .Timer) {
+        if args.len() < 2 || !(args[0] is .Float(_)) || !(args[1] is .Symbol(_)) {
+            e.bad_arguments(id, selector)
+            return true
+        }
+        let unit = if args[1] is .Symbol(u) { u } else { S_EMPTY }
+        e.change_tempo(id, f, unit)
+        return true
+    }
+    if selector == S_STOP { return e.act_stop(id, kind) }
+    if selector == S_CLEAR {
+        match kind {
+            .LowPass | .HighPass | .RealPole | .RealZero => { e.objects[id].hot = 0.0 }
+            .VoltageFilter => {
+                e.objects[id].hot = 0.0
+                e.objects[id].cold = 0.0
+            }
+            .BandPass => {
+                e.objects[id].x[3] = 0.0
+                e.objects[id].x[4] = 0.0
+            }
+            .DelayWrite => { for i in 0..e.objects[id].memory.len() { e.objects[id].memory[i] = 0.0 } }
+            _ => return false
+        }
+        return true
+    }
+    if selector == S_SEED && (kind is .Random | .Noise) {
+        e.objects[id].n[0] = if kind is .Random { f.to_u32().to_i64() } else { to_int(f) }
+        return true
+    }
+    if selector == S_BANG2 && kind is .Until {
+        e.objects[id].n[0] = 0
+        return true
+    }
+    if selector == S_FT1 && (kind is .Metro | .Delay | .Line | .Osc | .Phasor | .HighPass | .BandPass | .VoltageFilter) {
+        e.receive_cold(id, 1, S_FLOAT, args)
+        return true
+    }
+    if selector == S_SET { return e.act_set(id, kind, args) }
+    false
+}
+
+priv fn Engine.act_stop(mut e: Engine, id: u64, kind: Kind) -> bool {
+    match kind {
+        .Metro => {
+            let _ = e.act_float(id, kind, 0.0)
+        }
+        .Delay => e.stop_clock(id)
+        .Line => {
+            let value = e.line_value(id)
+            e.objects[id].cold = value
+            e.objects[id].hot = value
+            e.stop_clock(id)
+        }
+        .LineSignal => {
+            e.objects[id].hot = e.objects[id].cold
+            e.objects[id].n[0] = 0
+            e.objects[id].n[1] = 0
+        }
+        .VLine => stop_segments(mut e.objects[id])
+        _ => return false
+    }
+    true
+}
+
+priv fn Engine.act_set(mut e: Engine, id: u64, kind: Kind, args: [Atom]) -> bool {
+    let f = number_at(args, 0)
+    match kind {
+        .Change | .Snapshot | .RealPole | .RealZero => { e.objects[id].hot = f }
+        .SampleHold => { e.objects[id].cold = f }
+        .Line => {
+            e.stop_clock(id)
+            e.objects[id].hot = f
+            e.objects[id].cold = f
+        }
+        .Dac | .Adc => {
+            let i: u64 = 0
+            while i < args.len() && i < e.objects[id].atoms.len() {
+                e.objects[id].atoms[i] = .Float(number_at(args, i))
+                i += 1
+            }
+            if e.dsp { e.set_dsp(true) }
+        }
+        .ReceiveSignal | .Throw => {
+            e.objects[id].symbol = if args.len() > 0 && args[0] is .Symbol(s) { s } else { S_EMPTY }
+            e.find_bus(id)
+        }
+        _ => return false
+    }
+    true
+}
+
+priv fn Engine.change_tempo(mut e: Engine, id: u64, amount: f32, unit: u64) {
+    if e.objects[id].kind is .Timer {
+        e.objects[id].x[1] += e.timer_elapsed(id)
+        e.objects[id].x[0] = e.time
+    }
+    let old = e.objects[id].unit
+    let holder = new_object(.Text, 0, 0, 0, 0)
+    e.set_tempo(mut holder, amount, unit)
+    e.objects[id].unit = holder.unit
+    // A clock that is running keeps the same share of its delay.
+    let due: Option<f64> = .None
+    for alarm in e.alarms { if alarm.object == id { due = .Some(alarm.time) } }
+    if due is .Some(time) {
+        let scale = if old > 0.0 { old } else { old * (UNITS_PER_MSEC * 1000.0 / e.sample_rate.to_f64()) }
+        let left = (time - e.time) / scale
+        if left >= 0.0 { e.start_clock(id, left) }
+    }
+}
+
+/// Where a `line` is now.
+priv fn Engine.line_value(e: Engine, id: u64) -> f32 {
+    let target = e.objects[id].hot
+    let start = e.objects[id].cold
+    if e.time >= e.objects[id].x[0] { return target }
+    (start.to_f64() + e.objects[id].x[2] * (e.time - e.objects[id].x[1]) * (target - start).to_f64()).to_f32()
+}
+
+priv fn Engine.act_line(mut e: Engine, id: u64, f: f32) {
+    let ramp = e.objects[id].x[3]
+    if e.objects[id].n[0] != 0 && ramp > 0.0 {
+        e.objects[id].cold = if e.time > e.objects[id].x[0] { e.objects[id].hot } else {
+            let o = e.objects[id]
+            (o.cold.to_f64() + o.x[2] * (e.time - o.x[1]) * (o.hot - o.cold).to_f64()).to_f32()
+        }
+        e.objects[id].x[1] = e.time
+        e.objects[id].x[0] = e.time + UNITS_PER_MSEC * ramp
+        e.objects[id].hot = f
+        e.line_tick(id)
+        e.objects[id].x[2] = 1.0 / (e.objects[id].x[0] - e.time)
+        if e.objects[id].extra <= 0.0 { e.objects[id].extra = 20.0 }
+        e.start_clock(id, std.f64.min(e.objects[id].extra.to_f64(), ramp))
+    } else {
+        e.stop_clock(id)
+        e.objects[id].hot = f
+        e.objects[id].cold = f
+        e.output_float(id, 0, f)
+    }
+    e.objects[id].n[0] = 0
+}
+
+priv fn Engine.line_tick(mut e: Engine, id: u64) {
+    let left = 0.0 - e.since(e.objects[id].x[0])
+    if left < 1.0e-9 {
+        e.output_float(id, 0, e.objects[id].hot)
+    } else {
+        let start = e.objects[id].cold
+        let span = (e.objects[id].hot - start).to_f64()
+        let value = start.to_f64() + e.objects[id].x[2] * (e.time - e.objects[id].x[1]) * span
+        e.output_float(id, 0, value.to_f32())
+        if e.objects[id].extra <= 0.0 { e.objects[id].extra = 20.0 }
+        e.start_clock(id, std.f64.min(e.objects[id].extra.to_f64(), left))
+    }
+}
+
+/// Called when an object's clock goes off.
+pub fn Engine.clock_fired(mut e: Engine, id: u64) {
+    match e.objects[id].kind {
+        .Metro => {
+            e.objects[id].n[0] = 0
+            e.output_bang(id, 0)
+            if e.objects[id].n[0] == 0 { e.start_clock(id, e.objects[id].x[0]) }
+        }
+        .Line => e.line_tick(id)
+        .Envelope => e.output_float(id, 0, unary(.PowToDb, e.objects[id].hot))
+        _ => e.output_bang(id, 0)
+    }
+}
+
+priv const LOG_TEN: f64 = 2.302585092994046
+
+priv fn power(x: f32, y: f32) -> f32 {
+    if (x == 0.0 && y < 0.0) || (x < 0.0 && y - to_int(y).to_f32() != 0.0) { return 0.0 }
+    std.f64.pow(x.to_f64(), y.to_f64()).to_f32()
+}
+
+pub fn binary(op: Math, x: f32, y: f32) -> f32 {
+    let a = to_int(x)
+    let b = to_int(y)
+    // Pd's `mod` and `div` use the size of the divisor, and 1 for 0.
+    let size = if b == 0 { 1 } else if b < 0 { 0 - b } else { b }
+    match op {
+        .Add => x + y
+        .Sub => x - y
+        .Mul => x * y
+        .Div => if y != 0.0 { x / y } else { 0.0 }
+        .Pow => power(x, y)
+        .Max => if x > y { x } else { y }
+        .Min => if x < y { x } else { y }
+        .Log => {
+            if x <= 0.0 { return -1000.0 }
+            let top = std.f64.ln(x.to_f64()).to_f32()
+            if y <= 0.0 { top } else { top / std.f64.ln(y.to_f64()).to_f32() }
+        }
+        .Equal => to_f32(x == y)
+        .Unequal => to_f32(x != y)
+        .Greater => to_f32(x > y)
+        .Less => to_f32(x < y)
+        .GreaterEqual => to_f32(x >= y)
+        .LessEqual => to_f32(x <= y)
+        .BitAnd => (a & b).to_f32()
+        .And => to_f32(a != 0 && b != 0)
+        .BitOr => (a | b).to_f32()
+        .Or => to_f32(a != 0 || b != 0)
+        .ShiftLeft => wrap_to_int(a << (b & 31)).to_f32()
+        .ShiftRight => (a >> (b & 31)).to_f32()
+        .Percent => (a % (if b == 0 { 1 } else { b })).to_f32()
+        .Mod => {
+            let rest = a % size
+            (if rest < 0 { rest + size } else { rest }).to_f32()
+        }
+        .IntDiv => ((if a < 0 { a - (size - 1) } else { a }) / size).to_f32()
+        .Atan2 => if x == 0.0 && y == 0.0 { 0.0 } else { std.f64.atan2(x.to_f64(), y.to_f64()).to_f32() }
+        _ => 0.0
+    }
+}
+
+/// Keeps the low 32 bits, as C's `int` does.
+priv fn wrap_to_int(x: i64) -> i64 { ((x & 0xffff_ffff) ^ 0x8000_0000) - 0x8000_0000 }
+
+pub fn unary(op: Math, f: f32) -> f32 {
+    let x = f.to_f64()
+    match op {
+        .Sin => std.f64.sin(x).to_f32()
+        .Cos => std.f64.cos(x).to_f32()
+        .Tan => {
+            let c = std.f64.cos(x).to_f32()
+            if c == 0.0 { 0.0 } else { std.f64.sin(x).to_f32() / c }
+        }
+        .Atan => std.f64.atan(x).to_f32()
+        .Sqrt => if f > 0.0 { std.f64.sqrt(x).to_f32() } else { 0.0 }
+        .Exp => {
+            let most: f32 = 87.3365
+            std.f64.exp(std.num.min(f, most).to_f64()).to_f32()
+        }
+        .Abs => f.abs()
+        .Wrap => (x - std.f64.floor(x)).to_f32()
+        .Mtof => if f <= -1500.0 { 0.0 } else { (8.17579891564 * std.f64.exp(0.0577622650 * std.f64.min(x, 1499.0))).to_f32() }
+        .Ftom => if f > 0.0 { (17.3123405046 * std.f64.ln(0.12231220585 * x)).to_f32() } else { -1500.0 }
+        .RmsToDb => to_decibels(x, 20.0)
+        .PowToDb => to_decibels(x, 10.0)
+        .DbToRms => if f <= 0.0 { 0.0 } else { std.f64.exp((LOG_TEN * 0.05) * (std.f64.min(x, 485.0) - 100.0)).to_f32() }
+        .DbToPow => if f <= 0.0 { 0.0 } else { std.f64.exp((LOG_TEN * 0.1) * (std.f64.min(x, 870.0) - 100.0)).to_f32() }
+        _ => 0.0
+    }
+}
+
+priv fn to_decibels(x: f64, scale: f64) -> f32 {
+    if x <= 0.0 { return 0.0 }
+    let value = (100.0 + scale / LOG_TEN * std.f64.ln(x)).to_f32()
+    if value < 0.0 { 0.0 } else { value }
+}

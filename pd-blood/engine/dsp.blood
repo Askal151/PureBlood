@@ -1,0 +1,840 @@
+/// The DSP graph: sorting the signal objects, and running them block by block.
+/// Ported from `d_ugen.c`, `d_osc.c`, `d_ctl.c`, `d_filter.c`, `d_delay.c`, `d_global.c`,
+/// `d_arithmetic.c`, `d_math.c` and `d_dac.c`.
+namespace pd
+
+@derive(Copy)
+pub enum Step {
+    /// Fills a block with the value of an unconnected inlet: object, which value, block.
+    Fill(u64, u64, u64)
+    /// Adds two blocks into a third.
+    Sum(u64, u64, u64)
+    Run(u64)
+}
+
+priv const TABLE_SIZE: u64 = 2048
+/// Pd's `UNITBIT32`. Adding it rounds a phase the same way as Pd's bit trick.
+priv const UNIT_BIT: f64 = 1572864.0
+/// Delay lines keep four more samples, for interpolation.
+priv const EXTRA_SAMPLES: i64 = 4
+
+/// One signal connection inside a canvas.
+@derive(Copy)
+priv struct Link { to: u64, inlet: u64 }
+
+/// A signal object while its canvas is being sorted.
+priv struct Node {
+    object: u64
+    /// For each signal inlet: connections, connections that have arrived, and the block so far.
+    wanted: Vec<u64>
+    got: Vec<u64>
+    blocks: Vec<u64>
+    /// For each signal outlet: its connections, newest first.
+    links: Vec<Vec<Link>>
+    done: bool
+}
+
+pub fn cosine_table() -> Vec<f32> {
+    let table: Vec<f32> = []
+    for i in 0..TABLE_SIZE + 1 { table.push(std.f64.cos(2.0 * 3.14159265358979323846 * i.to_f64() / 2048.0).to_f32()) }
+    // The exact values at each quarter, as in Pd.
+    table[0] = 1.0
+    table[TABLE_SIZE] = 1.0
+    table[TABLE_SIZE / 4] = 0.0
+    table[3 * TABLE_SIZE / 4] = 0.0
+    table[TABLE_SIZE / 2] = -1.0
+    table
+}
+
+/// Turns audio on or off. Turning it on sorts every open patch again.
+pub fn Engine.set_dsp(mut e: Engine, on: bool) {
+    e.dsp = on
+    e.chain.clear()
+    e.signals.clear()
+    if !on { return }
+    e.build += 1
+    let i = e.open.len()
+    while i > 0 {
+        i -= 1
+        e.sort_canvas(e.open[i])
+    }
+}
+
+priv fn Engine.new_block(mut e: Engine) -> u64 {
+    let at = e.signals.len()
+    for i in 0..BLOCK { e.signals.push(0.0) }
+    at
+}
+
+priv fn has_signals(o: Object) -> bool { o.kind is .Canvas(_) || o.signal_inlets != 0 || o.signal_outlets != 0 }
+
+priv fn Engine.sort_canvas(mut e: Engine, c: u64) {
+    let ids = e.canvases[c].objects.clone()
+    // Pd's list of signal objects is in reverse order.
+    let nodes: Vec<Node> = []
+    let place: Map<u64, u64> = Map.new()
+    let i = ids.len()
+    while i > 0 {
+        i -= 1
+        let id = ids[i]
+        if has_signals(e.objects[id]) {
+            let ins = signal_index(e.objects[id].signal_inlets, e.objects[id].inlets)
+            let outs = signal_index(e.objects[id].signal_outlets, e.objects[id].wires.len())
+            place.insert(id, nodes.len())
+            let links: Vec<Vec<Link>> = []
+            for k in 0..outs { links.push([]) }
+            nodes.push(Node {
+                object: id, wanted: Vec.filled(ins, 0), got: Vec.filled(ins, 0), blocks: Vec.filled(ins, 0)
+                links: move links, done: false
+            })
+        }
+    }
+    for id in ids {
+        for outlet in 0..e.objects[id].wires.len() {
+            if (e.objects[id].signal_outlets >> outlet) & 1 == 1 {
+                let from = place.lookup(id) ?? 0
+                let port = signal_index(e.objects[id].signal_outlets, outlet)
+                for wire in e.objects[id].wires[outlet].clone() {
+                    if (e.objects[wire.to].signal_inlets >> wire.inlet) & 1 == 1 {
+                        let to = place.lookup(wire.to) ?? 0
+                        let inlet = signal_index(e.objects[wire.to].signal_inlets, wire.inlet)
+                        nodes[to].wanted[inlet] += 1
+                        nodes[from].links[port].insert(0, Link { to, inlet }) ?? ()
+                    } else {
+                        e.error("audio signal outlet connected to nonsignal inlet (ignored)")
+                    }
+                }
+            }
+        }
+    }
+    for n in 0..nodes.len() {
+        let free = true
+        for count in nodes[n].wanted { if count > 0 { free = false } }
+        if !nodes[n].done && free { e.schedule(mut nodes, n) }
+    }
+    for node in nodes {
+        if !node.done {
+            e.error("DSP loop detected (some tilde objects weren't scheduled)")
+            break
+        }
+    }
+}
+
+/// Puts an object on the chain, and then every object that was only waiting for it.
+priv fn Engine.schedule(mut e: Engine, mut nodes: Vec<Node>, n: u64) {
+    let id = nodes[n].object
+    let linked: u64 = 0
+    for i in 0..nodes[n].wanted.len() {
+        if nodes[n].wanted[i] == 0 {
+            let block = e.new_block()
+            e.chain.push(.Fill(id, i, block))
+            nodes[n].blocks[i] = block
+        } else {
+            linked |= 1 << i
+        }
+    }
+    e.objects[id].linked = linked
+    e.objects[id].ins = nodes[n].blocks.clone()
+    e.place_outputs(id, nodes[n].links.len())
+    let outs = e.objects[id].outs.clone()
+    for port in 0..outs.len() {
+        for link in nodes[n].links[port].clone() {
+            let t = link.to
+            let k = link.inlet
+            if nodes[t].got[k] > 0 {
+                let sum = e.new_block()
+                e.chain.push(.Sum(outs[port], nodes[t].blocks[k], sum))
+                nodes[t].blocks[k] = sum
+            } else {
+                nodes[t].blocks[k] = outs[port]
+            }
+            nodes[t].got[k] += 1
+            let ready = true
+            for i in 0..nodes[t].wanted.len() { if nodes[t].got[i] < nodes[t].wanted[i] { ready = false } }
+            if ready { e.schedule(mut nodes, t) }
+        }
+    }
+    nodes[n].done = true
+}
+
+/// Gives an object its output blocks. Subpatches pass blocks through without copying.
+priv fn Engine.place_outputs(mut e: Engine, id: u64, count: u64) {
+    let kind = e.objects[id].kind
+    let outs: Vec<u64> = []
+    if kind is .Canvas(c) {
+        e.sort_canvas(c)
+        for outlet in e.canvases[c].outlets.clone() {
+            if e.objects[outlet].kind is .OutletSignal {
+                // An outlet in a loop is never scheduled, so it's silent.
+                let ready = e.objects[outlet].ins.len() > 0
+                outs.push(if ready { e.objects[outlet].ins[0] } else { e.new_block() })
+            }
+        }
+        e.objects[id].outs = move outs
+        return
+    }
+    if kind is .InletSignal {
+        let c = e.objects[id].canvas
+        let box = e.canvases[c].box
+        let index: u64 = 0
+        let at: u64 = 0
+        for inlet in e.canvases[c].inlets {
+            if inlet == id { at = index }
+            if e.objects[inlet].kind is .InletSignal { index += 1 }
+        }
+        outs.push(if box != NO_OBJECT { e.objects[box].ins[at] } else { e.new_block() })
+        e.objects[id].outs = move outs
+        return
+    }
+    for i in 0..count { outs.push(e.new_block()) }
+    e.objects[id].outs = move outs
+    if kind is .OutletSignal { return }
+    e.prepare(id, kind)
+    e.chain.push(.Run(id))
+}
+
+/// Finds the object of one kind that has a receiver's name. If there are more, it's the oldest, with a warning.
+pub fn Engine.find_named(mut e: Engine, name: u64, kind: Kind) -> Option<u64> {
+    let found: Option<u64> = .None
+    let warned = false
+    for id in e.receivers.lookup(name) ?? [] {
+        if e.objects[id].kind != kind { continue }
+        if found is .None {
+            found = .Some(id)
+        } else if !warned {
+            let text = e.symbols.name(name)
+            e.log.push("warning: $text: multiply defined\n")
+            warned = true
+        }
+    }
+    found
+}
+
+/// Sets `n[0]` to the `send~` or `catch~` that this object works with, or -1.
+pub fn Engine.find_bus(mut e: Engine, id: u64) {
+    let name = e.objects[id].symbol
+    let receiving = e.objects[id].kind is .ReceiveSignal
+    let bus = e.find_named(name, if receiving { .SendSignal } else { .Catch })
+    if bus is .Some(b) {
+        if e.objects[b].memory.len() == 0 { e.objects[b].memory = Vec.filled(BLOCK, 0.0) }
+        e.objects[id].n[0] = b.to_i64()
+    } else {
+        e.objects[id].n[0] = -1
+        if receiving && name != S_EMPTY {
+            let text = e.symbols.name(name)
+            e.error("receive~ $text: no matching send")
+        }
+    }
+}
+
+/// What each class's `dsp` method does besides adding itself to the chain.
+priv fn Engine.prepare(mut e: Engine, id: u64, kind: Kind) {
+    let rate = e.sample_rate
+    match kind {
+        .Osc => { e.objects[id].x[1] = (2048.0 / rate).to_f64() }
+        .Phasor => { e.objects[id].x[1] = (1.0 / rate.to_f64()).to_f32().to_f64() }
+        .LowPass => {
+            e.objects[id].x[0] = ((2.0 * 3.14159) / rate.to_f64()).to_f32().to_f64()
+            e.objects[id].cold = 0.0
+            e.objects[id].extra = 0.0
+        }
+        .HighPass => {
+            e.objects[id].x[0] = rate.to_f64()
+            set_high_pass(mut e.objects[id], e.objects[id].cold)
+        }
+        .BandPass => {
+            e.objects[id].x[5] = rate.to_f64()
+            set_band_pass(mut e.objects[id], e.objects[id].cold, e.objects[id].extra)
+        }
+        .VoltageFilter => {
+            let turn: f32 = 6.28318
+            e.objects[id].x[0] = (turn / rate).to_f64()
+        }
+        .LineSignal => { e.objects[id].x[3] = (rate / 64000.0).to_f64() }
+        .SendSignal | .Catch => {
+            if e.objects[id].memory.len() == 0 { e.objects[id].memory = Vec.filled(BLOCK, 0.0) }
+        }
+        .ReceiveSignal | .Throw => e.find_bus(id)
+        .DelayWrite => {
+            e.objects[id].n[3] = e.build
+            e.size_delay_line(id)
+        }
+        .DelayRead | .DelayRead4 => {
+            let per_msec = (rate.to_f64() * 0.001).to_f32().to_f64()
+            e.objects[id].x[0] = per_msec
+            e.objects[id].x[1] = 64.0
+            let name = e.objects[id].symbol
+            e.objects[id].n[2] = -1
+            if e.find_named(name, .DelayWrite) is .Some(writer) {
+                e.size_delay_line(writer)
+                e.objects[id].n[2] = writer.to_i64()
+                // A reader that runs before its writer is one block behind.
+                e.objects[id].n[1] = if e.objects[writer].n[3] == e.build { 0 } else { 64 }
+                if kind == .DelayRead { e.set_read_delay(id) }
+            } else if name != S_EMPTY {
+                let text = e.symbols.name(name)
+                e.error("${if kind == .DelayRead { "delread~" } else { "delread4~" }}: $text: no such delwrite~")
+            }
+        }
+        _ => ()
+    }
+}
+
+/// Makes a `delwrite~`'s memory long enough. `n[1]` is its length, and `n[0]` the write position.
+priv fn Engine.size_delay_line(mut e: Engine, id: u64) {
+    let samples = std.num.max(to_int(e.objects[id].cold * e.sample_rate * 0.001), 1)
+    samples = (samples + 3) / 4 * 4 + 64
+    if e.objects[id].n[1] != samples {
+        e.objects[id].memory = Vec.filled((samples + EXTRA_SAMPLES).to_u64(), 0.0)
+        e.objects[id].n[1] = samples
+        e.objects[id].n[0] = EXTRA_SAMPLES
+    }
+}
+
+/// Works out how many samples back a `delread~` reads.
+pub fn Engine.set_read_delay(mut e: Engine, id: u64) {
+    if e.find_named(e.objects[id].symbol, .DelayWrite) is .Some(writer) {
+        let size = e.objects[id].x[1].to_f32()
+        let msec = e.objects[id].x[0].to_f32() * e.objects[id].cold
+        let whole = to_int((0.5 + msec.to_f64()).to_f32())
+        let samples = to_int(whole.to_f32() + size - e.objects[id].n[1].to_f32())
+        samples = std.num.max(samples, size.to_i64())
+        e.objects[id].n[0] = std.num.min(samples, e.objects[writer].n[1])
+    }
+}
+
+pub fn set_high_pass(mut o: Object, hz: f32) {
+    o.cold = if hz < 0.0 { 0.0 } else { hz }
+    let coef = (1.0 - o.cold.to_f64() * (2.0 * 3.14159) / o.x[0]).to_f32()
+    o.extra = clip(coef, 0.0, 1.0)
+}
+
+pub fn set_band_pass(mut o: Object, hz: f32, q: f32) {
+    let f: f32 = if hz.to_f64() < 0.001 { 10.0 } else { hz }
+    let sharp: f32 = if q < 0.0 { 0.0 } else { q }
+    o.cold = f
+    o.extra = sharp
+    let pi: f32 = 3.14159
+    let omega = f * (2.0 * pi) / o.x[5].to_f32()
+    let rest: f32 = if sharp.to_f64() < 0.001 { 1.0 } else { omega / sharp }
+    if rest > 1.0 { rest = 1.0 }
+    let r = 1.0 - rest
+    o.x[0] = (2.0 * quick_cosine(omega) * r).to_f64()
+    o.x[1] = ((0.0 - r) * r).to_f64()
+    o.x[2] = (2.0 * rest * (rest + r * omega)).to_f64()
+}
+
+/// The first terms of the cosine series, as in `sigbp_qcos`.
+priv fn quick_cosine(f: f32) -> f32 {
+    let pi: f32 = 3.14159
+    if f < 0.0 - 0.5 * pi || f > 0.5 * pi { return 0.0 }
+    let g = f * f
+    let sixth: f32 = -1.0 / 720.0
+    let fourth: f32 = 1.0 / 24.0
+    let high = g * g * g * sixth + g * g * fourth
+    ((high.to_f64() - g.to_f64() * 0.5) + 1.0).to_f32()
+}
+
+pub fn set_up_envelope(mut o: Object, points: f32, period: f32) {
+    let size = to_int(points)
+    if size < 1 { size = 1024 }
+    let every = to_int(period)
+    if every < 1 { every = size / 2 }
+    if every < size / 32 + 1 { every = size / 32 + 1 }
+    for i in 0..size.to_u64() {
+        o.memory.push(((1.0 - std.f64.cos((2.0 * 3.14159 * i.to_f64()) / size.to_f64())) / size.to_f64()).to_f32())
+    }
+    for i in 0..BLOCK { o.memory.push(0.0) }
+    o.sums = Vec.filled(33, 0.0)
+    // Position, then the period in whole blocks, then the window's length.
+    o.n = [0, (every + 63) / 64 * 64, size, 0]
+}
+
+pub fn stop_segments(mut o: Object) {
+    o.segments.clear()
+    o.x[1] = 0.0
+    o.cold = 0.0
+    o.extra = 0.0
+    o.hot = o.x[0].to_f32()
+    o.x[5] = 1.0e20
+}
+
+/// Adds a ramp to a `vline~`. It replaces the ramps that would start after it.
+pub fn add_segment(mut o: Object, now: f64, target: f32) {
+    let ramp = if o.cold < 0.0 { 0.0 } else { o.cold.to_f64() }
+    let f: f32 = if is_big_or_small(target) { 0.0 } else { target }
+    if o.extra < 0.0 {
+        o.x[0] = f.to_f64()
+        stop_segments(mut o)
+        return
+    }
+    let start = now + o.extra.to_f64()
+    let keep: u64 = 0
+    while keep < o.segments.len() {
+        let s = o.segments[keep]
+        let jump = s.end <= s.start
+        // A jump and a ramp may start at the same time.
+        if s.start > start || (s.start == start && (!jump || ramp <= 0.0)) { break }
+        keep += 1
+    }
+    o.segments.truncate(keep)
+    o.segments.push(Segment { start, end: start + ramp, target: f })
+    o.cold = 0.0
+    o.extra = 0.0
+}
+
+/// Pd's `PD_BIGORSMALL`: true for very large and very small numbers, zero and NaN.
+pub fn is_big_or_small(f: f32) -> bool {
+    let bits = f.to_bits()
+    (bits & 0x2000_0000) == ((bits >> 1) & 0x2000_0000)
+}
+
+priv fn settle(f: f32) -> f32 { if is_big_or_small(f) { 0.0 } else { f } }
+
+pub fn Engine.run_chain(mut e: Engine) {
+    for i in 0..e.chain.len() {
+        match e.chain[i] {
+            .Fill(id, which, block) => {
+                let value = e.objects[id].scalars[which]
+                for k in block..block + BLOCK { e.signals[k] = value }
+            }
+            .Sum(a, b, to) => {
+                for k in 0..BLOCK { e.signals[to + k] = e.signals[a + k] + e.signals[b + k] }
+            }
+            .Run(id) => e.run_object(id)
+        }
+    }
+}
+
+priv fn Engine.run_object(mut e: Engine, id: u64) {
+    let kind = e.objects[id].kind
+    match kind {
+        .Dac => {
+            for i in 0..e.objects[id].atoms.len() {
+                let channel = to_int(number_at(e.objects[id].atoms, i)) - 1
+                if channel >= 0 && channel < e.channels_out.to_i64() {
+                    let from = e.objects[id].ins[i]
+                    let to = channel.to_u64() * BLOCK
+                    for k in 0..BLOCK { e.sound_out[to + k] += e.signals[from + k] }
+                }
+            }
+        }
+        .Adc => {
+            for i in 0..e.objects[id].atoms.len() {
+                let channel = to_int(number_at(e.objects[id].atoms, i)) - 1
+                let to = e.objects[id].outs[i]
+                let there = channel >= 0 && channel < e.channels_in.to_i64()
+                for k in 0..BLOCK { e.signals[to + k] = if there { e.sound_in[channel.to_u64() * BLOCK + k] } else { 0.0 } }
+            }
+        }
+        .ReceiveSignal => {
+            let bus = e.objects[id].n[0]
+            let to = e.objects[id].outs[0]
+            for k in 0..BLOCK { e.signals[to + k] = if bus >= 0 { e.objects[bus.to_u64()].memory[k] } else { 0.0 } }
+        }
+        .Throw => {
+            let bus = e.objects[id].n[0]
+            let from = e.objects[id].ins[0]
+            if bus >= 0 { for k in 0..BLOCK { e.objects[bus.to_u64()].memory[k] += e.signals[from + k] } }
+        }
+        .DelayRead => e.run_delay_read(id)
+        .DelayRead4 => e.run_variable_delay(id)
+        .VLine => {
+            let now = e.since(e.objects[id].x[2])
+            let step = 1000.0 / e.sample_rate.to_f64()
+            run_vline(mut e.objects[id], mut e.signals, now, step)
+        }
+        .Envelope => { if run_envelope(mut e.objects[id], e.signals) { e.start_clock(id, 0.0) } }
+        _ => run_plain(mut e.objects[id], mut e.signals, e.cosine)
+    }
+}
+
+/// The objects that need nothing but their own state.
+@overflow(wrap)
+priv fn run_plain(mut o: Object, mut s: Vec<f32>, cosine: [f32]) {
+    let a = if o.ins.len() > 0 { o.ins[0] } else { 0 }
+    let b = if o.ins.len() > 1 { o.ins[1] } else { 0 }
+    let to = if o.outs.len() > 0 { o.outs[0] } else { 0 }
+    match o.kind {
+        .Osc => {
+            let phase = o.x[0] + UNIT_BIT
+            let conv = o.x[1].to_f32()
+            for k in 0..BLOCK {
+                s[to + k] = look_up(cosine, phase - UNIT_BIT)
+                phase += (s[a + k] * conv).to_f64()
+            }
+            let end = (phase + (UNIT_BIT * 2048.0 - UNIT_BIT)) - UNIT_BIT * 2048.0
+            o.x[0] = end - std.f64.floor(end / 2048.0) * 2048.0
+        }
+        .CosWave => {
+            for k in 0..BLOCK {
+                let phase = (s[a + k] * 2048.0).to_f64() + UNIT_BIT
+                s[to + k] = look_up(cosine, phase - UNIT_BIT)
+            }
+        }
+        .Phasor => {
+            let phase = o.x[0] + UNIT_BIT
+            let conv = o.x[1].to_f32()
+            for k in 0..BLOCK {
+                let position = phase - UNIT_BIT
+                s[to + k] = (position - std.f64.floor(position)).to_f32()
+                phase += (s[a + k] * conv).to_f64()
+            }
+            let end = phase - UNIT_BIT
+            o.x[0] = end - std.f64.floor(end)
+        }
+        .Noise => {
+            let value = o.n[0].to_i32()
+            for k in 0..BLOCK {
+                let scale: f32 = 1.0 / 1073741824.0
+                s[to + k] = ((value & 0x7fff_ffff) - 0x4000_0000).to_f32() * scale
+                value = value * 435898247 + 382842987
+            }
+            o.n[0] = value.to_i64()
+        }
+        .Sig => { for k in 0..BLOCK { s[to + k] = o.hot } }
+        .LineSignal => run_line(mut o, mut s, to)
+        .Snapshot => { o.hot = s[a + BLOCK - 1] }
+        .SignalBinary(op) => run_binary(o, mut s, op, a, b, to)
+        .SignalUnary(op) => { for k in 0..BLOCK { s[to + k] = signal_unary(op, s[a + k]) } }
+        .ClipSignal => { for k in 0..BLOCK { s[to + k] = clip(s[a + k], o.cold, o.extra) } }
+        .LowPass => {
+            let last = o.hot
+            let conv = o.x[0].to_f32()
+            for k in 0..BLOCK {
+                let coef = clip(s[b + k] * conv, 0.0, 1.0)
+                last = coef * s[a + k] + (1.0 - coef) * last
+                s[to + k] = last
+            }
+            o.hot = settle(last)
+        }
+        .HighPass => {
+            let last = o.hot
+            let coef = o.extra
+            if coef < 1.0 {
+                let normal = (0.5 * (1.0 + coef).to_f64()).to_f32()
+                for k in 0..BLOCK {
+                    let next = s[a + k] + coef * last
+                    s[to + k] = normal * (next - last)
+                    last = next
+                }
+                o.hot = settle(last)
+            } else {
+                for k in 0..BLOCK { s[to + k] = s[a + k] }
+                o.hot = 0.0
+            }
+        }
+        .BandPass => {
+            let last = o.x[3].to_f32()
+            let before = o.x[4].to_f32()
+            let one = o.x[0].to_f32()
+            let two = o.x[1].to_f32()
+            let gain = o.x[2].to_f32()
+            for k in 0..BLOCK {
+                let next = s[a + k] + one * last + two * before
+                s[to + k] = gain * next
+                before = last
+                last = next
+            }
+            o.x[3] = settle(last).to_f64()
+            o.x[4] = settle(before).to_f64()
+        }
+        .VoltageFilter => {
+            // `hot` and `cold` are the two parts of a complex number that turns, and `extra` is the resonance.
+            let low = o.outs[1]
+            let re = o.hot
+            let im = o.cold
+            let q = o.extra
+            let conv = o.x[0].to_f32()
+            let less: f32 = if q > 0.0 { 1.0 / q } else { 0.0 }
+            let correct = (2.0 - 2.0 / (q.to_f64() + 2.0)).to_f32()
+            let turn: f32 = 6.28318
+            let steps: f32 = 2048.0 / turn
+            for k in 0..BLOCK {
+                let angle = s[b + k] * conv
+                if angle < 0.0 { angle = 0.0 }
+                let r: f32 = if less > 0.0 { 1.0 - angle * less } else { 0.0 }
+                if r < 0.0 { r = 0.0 }
+                let position = (angle * steps).to_f64() + UNIT_BIT - UNIT_BIT
+                let across = r * look_up(cosine, position)
+                let up = r * look_up(cosine, position - 512.0)
+                let before = re
+                let input = s[a + k]
+                re = correct * (1.0 - r) * input + across * before - up * im
+                im = up * before + across * im
+                s[to + k] = re
+                s[low + k] = im
+            }
+            o.hot = settle(re)
+            o.cold = settle(im)
+        }
+        .SampleHold => {
+            for k in 0..BLOCK {
+                if s[b + k] < o.hot { o.cold = s[a + k] }
+                o.hot = s[b + k]
+                s[to + k] = o.cold
+            }
+        }
+        .RealPole => {
+            let last = o.hot
+            for k in 0..BLOCK {
+                last = s[b + k] * last + s[a + k]
+                s[to + k] = last
+            }
+            o.hot = settle(last)
+        }
+        .RealZero => {
+            for k in 0..BLOCK {
+                let next = s[a + k]
+                s[to + k] = next - s[b + k] * o.hot
+                o.hot = next
+            }
+        }
+        .SendSignal => { for k in 0..BLOCK { o.memory[k] = settle(s[a + k]) } }
+        .Catch => {
+            for k in 0..BLOCK {
+                s[to + k] = settle(o.memory[k])
+                o.memory[k] = 0.0
+            }
+        }
+        .DelayWrite => {
+            let end = o.memory.len()
+            let at = o.n[0].to_u64()
+            for k in 0..BLOCK {
+                o.memory[at] = settle(s[a + k])
+                at += 1
+                if at == end {
+                    for j in 0..4 { o.memory[j] = o.memory[end - 4 + j] }
+                    at = 4
+                }
+            }
+            o.n[0] = at.to_i64()
+        }
+        _ => ()
+    }
+}
+
+/// Reads the cosine table between two points. `position` is in table steps.
+priv fn look_up(cosine: [f32], position: f64) -> f32 {
+    let whole = std.f64.floor(position)
+    let part = (position - whole).to_f32()
+    let index = (whole.to_i64() & 2047).to_u64()
+    let low = cosine[index]
+    low + part * (cosine[index + 1] - low)
+}
+
+priv fn run_line(mut o: Object, mut s: Vec<f32>, to: u64) {
+    o.cold = settle(o.cold)
+    if o.n[1] != 0 {
+        let ticks = to_int(o.x[2].to_f32() * o.x[3].to_f32())
+        if ticks == 0 { ticks = 1 }
+        o.n[0] = ticks
+        let step = (o.hot - o.cold) / ticks.to_f32()
+        o.x[0] = step.to_f64()
+        o.x[1] = (0.015625 * step).to_f64()
+        o.n[1] = 0
+    }
+    if o.n[0] != 0 {
+        let value = o.cold
+        let step = o.x[1].to_f32()
+        for k in 0..BLOCK {
+            s[to + k] = value
+            value += step
+        }
+        o.cold += o.x[0].to_f32()
+        o.n[0] -= 1
+    } else {
+        o.cold = o.hot
+        for k in 0..BLOCK { s[to + k] = o.hot }
+    }
+}
+
+priv fn run_binary(o: Object, mut s: Vec<f32>, op: Math, a: u64, b: u64, to: u64) {
+    // With an argument, or with nothing connected, the right side is one number.
+    let single = o.ins.len() < 2 || o.linked & 2 == 0
+    if single {
+        let y = if o.ins.len() < 2 { o.cold } else { s[b] }
+        if op == .Div && (o.ins.len() < 2 || o.linked & 1 == 1 || o.linked == 0) {
+            // Pd multiplies by the reciprocal, which rounds differently.
+            let scale: f32 = if y != 0.0 { (1.0 / y.to_f64()).to_f32() } else { y }
+            for k in 0..BLOCK { s[to + k] = s[a + k] * scale }
+            return
+        }
+        if op == .Log {
+            let scale: f32 = if y > 0.0 && y != 1.0 { (1.0 / std.f64.ln(y.to_f64())).to_f32() } else { 1.0 }
+            for k in 0..BLOCK {
+                let x = s[a + k]
+                s[to + k] = if x <= 0.0 { -1000.0 } else { (std.f64.ln(x.to_f64()) * scale.to_f64()).to_f32() }
+            }
+            return
+        }
+        for k in 0..BLOCK { s[to + k] = signal_binary(op, s[a + k], y) }
+        return
+    }
+    if op == .Log && o.linked & 1 == 0 {
+        // A number to a changing base. Pd refuses bases up to 1 here, but not above.
+        for k in 0..BLOCK {
+            let base = s[b + k]
+            let refused = base <= 1.0 || s[a + k] < 0.0
+            s[to + k] = if refused { -1000.0 } else { (std.f64.ln(s[a + k].to_f64()) / std.f64.ln(base.to_f64())).to_f32() }
+        }
+        return
+    }
+    for k in 0..BLOCK { s[to + k] = signal_binary(op, s[a + k], s[b + k]) }
+}
+
+priv fn signal_binary(op: Math, x: f32, y: f32) -> f32 {
+    match op {
+        .Add => x + y
+        .Sub => x - y
+        .Mul => x * y
+        .Div => if y != 0.0 { x / y } else { 0.0 }
+        .Max => if x > y { x } else { y }
+        .Min => if x < y { x } else { y }
+        .Log => {
+            if x <= 0.0 { return -1000.0 }
+            let top = std.f64.ln(x.to_f64())
+            if y == 1.0 || y <= 0.0 { top.to_f32() } else { (top / std.f64.ln(y.to_f64())).to_f32() }
+        }
+        _ => binary(op, x, y)
+    }
+}
+
+priv fn signal_unary(op: Math, f: f32) -> f32 {
+    match op {
+        .Wrap => {
+            if f > 2147483648.0 || f < -2147483648.0 { return 0.0 }
+            let whole = to_int(f)
+            if whole.to_f32() <= f { f - whole.to_f32() } else { f - (whole - 1).to_f32() }
+        }
+        .Exp => std.f64.exp(f.to_f64()).to_f32()
+        _ => unary(op, f)
+    }
+}
+
+priv fn run_vline(mut o: Object, mut s: Vec<f32>, now: f64, step: f64) {
+    let to = o.outs[0]
+    let value = o.x[0]
+    let slope = o.x[1]
+    if now != o.x[3] {
+        o.x[3] = now
+        o.x[4] = now - 64.0 * step
+    }
+    let time = o.x[4]
+    o.x[4] = time + 64.0 * step
+    let done: u64 = 0
+    for k in 0..BLOCK {
+        let next = time + step
+        while done < o.segments.len() && o.segments[done].start < next {
+            let part = o.segments[done]
+            if o.x[5] <= next {
+                value = o.hot.to_f64()
+                slope = 0.0
+            }
+            if part.end <= part.start {
+                value = part.target.to_f64()
+                slope = 0.0
+            } else {
+                let per_msec = (part.target.to_f64() - value) / (part.end - part.start)
+                value = value + per_msec * (next - part.start)
+                slope = per_msec * step
+            }
+            o.x[1] = slope
+            o.hot = part.target
+            o.x[5] = part.end
+            done += 1
+        }
+        if o.x[5] <= next {
+            value = o.hot.to_f64()
+            slope = 0.0
+            o.x[1] = 0.0
+            o.x[5] = 1.0e20
+        }
+        s[to + k] = value.to_f32()
+        value = value + slope
+        time = next
+    }
+    o.x[0] = value
+    if done > 0 { o.segments = o.segments[done..].to_vec() }
+}
+
+/// Returns true when a new value is ready.
+priv fn run_envelope(mut o: Object, s: [f32]) -> bool {
+    let from = o.ins[0]
+    let count = o.n[0]
+    let slot: u64 = 0
+    while count < o.n[2] {
+        let sum = o.sums[slot]
+        let window = count.to_u64()
+        for k in 0..BLOCK {
+            let x = s[from + BLOCK - 1 - k]
+            sum += o.memory[window + k] * (x * x)
+        }
+        o.sums[slot] = sum
+        slot += 1
+        count += o.n[1]
+    }
+    o.sums[slot] = 0.0
+    o.n[0] -= 64
+    if o.n[0] >= 0 { return false }
+    o.hot = o.sums[0]
+    slot = 0
+    count = o.n[1]
+    while count < o.n[2] {
+        o.sums[slot] = o.sums[slot + 1]
+        slot += 1
+        count += o.n[1]
+    }
+    o.sums[slot] = 0.0
+    o.n[0] = o.n[1] - 64
+    true
+}
+
+priv fn Engine.run_delay_read(mut e: Engine, id: u64) {
+    let to = e.objects[id].outs[0]
+    if e.objects[id].n[2] < 0 { return }
+    let line = e.objects[id].n[2].to_u64()
+    let length = e.objects[line].n[1]
+    let at = e.objects[line].n[0] - e.objects[id].n[0]
+    if at < 0 { at += length }
+    let from = at.to_u64()
+    for k in 0..BLOCK {
+        e.signals[to + k] = e.objects[line].memory[from]
+        from += 1
+        if from == e.objects[line].memory.len() { from = 4 }
+    }
+}
+
+/// `delread4~`: a delay time for every sample, with four-point interpolation.
+priv fn Engine.run_variable_delay(mut e: Engine, id: u64) {
+    let from = e.objects[id].ins[0]
+    let to = e.objects[id].outs[0]
+    if e.objects[id].n[2] < 0 { return }
+    let line = e.objects[id].n[2].to_u64()
+    let length = e.objects[line].n[1]
+    let write = e.objects[line].n[0]
+    let per_msec = e.objects[id].x[0].to_f32()
+    let behind = e.objects[id].n[1].to_f32()
+    let limit = (length - 64).to_f32()
+    for k in 0..BLOCK {
+        let delay = per_msec * e.signals[from + k] - behind
+        if !(delay >= 1.00001) { delay = 1.00001 }
+        if delay > limit { delay = limit }
+        delay += (63 - k).to_f32()
+        let whole = to_int(delay)
+        let part = delay - whole.to_f32()
+        let at = write - whole
+        if at < EXTRA_SAMPLES { at += length }
+        let i = at.to_u64()
+        let d = e.objects[line].memory[i - 3]
+        let c = e.objects[line].memory[i - 2]
+        let b = e.objects[line].memory[i - 1]
+        let a = e.objects[line].memory[i]
+        let step = c - b
+        // C does part of this in 64 bits, because of the constant `1.`.
+        let sixth: f32 = 0.1666667
+        let curve = ((d - a - 3.0 * step) * part + (d + 2.0 * a - 3.0 * b)).to_f64()
+        let bend = sixth.to_f64() * (1.0 - part.to_f64()) * curve
+        e.signals[to + k] = (b.to_f64() + part.to_f64() * (step.to_f64() - bend)).to_f32()
+    }
+}

@@ -1,0 +1,355 @@
+/// Two more ways to play the memory of a FOG, ported from Clouds like `grains.blood`: a stretch that keeps the pitch, and
+/// a delay that loops. Both read both sides of the memory at once.
+namespace manticore
+
+/// A place in the memory, which is a ring.
+@inline
+@overflow(wrap)
+priv fn home(at: i64, length: i64) -> u64 { (if at >= length { at - length } else if at < 0 { at + length } else { at } % length).to_u64() }
+
+/// The sound between two samples, from -1 to 1. `part` is how far, in 65536ths.
+@inline
+priv fn read_smooth(memory: [i16], length: i64, at: i64, part: i64) -> f32 { smooth(memory, home(at, length), part.to_f32() / 65536.0) }
+
+// ---- stretch ----
+
+priv const WIDEST: i64 = 4096
+
+/// A piece of the sound that fades in and out. Two of them always overlap.
+@derive(Copy)
+priv struct Pane {
+    done: bool
+    half: bool
+    renewed: bool
+    first: i64
+    phase: i64
+    step: i64
+    slope: f32
+}
+
+priv fn Pane.add(mut p: Pane, memory: [Vec<i16>], length: i64, mut out: [f32]) {
+    if p.done { return }
+    let whole = p.phase >> 16
+    let fade = whole.to_f32() * p.slope
+    p.done = fade >= 2.0
+    p.half = fade >= 1.0
+    let gain = if fade >= 1.0 { 2.0 - fade } else { fade }
+    for side in 0..2 { out[side] = out[side] + read_smooth(memory[side], length, p.first + whole, p.phase & 65535) * gain }
+    p.phase += p.step
+}
+
+/// Looks for the place where a new piece fits the old one best. Of both it keeps only whether each sample is above 0.
+priv struct Match {
+    old: Vec<u32>
+    new: Vec<u32>
+    offset: i64
+    step: i64
+    size: u64
+    next: u64
+    score: u32
+    best: u64
+    done: bool
+}
+
+/// The place in the memory of the best match so far.
+priv fn Match.place(m: Match) -> i64 { m.offset + (m.best.to_i64() * (m.step >> 4) >> 12) }
+
+/// Tries some more places. It takes a few blocks for all.
+@overflow(wrap)
+priv fn Match.look(mut m: Match) {
+    let words = m.size >> 5
+    for _ in 0..(m.size >> 2) + 16 {
+        if m.done { return }
+        let from = m.next >> 5
+        let shift = (m.next & 31).to_u32()
+        let same: u32 = 0
+        for i in 0..words {
+            let bits = m.new[from + i] << shift
+            if shift != 0 { bits = bits | (m.new[from + i + 1] >> (32 - shift)) }
+            same += (~(m.old[i] ^ bits)).popcount()
+        }
+        if same > m.score {
+            m.best = m.next
+            m.score = same
+        }
+        m.next += 1
+        m.done = m.next >= m.size
+    }
+}
+
+/// Writes down which samples are above 0, `step` 65536ths of a sample apart. Answers how many it wrote.
+@overflow(wrap)
+priv fn signs_of(memory: [Vec<i16>], length: i64, step: i64, from: i64, size: i64, mut out: [u32]) -> u64 {
+    let phase: i64 = 0
+    let bits: u32 = 0
+    let count: u64 = 0
+    while (phase >> 16) < size || count & 31 != 0 {
+        if (phase >> 16) < size {
+            let k = home(from + (phase >> 16), length)
+            let t = (phase & 65535).to_f32() / 65536.0
+            if straight(memory[0], k, t) + straight(memory[1], k, t) > 0.0 { bits = bits | 1 }
+            phase += step
+        }
+        if count & 31 == 31 { out[count >> 5] = bits }
+        count += 1
+        bits = bits << 1
+    }
+    count
+}
+
+pub struct Stretch {
+    panes: [Pane; 2]
+    fit: Match
+    loaded: bool
+    old: i64
+    new: i64
+    width: i64
+    pitch: f32
+    ratio: f32
+    place: f32
+    /// SEED jumps to the newest sound, and comes back to PLACE as slowly as it is pressed.
+    jump: f32
+    jump_step: f32
+    since: i64
+}
+
+pub fn Stretch.new() -> Stretch {
+    let pane = Pane { done: true, half: false, renewed: false, first: 0, phase: 0, step: 0, slope: 0.0 }
+    Stretch {
+        panes: [pane; 2], fit: Match { old: Vec.filled(132, 0), new: Vec.filled(264, 0), offset: 0, step: 0, size: 0, next: 0, score: 0, best: 0, done: true }
+        loaded: true, old: 0, new: 0, width: WIDEST / 2, pitch: 0.0, ratio: 1.0, place: 0.0, jump: 0.0, jump_step: 0.5, since: 0
+    }
+}
+
+/// Goes on with the search for the next piece. Comes before `play`.
+pub fn Stretch.search(mut s: Stretch, memory: [Vec<i16>], length: i64) {
+    if !s.loaded {
+        let stride = std.f32.clamp(s.width.to_f32() / 2048.0, 1.0, 2.0) * 65536.0
+        let step = (stride * std.f32.max(s.ratio, 1.25)).to_i64()
+        let count = signs_of(memory, length, step, s.old, s.width, mut s.fit.old)
+        let _ = signs_of(memory, length, step, s.new - s.width, s.width * 2, mut s.fit.new)
+        s.fit.offset = s.new - s.width + (s.width >> 1)
+        s.fit.step = step
+        s.fit.size = count
+        s.fit.next = 0
+        s.fit.score = 0
+        s.fit.best = 0
+        s.fit.done = false
+        s.loaded = true
+    }
+    s.fit.look()
+}
+
+/// Starts a piece at the best match, and chooses where the one after it will be.
+priv fn Stretch.start(mut s: Stretch, c: Curves, k: GrainKnobs, which: u64, length: i64, head: i64) {
+    let at = s.fit.place()
+    s.loaded = false
+    let first = (at - (s.width >> 1) + length) % length
+    s.panes[which] = Pane { done: false, half: false, renewed: false, first, phase: 0, step: (s.ratio * 65536.0).to_i64(), slope: 2.0 / s.width.to_f32() }
+    s.pitch += std.f32.clamp(k.pitch - s.pitch, -12.0, 12.0)
+    s.ratio = c.ratio(s.pitch)
+    let width = (c.ratio((k.size - 1.0) * 60.0) * WIDEST.to_f32()).to_i64()
+    if std.num.max(width - s.width, s.width - width) > 64 {
+        width = s.width + ((width - s.width) >> 5)
+        s.width = width - width % 4
+    }
+    let limit = std.num.max(length - (2.0 * s.width.to_f32() * c.ratio(0.0 - s.pitch)).to_i64() - 2 * s.width, 0)
+    s.old = at
+    s.new = head - (limit.to_f32() * s.place).to_i64() - s.width
+}
+
+pub fn Stretch.play(mut s: Stretch, c: Curves, k: GrainKnobs, memory: [Vec<i16>], length: i64, head: i64, mut out: [f32], size: u64) {
+    s.since += 1
+    if k.seed {
+        s.jump = 0.0
+        s.jump_step = std.f32.clamp(1.0 / s.since.to_f32(), 0.0001, 0.1)
+        s.since = 0
+    }
+    s.jump = std.f32.min(s.jump + s.jump_step, 1.0)
+    s.place = k.position
+    s.place += (1.0 - s.jump) * (1.0 - s.place)
+    if s.panes[0].done && s.panes[1].done {
+        s.panes[1].renewed = true
+        s.start(c, k, 0, length, head)
+    }
+    for t in 0..size {
+        let pair: [f32; 2] = [0.0, 0.0]
+        for i in 0..2 { s.panes[i].add(memory, length, mut pair) }
+        for i in 0..2 {
+            if !s.panes[i].half || s.panes[i].renewed { continue }
+            s.panes[i].renewed = true
+            s.start(c, k, 1 - i, length, head)
+            s.panes[1 - i].add(memory, length, mut pair)
+        }
+        out[t * 2] = pair[0]
+        out[t * 2 + 1] = pair[1]
+    }
+}
+
+// ---- looping delay ----
+
+priv const LOOP_FADE: f32 = 64.0
+
+@derive(Copy)
+pub struct Loop {
+    phase: f32
+    delay: f32
+    point: f32
+    size: f32
+    tail: f32
+    tail_size: f32
+    reset: f32
+    /// Samples between the last two taps, and since the last one.
+    tap: i64
+    since: i64
+    in_time: bool
+}
+
+pub fn Loop.new() -> Loop { Loop { phase: 0.0, delay: 0.0, point: 0.0, size: 0.0, tail: 0.0, tail_size: 1.0, reset: 0.0, tap: 0, since: 0, in_time: false } }
+
+/// Adds what is at a place in 4096ths of a sample.
+@inline
+priv fn add_at(memory: [Vec<i16>], length: i64, at: i64, gain: f32, mut out: [f32]) {
+    for side in 0..2 { out[side] = out[side] + read_smooth(memory[side], length, at >> 12, (at << 4) & 65535) * gain }
+}
+
+pub fn Loop.play(mut l: Loop, c: Curves, k: GrainKnobs, memory: [Vec<i16>], length: i64, head: i64, mut out: [f32], size: u64) {
+    let longest = length - 64
+    l.since += size.to_i64()
+    if l.since > longest {
+        l.tap = 0
+        l.since = 0
+        l.in_time = false
+    }
+    if k.seed {
+        l.tap = l.since
+        l.since = 0
+        l.in_time = l.tap > 128
+        l.reset = l.phase
+        l.phase = 0.0
+    }
+    if !k.freeze {
+        let want = if l.in_time { l.tap.to_f32() } else { k.position * longest.to_f32() }
+        for t in 0..size {
+            l.delay = l.delay + 0.00005 * (want - l.delay)
+            let at = ((head - 4 - (size - 1 - t).to_i64() + length) << 12) - (l.delay * 4096.0).to_i64()
+            let pair: [f32; 2] = [0.0, 0.0]
+            add_at(memory, length, at, 1.0, mut pair)
+            out[t * 2] = pair[0]
+            out[t * 2 + 1] = pair[1]
+        }
+        l.phase = 0.0
+        return
+    }
+    let point = k.position * longest.to_f32() * 15.0 / 16.0 + LOOP_FADE
+    let long = if l.in_time { l.tap.to_f32() } else { (0.01 + 0.99 * k.size * k.size * k.size) * longest.to_f32() }
+    if point + long >= longest.to_f32() { point = longest.to_f32() - long }
+    let step: f32 = if l.in_time { 1.0 } else { c.ratio(k.pitch) }
+    let now = (head - 4 + length) << 12
+    for t in 0..size {
+        if l.phase >= l.size || l.phase == 0.0 {
+            if l.phase >= l.size { l.reset = l.size }
+            l.reset = std.f32.min(l.reset, l.size)
+            l.tail = l.size - l.reset + l.point
+            l.phase = 0.0
+            l.tail_size = std.f32.min(LOOP_FADE, LOOP_FADE * step)
+            l.point = point
+            l.size = long
+        }
+        l.phase += step
+        let gain: f32 = if l.tail_size != 0.0 { std.f32.clamp(l.phase / l.tail_size, 0.0, 1.0) } else { 1.0 }
+        let pair: [f32; 2] = [0.0, 0.0]
+        add_at(memory, length, now - ((l.size - l.phase + l.point) * 4096.0).to_i64(), gain, mut pair)
+        if gain != 1.0 { add_at(memory, length, now - ((0.0 - l.phase + l.tail) * 4096.0).to_i64(), 1.0 - gain, mut pair) }
+        out[t * 2] = pair[0]
+        out[t * 2 + 1] = pair[1]
+    }
+}
+
+/// Changes the pitch of the delay with two moving heads that fade into each other.
+pub struct Shifter { memory: Vec<f32>, at: u64, phase: f32, size: f32 }
+
+pub fn Shifter.new() -> Shifter { Shifter { memory: Vec.filled(4096, 0.0), at: 0, phase: 0.0, size: 2047.0 } }
+
+priv fn Shifter.read(s: Shifter, place: u64, offset: f32) -> f32 {
+    let i = offset.to_u64()
+    let a = s.memory[(s.at + place + i) & 4095]
+    let b = s.memory[(s.at + place + i + 1) & 4095]
+    a + (b - a) * (offset - i.to_f32())
+}
+
+pub fn Shifter.play(mut s: Shifter, mut sound: [f32], ratio: f32, size: f32) {
+    s.size += 0.05 * (128.0 + 1919.0 * size * size * size - s.size)
+    for t in 0..GRAIN_BLOCK {
+        s.at = (s.at + 4095) & 4095
+        s.phase += (1.0 - ratio) / s.size
+        if s.phase >= 1.0 { s.phase -= 1.0 }
+        if s.phase <= 0.0 { s.phase += 1.0 }
+        let first = 2.0 * (if s.phase >= 0.5 { 1.0 - s.phase } else { s.phase })
+        let near = s.phase * s.size
+        let far = near + s.size * 0.5
+        if far >= s.size { far -= s.size }
+        for side in 0..2 {
+            s.memory[(s.at + side * 2048) & 4095] = clip16(sound[t * 2 + side] * 32768.0).to_f32() / 32768.0
+            sound[t * 2 + side] = s.read(side * 2048, near) * first + s.read(side * 2048, far) * (1.0 - first)
+        }
+    }
+}
+
+// ---- half the rate ----
+
+/// Goes from 32000 to 16000 Hz, or back.
+pub struct Half { memory: Vec<f32>, at: u64 }
+
+priv const SLOPES: u64 = 45
+
+pub fn Half.new() -> Half { Half { memory: Vec.filled(SLOPES * 4, 0.0), at: SLOPES - 1 } }
+
+priv fn Half.push(mut h: Half, left: f32, right: f32) {
+    let pair: [f32; 2] = [left, right]
+    for side in 0..2 {
+        h.memory[h.at * 2 + side] = pair[side]
+        h.memory[(h.at + SLOPES) * 2 + side] = pair[side]
+    }
+    h.at = if h.at == 0 { SLOPES - 1 } else { h.at - 1 }
+}
+
+priv fn Half.sum(h: Half, filter: [f32], side: u64, from: u64, step: u64) -> f32 {
+    let sum: f32 = 0.0
+    let k = (h.at + 1) * 2 + side
+    let j = from
+    while j < SLOPES {
+        sum += h.memory[k] * filter[j]
+        k += 2
+        j += step
+    }
+    sum
+}
+
+/// Makes 16 frames of 32, in place.
+pub fn Half.down(mut h: Half, filter: [f32], mut sound: [f32]) {
+    for t in 0..GRAIN_BLOCK / 2 {
+        h.push(sound[t * 4], sound[t * 4 + 1])
+        h.push(sound[t * 4 + 2], sound[t * 4 + 3])
+        for side in 0..2 { sound[t * 2 + side] = h.sum(filter, side, 0, 1) }
+    }
+}
+
+/// Makes 32 frames of the 16 in `few`.
+pub fn Half.up(mut h: Half, filter: [f32], few: [f32], mut sound: [f32]) {
+    for t in 0..GRAIN_BLOCK / 2 {
+        h.push(few[t * 2], few[t * 2 + 1])
+        for i in 0..2 { for side in 0..2 { sound[t * 4 + i * 2 + side] = h.sum(filter, side, i, 2) * 2.0 } }
+    }
+}
+
+/// The nearest value that an old telephone line can carry in 8 bits.
+priv fn telephone(x: i16) -> i16 {
+    let small = x.to_i32() >> 2
+    let size = std.num.min(std.num.max(small, 0 - small), 8159) + 33
+    let step: i32 = 0
+    while step < 8 && size > (64 << step) - 1 { step += 1 }
+    let code = if step >= 8 { 127 } else { (step << 4) | ((size >> (step + 1)) & 15) }
+    let out = ((((code & 15) << 3) + 132) << (code >> 4)) - 132
+    (if small < 0 { 0 - out } else { out }).to_i16()
+}

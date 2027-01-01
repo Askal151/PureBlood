@@ -1,0 +1,1626 @@
+/// How everything on the desk looks. Still parts are drawn once and kept; `draw_moving` runs every frame.
+namespace manticore
+
+pub const INK: u32 = 0xff15101a
+pub const SHADE: u32 = 0xff2a1d2b
+priv const WOOD0: u32 = 0xff3a2430
+priv const WOOD1: u32 = 0xff4a2e36
+priv const WOOD2: u32 = 0xff5a3a3c
+pub const WOOD3: u32 = 0xff6b4742
+pub const CREAM: u32 = 0xfff2e3c2
+pub const PAPER: u32 = 0xffd9c49c
+pub const TAN: u32 = 0xffb0946f
+priv const STEEL: u32 = 0xff373a48
+priv const STEEL0: u32 = 0xff4d5160
+priv const STEEL1: u32 = 0xff7c8294
+priv const STEEL2: u32 = 0xffaab0bd
+priv const STEEL3: u32 = 0xffd8dce0
+pub const RED: u32 = 0xffd9483b
+pub const ORANGE: u32 = 0xfff0852d
+pub const GOLD: u32 = 0xfff5c04a
+priv const GREEN: u32 = 0xff7fd06a
+pub const WHITE: u32 = 0xfffff7e6
+priv const TAPE0: u32 = 0xff2b1a17
+priv const TAPE1: u32 = 0xff4a2c22
+priv const TAPE2: u32 = 0xff6b4230
+priv const LABELS: [u32; 5] = [0xffe8664a, 0xff4aa39a, 0xfff0b63c, 0xff8f7fd0, 0xff7fae5a]
+priv const CABLE_DARK: [u32; 5] = [0xff8c2a2c, 0xff8a5a14, 0xff1c5a5a, 0xff3c3470, 0xff8a8577]
+priv const CABLE_MAIN: [u32; 5] = [0xffd9483b, 0xffeba52c, 0xff3fa79b, 0xff7a6fc0, 0xffd9d2bd]
+priv const CABLE_LIGHT: [u32; 5] = [0xffff8a6b, 0xffffdc7a, 0xff8fe0c0, 0xffb9b0ee, 0xfffffbe8]
+/// The height of the bar at the bottom.
+pub const BAR: i64 = 14
+/// The height of the tool tray above it.
+pub const TRAY: i64 = 54
+pub const SLOT_W: i64 = 41
+
+/// Five shades of one paint, dark to light.
+priv fn skin(id: u64) -> [u32; 5] {
+    match id {
+        TAPE_A => [0xff1b2547, 0xff2a3b70, 0xff3b5597, 0xff5f80c0, 0xff93b0dc]
+        TAPE_B => [0xff6b3d12, 0xffb06a16, 0xffe0a01e, 0xfff6c843, 0xffffe58a]
+        WARM => [0xff4a1a1c, 0xff7d2b25, 0xffad4430, 0xffd56b43, 0xfff0a06a]
+        ECHO => [0xff123238, 0xff1d5254, 0xff2f7c76, 0xff52a897, 0xff93d4b8]
+        MIXER | LINE => [0xff20222c, 0xff30333f, 0xff454a59, 0xff626879, 0xff9aa1b3]
+        NEO => [0xff22060f, 0xff3d0a19, 0xff58102a, 0xff8c2340, 0xffe3ad35]
+        DELAY => [0xff17141c, 0xff26222d, 0xff3a3542, 0xff575061, 0xffd9d2bd]
+        DRONE => [0xff4d5160, 0xff7c8294, 0xff9da3b0, 0xffb9bec8, 0xffe4e6ea]
+        BENJOLIN => [0xff14131a, 0xff201e29, 0xff2d2a38, 0xff474256, 0xfff2e3c2]
+        FOG => [0xff2c3a44, 0xff6f8792, 0xff9fb5bb, 0xffc6d6d6, 0xffeef5ef]
+        TESLA => [0xff231a10, 0xff3c2d1a, 0xff5e4826, 0xff8f7038, 0xffe8cf86]
+        LOOPER => [0xff43101a, 0xff701a24, 0xff9c2a30, 0xffc8463e, 0xfff09a78]
+        HALO => [0xff2b2347, 0xff443a6e, 0xff655a98, 0xff8f86c0, 0xffc3bce0]
+        _ => [0xff6e5a48, 0xffa08863, 0xffcdb68a, 0xffe9d8b0, 0xfffff2d2]
+    }
+}
+
+/// A steady random number from 0 to 1, so that wood and dust look the same every time.
+@overflow(wrap)
+pub fn grit(a: i64, b: i64) -> f64 {
+    let x = a * 0x1f1f_1f1f + b * 0x3c6e_f372 + 0x5bd1_e995
+    x = (x ^ ((x >> 15) & 0xffff_ffff)) * 0x2c1b_3c6d
+    x = (x ^ ((x >> 12) & 0xffff_ffff)) * 0x297a_2d39
+    x = x ^ ((x >> 15) & 0xffff_ffff)
+    (x & 0xf_ffff).to_f64() / 1048576.0
+}
+
+priv fn sin(x: f64) -> f64 { std.f64.sin(x) }
+priv fn cos(x: f64) -> f64 { std.f64.cos(x) }
+
+/// How far a place is from the middle of the lamp's light.
+priv fn away(i: f64, j: f64, w: f64, h: f64) -> f64 { std.f64.hypot(i / w - 0.42, j / h - 0.36) }
+
+/// The wooden desk, which can be wider than the window.
+pub fn draw_desk(w: i64, h: i64) -> Picture {
+    let p = Picture.new(w, h)
+    let plank: i64 = 46
+    p.box(0, 0, w, h, WOOD1)
+    for n in 0..h / plank + 1 {
+        let y = n * plank
+        if n % 2 == 1 { p.dither_even(0, y, w, plank, WOOD2, 0.35) }
+        for k in ZERO..13 {
+            let gy = y + 3 + (grit(n, k) * 40.0).to_i64()
+            let from = (grit(k, n + 9) * w.to_f64()).to_i64()
+            let color = if grit(k, n) > 0.45 { WOOD0 } else { WOOD2 }
+            for i in ZERO..30 + (grit(n + 3, k) * 150.0).to_i64() {
+                if grit(i >> 3, k + n * 20) > 0.15 { p.dot((from + i) % w, gy + round(sin((from + i).to_f64() / 23.0 + k.to_f64()) * 1.3), color) }
+            }
+        }
+        let kx = grit(n, 77) * w.to_f64()
+        let ky = y.to_f64() + 14.0 + grit(n, 78) * 16.0
+        let rings: [f64; 3] = [5.0, 4.0, 2.0]
+        for r in 0..3 {
+            for a in ZERO..40 {
+                let t = a.to_f64() / 6.4
+                p.dot(round(kx + cos(t) * rings[r] * 2.0), round(ky + sin(t) * rings[r]), if r == 1 { WOOD1 } else { WOOD0 })
+            }
+        }
+        p.box(0, y, w, 1, WOOD3)
+        p.box(0, y + plank - 1, w, 1, SHADE)
+        let seam = ((grit(n, 5) * 0.8 + 0.1) * w.to_f64()).to_i64()
+        p.box(seam, y, 1, plank, SHADE)
+        p.box(seam + 1, y + 1, 1, plank - 2, WOOD3)
+        for side in ZERO..2 {
+            p.box(seam - 5 + side * 10, y + 6, 2, 2, INK)
+            p.box(seam - 5 + side * 10, y + plank - 9, 2, 2, INK)
+        }
+    }
+    // Lamp light from the upper left, and darkness towards the edges.
+    p.dither(0, 0, w, h, WOOD3, { i, j => 0.42 - away(i, j, w.to_f64(), h.to_f64()) * 1.5 })
+    p.dither(0, 0, w, h, SHADE, { i, j => away(i, j, w.to_f64(), h.to_f64()) * 1.7 - 0.62 })
+    p
+}
+
+/// The part of the desk that is in sight, with the tray and the bar, which don't move.
+pub fn draw_view(wood: Picture, w: i64, pan: i64, shelf: u64) -> Picture {
+    let p = Picture.new(w, wood.h)
+    for y in 0..wood.h {
+        let from = (y * wood.w + pan).to_u64()
+        let to = (y * w).to_u64()
+        let _ = std.slice.copy_from(mut p.px.items.slice_mut(to, to + w.to_u64()), wood.px[from..from + w.to_u64()])
+    }
+    p.box(0, p.h - BAR, w, 1, WOOD3)
+    p.box(0, p.h - BAR + 1, w, BAR - 1, INK)
+    draw_tray(mut p, shelf)
+    p
+}
+
+/// A tab at the left edge of the window, or at `x` for the right one, where the desk goes on.
+pub fn draw_more(mut p: Picture, x: i64, y: i64, bright: bool) {
+    let right = x > 0
+    p.box(x, y - 1, MORE, 42, INK)
+    p.box(if right { x + 1 } else { x }, y, MORE - 1, 40, if bright { 0xffad4430 } else { SHADE })
+    for i in ZERO..5 {
+        let c = if right { x + 8 - i } else { x + 4 + i }
+        p.box(c, y + 20 - i, 2, 1, WHITE)
+        p.box(c, y + 20 + i, 2, 1, WHITE)
+    }
+}
+
+/// How wide that tab is.
+pub const MORE: i64 = 13
+
+/// How many slots of the tool tray fit in the window.
+pub fn slots(w: i64) -> u64 { std.num.min(KINDS, ((w - 60) / SLOT_W).to_u64()) }
+
+/// The left edge of a slot, counted from the first one in sight.
+pub fn slot_x(w: i64, place: u64) -> i64 { (w - slots(w).to_i64() * SLOT_W) / 2 + 13 + place.to_i64() * SLOT_W }
+
+/// An open steel toolbox along the bottom, with one of each box in its foam.
+priv fn draw_tray(mut p: Picture, shelf: u64) {
+    let w = p.w
+    let y = p.h - BAR - TRAY
+    p.dither_even(0, y - 4, w, 4, INK, 0.5)
+    p.box(0, y, w, TRAY, 0xff7d2b25)
+    p.dither(0, y + 1, w, TRAY - 1, 0xffad4430, { _, j => 0.9 - j / 40.0 })
+    for x in ZERO..w { if grit(x, 501) > 0.8 { p.dot(x, y + 3 + (grit(x, 502) * 48.0).to_i64(), 0xff4a1a1c) } }
+    p.box(0, y, w, 1, INK)
+    p.box(0, y + 1, w, 1, 0xfff0a06a)
+    p.box(0, y + TRAY - 1, w, 1, INK)
+    let left = slot_x(w, 0)
+    // The name plate stands on its side, between two rivets.
+    p.box(left - 24, y + 5, 19, 43, INK)
+    p.box(left - 23, y + 6, 17, 41, STEEL2)
+    p.dither(left - 23, y + 6, 17, 41, STEEL1, { _, j => j / 44.0 })
+    let word: [str; 5] = ["T", "O", "O", "L", "S"]
+    for i in 0..5 { p.text(word[i], left - 16, y + 9 + i.to_i64() * 7, INK) }
+    let labels: [str; 16] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER"]
+    let count = slots(w)
+    for side in ZERO..2 {
+        if if side == 0 { shelf == 0 } else { shelf + count >= KINDS } { continue }
+        let x = if side == 0 { left - 42 } else { slot_x(w, count) - 1 }
+        p.soft(x, y + 13, 14, 28, INK)
+        p.soft(x + 1, y + 14, 12, 26, 0xffad4430)
+        for i in ZERO..5 {
+            let c = if side == 1 { x + 9 - i } else { x + 4 + i }
+            p.box(c, y + 27 - i, 2, 1, WHITE)
+            p.box(c, y + 27 + i, 2, 1, WHITE)
+        }
+    }
+    for place in 0..count {
+        let kind = shelf + place
+        let x = slot_x(w, place)
+        p.soft(x, y + 5, SLOT_W - 4, 43, INK)
+        p.soft(x + 1, y + 6, SLOT_W - 6, 41, SHADE)
+        p.dither(x + 1, y + 6, SLOT_W - 6, 41, INK, { i, j => if (i.to_i64() + j.to_i64()) % 6 == 0 { 0.8 } else { 0.2 } })
+        p.box(x + 2, y + 47, SLOT_W - 8, 1, 0xffd56b43)
+        draw_icon(mut p, kind, x + (SLOT_W - 4) / 2, y + 22)
+        p.centered(labels[kind], x + (SLOT_W - 4) / 2 + 1, y + 40, CREAM)
+    }
+}
+
+/// A small picture of a box, around its middle.
+priv fn draw_icon(mut p: Picture, kind: u64, x: i64, y: i64) {
+    let s = skin(kind)
+    if kind == LOOPER {
+        p.soft(x - 17, y - 13, 34, 27, INK)
+        p.box(x - 16, y - 12, 32, 25, s[2])
+        p.box(x - 16, y - 12, 32, 1, s[4])
+        for i in ZERO..3 { p.disc(x - 11 + i * 6, y - 7, 1, CREAM) }
+        p.disc(x + 10, y - 7, 3, INK)
+        p.disc(x + 10, y - 7, 1, RED)
+        for i in ZERO..2 {
+            p.box(x - 14 + i * 15, y - 1, 13, 12, INK)
+            for j in ZERO..4 { p.box(x - 13 + i * 15, y + j * 3, 11, 1, STEEL1) }
+        }
+        return
+    }
+    if kind == TESLA {
+        // No box round it: the coil itself.
+        p.soft(x - 15, y + 4, 30, 10, INK)
+        p.box(x - 14, y + 5, 28, 8, s[2])
+        p.box(x - 14, y + 5, 28, 1, s[4])
+        for i in ZERO..3 { p.disc(x - 10 + i * 6, y + 9, 1, CREAM) }
+        p.box(x + 6, y + 8, 6, 3, RED)
+        p.box(x - 7, y - 8, 7, 12, INK)
+        for i in ZERO..6 { p.box(x - 6, y - 7 + i * 2, 5, 1, COPPER) }
+        p.soft(x - 12, y - 13, 17, 6, INK)
+        p.box(x - 11, y - 12, 15, 4, STEEL2)
+        p.box(x - 10, y - 12, 12, 1, WHITE)
+        p.box(x + 11, y - 5, 1, 9, STEEL3)
+        p.stroke((x + 5).to_f64(), (y - 10).to_f64(), (x + 8).to_f64(), (y - 12).to_f64(), SPARK)
+        p.stroke((x + 8).to_f64(), (y - 11).to_f64(), (x + 11).to_f64(), (y - 6).to_f64(), WHITE)
+        return
+    }
+    let w: i64 = if kind == KEYS || kind == NEO || kind == DRONE || kind == BENJOLIN { 36 } else if kind == MIXER || kind == FOG { 32 } else if kind == AMP || kind == DELAY { 30 } else if kind == LINE { 20 } else { 20 }
+    let h: i64 = if kind == KEYS { 22 } else if kind == NEO || kind == DRONE || kind == BENJOLIN { 27 } else if kind == LINE { 20 } else if kind == MIXER || kind == AMP || kind == DELAY || kind == FOG { 26 } else { 28 }
+    let l = x - w / 2
+    let t = y - h / 2
+    p.box(l + 2, t + 3, w, h, INK)
+    p.soft(l - 1, t - 1, w + 2, h + 2, INK)
+    p.box(l, t, w, h, s[2])
+    p.box(l, t, w, 1, s[4])
+    p.box(l, t, 1, h, s[3])
+    p.box(l, t + h - 1, w, 1, s[1])
+    if kind == KEYS {
+        p.box(l + 2, t + 3, 14, 3, s[1])
+        for i in ZERO..3 { p.box(l + 20 + i * 5, t + 3, 3, 3, SHADE) }
+        for i in ZERO..8 { p.box(l + 2 + i * 4, t + 9, 3, 11, WHITE) }
+        for i in ZERO..7 { if i % 4 != 3 { p.box(l + 4 + i * 4, t + 9, 2, 6, INK) } }
+    } else if kind == LINE {
+        p.box(l + 2, t + 2, 16, 4, INK)
+        p.box(l + 3, t + 3, 8, 2, GREEN)
+        p.disc(l + 6, t + 13, 3, STEEL)
+        p.box(l + 12, t + 11, 6, 4, RED)
+    } else if kind == TAPE_A || kind == TAPE_B {
+        p.box(l, t, w, 3, if kind == TAPE_A { STEEL2 } else { STEEL0 })
+        p.box(l + 2, t + 5, 16, 11, INK)
+        p.box(l + 3, t + 6, 14, 9, LABELS[0])
+        p.box(l + 3, t + 6, 14, 2, WHITE)
+        p.disc(l + 6, t + 11, 2, WHITE)
+        p.disc(l + 13, t + 11, 2, WHITE)
+        p.dot(l + 6, t + 11, INK)
+        p.dot(l + 13, t + 11, INK)
+        for i in ZERO..4 {
+            p.box(l + 2 + i * 4, t + 18, 3, 2, if i == 0 { RED } else { STEEL3 })
+            p.box(l + 2 + i * 4, t + 22, 3, 3, SHADE)
+        }
+    } else if kind == MIXER {
+        for i in ZERO..5 {
+            p.disc(l + 4 + i * 6, t + 4, 1, if i == 4 { GOLD } else { STEEL3 })
+            p.box(l + 4 + i * 6, t + 9, 1, 14, INK)
+            p.box(l + 3 + i * 6, t + 11 + (i * 5) % 8, 3, 3, if i == 4 { RED } else { WHITE })
+        }
+    } else if kind == FOG {
+        p.box(l + 3, t + 3, 26, 9, INK)
+        for i in ZERO..12 { p.box(l + 4 + i * 2, t + 4 + (i * 5) % 7, 2, 1, if i % 3 == 0 { WHITE } else { 0xff7fc4d8 }) }
+        for i in ZERO..5 { p.disc(l + 5 + i * 5, t + 16, 1, s[0]) }
+        p.box(l + 3, t + 20, 12, 4, 0xff7fc4d8)
+        p.box(l + 18, t + 20, 10, 4, STEEL0)
+    } else if kind == BENJOLIN {
+        p.box(l, t, 3, h, 0xff94603f)
+        p.box(l + w - 3, t, 3, h, 0xff94603f)
+        for i in ZERO..6 { for j in ZERO..2 {
+            p.disc(l + 5 + i * 5, t + 5 + j * 8, 1, CREAM)
+        } }
+        p.box(l + 5, t + 17, 18, 8, INK)
+        for i in ZERO..5 { p.box(l + 6 + i * 3, t + 18 + (i * 5) % 6, 3, 1, 0xff7ff0c0) }
+        p.box(l + 25, t + 19, 7, 4, RED)
+    } else if kind == DRONE {
+        for i in ZERO..6 {
+            p.disc(l + 4 + (i * 11) / 2, t + 5, 2, INK)
+            p.dot(l + 4 + (i * 11) / 2, t + 4, WHITE)
+            p.box(l + 3 + (i * 11) / 2, t + 10, 2, 4, if i % 3 == 0 { RED } else { STEEL0 })
+        }
+        p.box(l + 3, t + 17, 17, 7, COPPER)
+        p.box(l + 22, t + 18, 11, 5, MASKING)
+    } else if kind == DELAY {
+        p.box(l + 3, t + 3, 24, 8, INK)
+        for i in ZERO..5 { p.box(l + 5 + i * 4, t + 4 + i, 2, 6 - i, RED) }
+        for i in ZERO..4 { p.box(l + 3 + i * 7, t + 13, 3, 3, STEEL2) }
+        p.box(l + 3, t + 19, 7, 4, STEEL2)
+        p.box(l + 12, t + 19, 7, 4, RED)
+        p.box(l + 22, t + 19, 5, 4, STEEL3)
+    } else if kind == NEO {
+        p.box(l + 5, t, 26, 6, CREAM)
+        for i in ZERO..8 { p.box(l + 7 + i * 3, t + 2, 2, 2, wheel(i.to_f64() / 8.0, 1.0)) }
+        for i in ZERO..2 {
+            p.disc(l + 5 + i * 25, t + 11, 3, INK)
+            p.box(l + 5 + i * 25, t + 8, 1, 3, RED)
+        }
+        p.box(l + 15, t + 9, 6, 4, INK)
+        p.box(l + 2, t + 16, 32, 8, LCD)
+        p.text("T>>8", l + 4, t + 18, LCD_INK)
+    } else if kind == AMP {
+        p.box(l, t, w, h, 0xff5b3328)
+        p.box(l, t, w, 1, 0xff94603f)
+        p.box(l + 2, t + 2, w - 4, 11, 0xff8d7353)
+        p.dither_even(l + 2, t + 2, w - 4, 11, SHADE, 0.4)
+        p.box(l + 4, t + 14, w - 8, 6, GOLD)
+        p.stroke((l + 15).to_f64(), (t + 19).to_f64(), (l + 19).to_f64(), (t + 15).to_f64(), RED)
+        p.box(l + 2, t + 21, w - 4, 3, STEEL0)
+    } else {
+        for i in ZERO..3 { p.box(l + 3 + i * 5, t + 3, 3, 3, INK) }
+        p.box(l + 3, t + 8, 14, 7, INK)
+        p.box(l + 4, t + 12, 12, 2, if kind == WARM { ORANGE } else { s[3] })
+        p.box(l + 6, t + 10, 2, 4, if kind == WARM { GOLD } else { s[4] })
+        p.disc(l + 10, t + 21, 3, STEEL2)
+        p.box(l + 9, t + 19, 2, 1, WHITE)
+    }
+}
+
+/// Only the part that the box doesn't hide.
+pub fn draw_shadow(mut p: Picture, n: Node) {
+    if n.kind == TESLA {
+        p.dither_even(n.x + n.w, n.y + 114, 4, n.h - 109, INK, 0.5)
+        p.dither_even(n.x + 4, n.y + n.h, n.w, 5, INK, 0.5)
+        p.box(n.x + 2, n.y + 112, n.w, n.h - 109, INK)
+        // What stands on it throws a longer one.
+        p.dither_even(n.x + 27, n.y + 20, 58, 17, INK, 0.5)
+        p.dither_even(n.x + 48, n.y + 37, 20, 62, INK, 0.5)
+        p.dither_even(n.x + 99, n.y + 50, 3, 48, INK, 0.5)
+        return
+    }
+    p.dither_even(n.x + n.w, n.y + 5, 4, n.h, INK, 0.5)
+    p.dither_even(n.x + 4, n.y + n.h, n.w, 5, INK, 0.5)
+    p.box(n.x + 2, n.y + 3, n.w, n.h, INK)
+}
+
+priv fn jack(mut p: Picture, x: i64, y: i64) {
+    p.disc(x, y, 5, INK)
+    p.disc(x, y, 4, STEEL1)
+    p.disc(x, y, 3, STEEL3)
+    p.disc(x, y, 2, STEEL0)
+    p.disc(x, y, 1, INK)
+    p.box(x - 3, y - 3, 2, 1, WHITE)
+}
+
+/// The part of a knob that doesn't turn, with its marks.
+priv fn knob_base(mut p: Picture, k: Knob, marks: u32) {
+    for i in ZERO..7 {
+        let a = (i.to_f64() * 45.0 - 225.0) * std.f64.PI / 180.0
+        p.dot(round(k.x.to_f64() + cos(a) * 8.0), round(k.y.to_f64() + sin(a) * 8.0), marks)
+    }
+    p.disc(k.x, k.y + 1, 6, INK)
+    p.disc(k.x, k.y, 6, SHADE)
+    p.disc(k.x, k.y, 5, STEEL0)
+    p.disc(k.x, k.y, 4, STEEL)
+    p.box(k.x - 2, k.y - 5, 4, 1, STEEL2)
+}
+
+priv fn needle(mut p: Picture, k: Knob) {
+    let a = (270.0 * (k.value - k.min) / (k.max - k.min) - 225.0) * std.f64.PI / 180.0
+    let x = k.x.to_f64()
+    let y = k.y.to_f64()
+    p.stroke(x + cos(a) * 1.5, y + sin(a) * 1.5, x + cos(a) * 5.0, y + sin(a) * 5.0, WHITE)
+}
+
+priv fn lamp(mut p: Picture, x: i64, y: i64, on: bool, color: u32) {
+    if on { p.dither(x - 3, y - 3, 8, 8, color, { i, j => 0.75 - std.f64.hypot(i - 3.5, j - 3.5) / 5.0 }) }
+    p.box(x - 1, y - 1, 4, 4, INK)
+    p.box(x, y, 2, 2, if on { color } else { 0xff4a2226 })
+    if on { p.dot(x, y, WHITE) }
+}
+
+// ---- the still parts ----
+
+pub fn draw_still(n: Node) -> Stamp {
+    let id = n.kind
+    let p = Picture.new(n.w, n.h)
+    match n.model {
+        .Walkman => still_walkman(mut p, n, id)
+        .Pedal => still_pedal(mut p, n, id)
+        .Keys => still_keys(mut p, n)
+        .Line => still_line(mut p, n)
+        .Mixer => still_mixer(mut p, n)
+        .Amp => still_amp(mut p, n)
+        .Neo => still_neo(mut p, n)
+        .Delay => still_delay(mut p, n)
+        .Drone => still_drone(mut p, n)
+        .Benjolin => still_benjolin(mut p, n)
+        .Fog => still_fog(mut p, n)
+        .Tesla => still_tesla(mut p, n)
+        .Looper => still_looper(mut p, n)
+    }
+    let marks = if n.model is .Line | .Amp | .Mixer | .Delay | .Benjolin { STEEL3 } else if n.model is .Drone | .Fog { INK } else if n.model is .Keys { skin(id)[0] } else { skin(id)[4] }
+    for k in n.knobs { if k.travel == 0 { knob_base(mut p, k, marks) } }
+    Stamp.new(move p)
+}
+
+priv fn still_walkman(mut p: Picture, n: Node, id: u64) {
+    let s = skin(id)
+    let sport = id == TAPE_B
+    let w = n.w
+    let h = n.h
+    p.soft(0, 0, w, h, INK)
+    p.soft(1, 1, w - 2, h - 2, s[2])
+    // Brushed metal, lit from above, with a bright left edge and a dark right one.
+    p.dither(2, 2, w - 4, 40, s[3], { _, j => 0.55 - j / 60.0 })
+    p.dither(2, 70, w - 4, h - 73, s[1], { _, j => j / 70.0 })
+    for y in 6..h / 2 - 2 { for x in 3..w - 4 { if grit(x >> 2, y * 2 + 1) > 0.86 { p.dot(x, y * 2 + 1, s[3]) } } }
+    p.box(1, 3, 1, h - 7, s[4])
+    p.box(2, 1, w - 5, 1, s[4])
+    p.box(w - 2, 3, 1, h - 6, s[0])
+    p.box(2, h - 2, w - 4, 1, s[0])
+    // The top edge: silver on the blue one, rubber on the sport one.
+    p.box(2, 2, w - 4, 9, if sport { STEEL0 } else { STEEL2 })
+    p.box(2, 2, w - 4, 1, if sport { STEEL1 } else { STEEL3 })
+    p.box(2, 10, w - 4, 1, if sport { STEEL } else { STEEL1 })
+    p.box(2, 11, w - 4, 1, s[0])
+    if sport {
+        for i in ZERO..12 { p.box(26 + i * 3, 4, 1, 5, INK) }
+    } else {
+        p.text("IN", 24, 4, STEEL0)
+        p.text("OUT", 53, 4, STEEL0)
+        p.box(37, 4, 11, 5, INK)
+        p.box(38, 5, 9, 2, ORANGE)
+        p.box(38, 5, 9, 1, GOLD)
+    }
+    jack(mut p, 16, 6)
+    jack(mut p, 70, 6)
+    // The window's frame.
+    p.soft(7, 15, 72, 48, s[0])
+    p.soft(8, 16, 70, 46, if sport { STEEL0 } else { STEEL2 })
+    p.box(9, 16, 68, 1, if sport { STEEL1 } else { WHITE })
+    p.soft(10, 18, 66, 42, INK)
+    if sport {
+        for i in ZERO..4 {
+            p.box(3 + (i % 2) * 78, 15 + (i / 2) * 45, 3, 3, INK)
+            p.box(3 + (i % 2) * 78, 15 + (i / 2) * 45, 2, 2, STEEL1)
+        }
+    }
+    p.soft(4, 79, w - 8, 32, s[0])
+    p.soft(5, 80, w - 10, 30, s[1])
+    p.dither_even(5, 80, w - 10, 30, s[0], 0.3)
+    for k in n.knobs { p.centered(k.label, k.x + 1, 104, s[4]) }
+    p.text("MANTICORE", 6, 113, if sport { s[0] } else { STEEL3 })
+    if sport { p.text("SPORT", w - 25, 113, s[0]) } else { p.text("TL-2", w - 21, 113, s[4]) }
+}
+
+priv fn still_pedal(mut p: Picture, n: Node, id: u64) {
+    let s = skin(id)
+    let w = n.w
+    let h = n.h
+    let wide = w - 10
+    p.soft(5, 0, wide, h, INK)
+    p.soft(6, 1, wide - 2, h - 2, s[2])
+    p.dither(7, 2, wide - 4, 50, s[3], { i, j => 0.6 - j / 60.0 - i / 160.0 })
+    p.dither(7, 50, wide - 4, h - 53, s[1], { _, j => j / 60.0 + 0.1 })
+    p.box(7, 1, wide - 5, 1, s[4])
+    p.box(6, 3, 1, h - 7, s[4])
+    p.box(w - 7, 3, 1, h - 6, s[0])
+    p.box(7, h - 2, wide - 4, 1, s[0])
+    for i in ZERO..4 {
+        let x = if i % 2 == 0 { 8 } else { w - 10 }
+        let y = if i < 2 { 3 } else { h - 5 }
+        p.box(x, y, 2, 2, STEEL3)
+        p.dot(x + 1, y + 1, STEEL0)
+    }
+    for k in n.knobs { p.centered(k.label, k.x + 1, 29, WHITE) }
+    // Each pedal has its own picture.
+    p.soft(11, 37, 40, 24, s[0])
+    p.box(12, 38, 38, 22, INK)
+    p.clip(12, 38, 38, 22)
+    if id == WARM {
+        p.dither(12, 38, 38, 22, RED, { _, j => (j - 6.0) / 18.0 })
+        p.dither(12, 38, 38, 22, ORANGE, { _, j => (j - 12.0) / 12.0 })
+        for i in ZERO..38 {
+            let flame = 13.0 - std.f64.abs(sin(i.to_f64() * 0.42)) * 7.0 * grit(i >> 2, 4) - grit(i, 1) * 3.0
+            p.box(12 + i, 60 - round(flame), 1, 30, if i % 5 == 0 { GOLD } else { ORANGE })
+        }
+        p.dither(12, 50, 38, 10, GOLD, { _, j => j / 9.0 })
+    } else if id == ECHO {
+        let colors: [u32; 6] = [WHITE, s[4], s[3], s[2], s[1], s[1]]
+        for k in 0..6 {
+            let tall = 17.0 - k.to_f64() * 2.6
+            p.box(14 + k.to_i64() * 6, round(49.0 - tall / 2.0), 3, round(tall), colors[k])
+        }
+    } else {
+        p.dither(12, 38, 38, 22, s[1], { _, j => 0.9 - j / 20.0 })
+        for k in ZERO..22 { p.dot(12 + (grit(k, 1) * 38.0).to_i64(), 38 + (grit(k, 2) * 14.0).to_i64(), if k % 3 == 0 { WHITE } else { s[4] }) }
+        p.disc(31, 47, 6, CREAM)
+        p.disc(33, 46, 5, PAPER)
+        p.disc(30, 47, 4, CREAM)
+        p.box(29, 45, 2, 2, PAPER)
+        for i in ZERO..38 {
+            let x = i.to_f64()
+            let y = round(8.0 - sin(x / 7.0 + 0.6) * 2.5 - sin(x / 2.7))
+            p.box(12 + i, 60 - y, 1, y, s[0])
+        }
+    }
+    p.unclip()
+    p.text(n.title, 35, 64, s[4])
+    jack(mut p, 4, 50)
+    jack(mut p, w - 5, 50)
+}
+
+priv fn still_keys(mut p: Picture, n: Node) {
+    let s = skin(KEYS)
+    let w = n.w
+    let h = n.h
+    p.soft(0, 0, w, h, INK)
+    p.soft(1, 1, w - 2, h - 2, s[2])
+    p.box(2, 1, w - 5, 1, s[4])
+    p.box(1, 3, 1, h - 6, s[4])
+    p.dither(2, 2, w - 4, 26, s[3], { _, j => 0.7 - j / 40.0 })
+    p.box(2, h - 3, w - 4, 2, s[1])
+    for i in ZERO..10 { p.box(7, 6 + i * 2, 40, 1, s[0]) }
+    p.box(7, 9, 38, 9, s[2])
+    p.text("MANTICORE", 8, 11, RED)
+    for k in n.knobs { p.centered(k.label, k.x + 1, 27, s[0]) }
+    p.text("OUT", 145, 21, s[0])
+    p.box(3, 34, w - 6, h - 37, INK)
+    jack(mut p, 155, 12)
+}
+
+priv fn still_mixer(mut p: Picture, n: Node) {
+    let s = skin(MIXER)
+    let w = n.w
+    let h = n.h
+    p.soft(0, 0, w, h, INK)
+    p.soft(1, 1, w - 2, h - 2, s[2])
+    p.dither(2, 2, w - 4, 40, s[3], { _, j => 0.5 - j / 60.0 })
+    p.dither(2, 50, w - 4, h - 52, s[1], { _, j => j / 60.0 })
+    p.box(2, 1, w - 4, 1, s[4])
+    p.box(1, 2, 1, h - 4, s[4])
+    // Wooden cheeks, as on an old desk.
+    for i in ZERO..2 {
+        p.box(1 + i * (w - 5), 2, 3, h - 4, 0xff94603f)
+        p.box(3 + i * (w - 5), 2, 1, h - 4, 0xff5b3328)
+    }
+    for i in 0..4 {
+        let x = channel_x(i)
+        p.soft(x - 11, 14, 23, h - 17, s[1])
+        p.box(x - 10, 14, 21, 1, s[3])
+        p.text("${i + 1}", x + 7, 4, WHITE)
+        jack(mut p, x, 7)
+        slot(mut p, x, 57)
+    }
+    p.soft(108, 14, 23, h - 17, 0xff5b2a2a)
+    p.box(109, 14, 21, 1, 0xffad4430)
+    slot(mut p, 119, 57)
+    p.text("MAIN", 112, 44, WHITE)
+    p.text("OUT", 111, 20, WHITE)
+    jack(mut p, 131, 30)
+}
+
+/// A pale panel, and a window with the memory in it.
+priv fn still_fog(mut p: Picture, n: Node) {
+    let s = skin(FOG)
+    let w = n.w
+    let h = n.h
+    p.soft(0, 0, w, h, INK)
+    p.soft(1, 1, w - 2, h - 2, s[2])
+    p.dither(2, 2, w - 4, h - 4, s[3], { i, j => 0.9 - j / 90.0 - i / 400.0 })
+    p.dither(2, 70, w - 4, h - 72, s[1], { _, j => j / 70.0 })
+    p.box(2, 1, w - 4, 1, s[4])
+    p.box(1, 2, 1, h - 4, s[4])
+    for i in ZERO..4 {
+        p.box(3 + (i % 2) * (w - 8), 3 + (i / 2) * (h - 8), 2, 2, s[1])
+        p.dot(4 + (i % 2) * (w - 8), 4 + (i / 2) * (h - 8), INK)
+    }
+    p.text("FOG", 13, 6, s[0])
+    p.text("ON", 110, 7, s[0])
+    p.soft(12, 16, 126, 32, INK)
+    p.box(13, 47, 124, 1, s[4])
+    p.box(14, 18, 122, 28, 0xff0c1a24)
+    for k in n.knobs { p.centered(k.label, k.x + 1, k.y + 11, s[0]) }
+    jack(mut p, 5, 31)
+    jack(mut p, 144, 31)
+}
+
+/// The newest sound is at the right. Every spark is a grain at the place that it plays. The spectral mode shows its pitches
+/// instead, low ones at the left.
+priv fn moving_fog(mut p: Picture, n: Node, step: i64) {
+    let wave: u32 = if !n.on { 0xff1b3040 } else if n.hold { 0xff4f8fd0 } else { 0xff2f6a80 }
+    let count = n.steps.len()
+    for i in (if count > 61 { count - 61 } else { 0 })..count {
+        let tall = round(n.steps[i] * 12.0)
+        p.box(136 - (count - i).to_i64() * 2, 32 - tall, 1, tall * 2 + 1, wave)
+    }
+    if n.on && n.mode == SPECTRAL {
+        for i in 0..std.num.min(n.dots.len(), 40) {
+            let tall = round(n.dots[i] * 26.0)
+            if tall > 0 { p.box(16 + i.to_i64() * 3, 45 - tall, 2, tall, 0xff5f9fb4) }
+            if tall > 0 { p.box(16 + i.to_i64() * 3, 45 - tall, 2, 1, WHITE) }
+        }
+    } else if n.on {
+        for i in 0..n.dots.len() {
+            let x = 134 - round(n.dots[i] * 118.0)
+            let y = 20 + (grit(i.to_i64() * 7, 77) * 23.0).to_i64()
+            p.box(std.num.max(14, x - 3), y, 3, 1, 0xff5f9fb4)
+            p.box(x, y, 2, 1, if (i.to_i64() + step) % 3 == 0 { WHITE } else { 0xffc6ecf0 })
+        }
+    }
+    for b in n.buttons {
+        let down = if n.pressed is .Some(a) { a == b.action } else { false }
+        if b.action is .Switch {
+            p.box(b.x, b.y, b.w, b.h, INK)
+            p.box(if n.on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 8, if n.on { 0xff4f8fd0 } else { STEEL2 })
+            p.box(if n.on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 1, WHITE)
+            continue
+        }
+        let lit = b.action is .Hold && n.hold || b.action is .Rough && n.rough
+        let y = b.y + (if down { 1 } else { 0 })
+        p.soft(b.x - 1, b.y - 1, b.w + 2, b.h + 2, INK)
+        p.soft(b.x, y, b.w, b.h - (if down { 1 } else { 2 }), if lit { 0xff7fc4d8 } else { STEEL2 })
+        p.box(b.x + 1, y, b.w - 2, 1, WHITE)
+        let word = if b.action is .Hold { "FREEZE" } else if b.action is .Mode { mode_name(n.mode) } else if b.action is .Rough { if n.rough { "8 BIT" } else { "16 BIT" } } else { seed_name(n.mode) }
+        p.centered(word, b.x + b.w / 2, y + (b.h - 6) / 2, INK)
+    }
+}
+
+/// A black panel between two pieces of cherry wood.
+priv fn still_benjolin(mut p: Picture, n: Node) {
+    let s = skin(BENJOLIN)
+    let w = n.w
+    let h = n.h
+    p.soft(0, 0, w, h, INK)
+    p.soft(1, 1, w - 2, h - 2, s[1])
+    p.dither(8, 2, w - 16, h - 4, s[2], { i, j => 0.8 - (i + j) / 230.0 })
+    for side in ZERO..2 {
+        let x = 1 + side * (w - 9)
+        p.box(x, 2, 7, h - 4, 0xff7a4428)
+        for y in ZERO + 2..h - 2 { for i in ZERO..7 { if grit(i + side * 9, y >> 3) > 0.6 { p.dot(x + i, y, 0xff94603f) } } }
+        p.box(x + (if side == 0 { 6 } else { 0 }), 2, 1, h - 4, INK)
+    }
+    p.box(9, 2, w - 18, 1, s[3])
+    let line: u32 = 0xff8a8298
+    // Frames round the two oscillators and the filter, with the letters in a gap.
+    let frames: [(i64, i64, i64, i64); 3] = [(10, 9, 68, 39), (82, 9, 68, 39), (10, 54, 90, 32)]
+    for (x, y, wide, tall) in frames {
+        p.box(x, y, wide, 1, line)
+        p.box(x, y + tall, wide, 1, line)
+        p.box(x, y, 1, tall, line)
+        p.box(x + wide - 1, y, 1, tall + 1, line)
+    }
+    let names: [str; 3] = ["A", "B", "FILTER"]
+    let places: [(i64, i64); 3] = [(42, 7), (114, 7), (43, 52)]
+    for i in 0..3 {
+        p.box(places[i].0 - 2, places[i].1, text_width(names[i]) + 4, 5, s[1])
+        p.text(names[i], places[i].0, places[i].1, CREAM)
+    }
+    for k in n.knobs { p.centered(k.label, k.x + 1, k.y + 12, CREAM) }
+    // The scope for the steps.
+    p.soft(11, 88, 76, 34, INK)
+    p.box(12, 89, 74, 32, 0xff0a1a16)
+    p.text("RUNGLER", 14, 90, 0xff2f7c66)
+    p.text("LOOP", 98, 110, CREAM)
+    p.text("ON", 135, 110, CREAM)
+    p.text("BENJOLIN", 98, 88, RED)
+    p.text("AFTER HORDIJK", 96, 119, line)
+    jack(mut p, 5, 48)
+}
+
+priv fn moving_benjolin(mut p: Picture, n: Node) {
+    let green: u32 = if n.on { 0xff7ff0c0 } else { 0xff1d4a3e }
+    let last: Option<i64> = .None
+    let count = n.steps.len()
+    for i in (if count > 24 { count - 24 } else { 0 })..count {
+        let x = 86 - (count - i).to_i64() * 3
+        let y = 108 - round(n.steps[i] * 10.0)
+        p.box(x, y, 3, 1, green)
+        if last is .Some(old) { p.box(x, std.num.min(y, old), 1, std.num.max(y - old, old - y) + 1, green) }
+        last = .Some(y)
+    }
+    for b in n.buttons {
+        let on = if b.action is .Loop { n.hold } else { n.on }
+        let color = if b.action is .Loop { GOLD } else { RED }
+        p.box(b.x, b.y, b.w, b.h, INK)
+        p.box(if on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 8, if on { color } else { STEEL2 })
+        p.box(if on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 1, WHITE)
+    }
+}
+
+/// A thick steel pedal board in red paint, with two rubber pedals. They are drawn with the moving parts.
+priv fn still_looper(mut p: Picture, n: Node) {
+    let s = skin(LOOPER)
+    let w = n.w
+    let h = n.h
+    p.soft(0, 0, w, h, INK)
+    p.soft(1, 1, w - 2, h - 2, s[2])
+    p.dither(2, 2, w - 4, 56, s[3], { i, j => 0.8 - i / 260.0 - j / 70.0 })
+    p.dither(2, 58, w - 4, h - 60, s[1], { _, j => 0.3 + j / 90.0 })
+    p.box(2, 1, w - 4, 1, s[4])
+    p.box(1, 2, 1, h - 4, s[3])
+    // The edge where the board bends down to the pedals.
+    p.box(1, 57, w - 2, 1, s[0])
+    p.box(1, 58, w - 2, 1, s[4])
+    for i in ZERO..4 {
+        let x = 3 + (i % 2) * (w - 9)
+        let y = 3 + (i / 2) * 49
+        p.box(x, y, 3, 3, INK)
+        p.box(x, y, 2, 2, s[4])
+    }
+    p.text("LOOPER", 9, 5, CREAM)
+    p.text("MANTICORE", 104, 5, s[0])
+    for k in n.knobs { p.centered(k.label, k.x + 1, k.y + 12, CREAM) }
+    let words: [str; 3] = ["REC", "PLAY", "ADD"]
+    for i in 0..3 { p.text(words[i], 20 + i.to_i64() * 16 + (if i == 2 { 3 } else { 0 }), 50, CREAM) }
+    p.disc(75, 30, 18, INK)
+    p.disc(75, 30, 17, 0xff17141c)
+    jack(mut p, 5, 42)
+    jack(mut p, 144, 30)
+}
+
+/// A rubber plate with ribs on a hinge. Under a foot it sinks.
+priv fn treadle(mut p: Picture, b: Button, down: bool, word: str, more: str) {
+    let y = b.y + (if down { 3 } else { 0 })
+    p.soft(b.x, b.y, b.w, b.h, INK)
+    p.soft(b.x + 1, y, b.w - 2, b.h - (if down { 4 } else { 5 }), 0xff2b2831)
+    p.box(b.x + 2, y, b.w - 4, 1, if down { STEEL0 } else { STEEL2 })
+    for i in ZERO..9 {
+        p.box(b.x + 4, y + 4 + i * 4, b.w - 8, 2, 0xff17141c)
+        p.box(b.x + 4, y + 3 + i * 4, b.w - 8, 1, if down { 0xff34303c } else { 0xff4a4554 })
+    }
+    p.box(b.x + 5, y + 39, b.w - 10, 15, INK)
+    p.box(b.x + 6, y + 40, b.w - 12, 13, if down { STEEL1 } else { STEEL2 })
+    p.centered(word, b.x + b.w / 2 + 1, y + (if more.is_empty() { 44 } else { 41 }), INK)
+    if !more.is_empty() { p.centered(more, b.x + b.w / 2 + 1, y + 47, STEEL0) }
+}
+
+/// The ring of lights goes round with the loop. Its colour is that of the lamp that is on.
+priv fn moving_looper(mut p: Picture, n: Node, step: i64) {
+    let r = n.reel
+    let color: u32 = if r.state == RECORDING { 0xffff5040 } else if r.state == LAYERING { ORANGE } else { GREEN }
+    lamp(mut p, 24, 45, r.state == RECORDING, 0xffff5040)
+    lamp(mut p, 42, 45, r.state == PLAYING || r.state == STOPPED && step % 30 < 15, GREEN)
+    lamp(mut p, 58, 45, r.state == LAYERING, ORANGE)
+    let now = (r.place * 16.0).to_i64()
+    for i in ZERO..16 {
+        let a = (i.to_f64() / 8.0 - 0.5) * std.f64.PI
+        let x = 75 + round(cos(a) * 14.0)
+        let y = 30 + round(sin(a) * 14.0)
+        let back = (now - i + 16) % 16
+        // While it records, the lights fill up, once in eight seconds.
+        let lit = if r.state == EMPTY { false } else if r.state == RECORDING { i <= (r.seconds * 2.0).to_i64() % 16 } else { back == 0 }
+        let trail = if n.hold { back == 15 || back == 14 } else { back == 1 || back == 2 }
+        p.box(x - 1, y - 1, 2, 2, if lit { color } else if trail && r.state >= PLAYING && r.state != STOPPED { 0xff6b5540 } else { 0xff322c38 })
+    }
+    // How many layers, and how long the loop is.
+    let count = if r.state == EMPTY { "-" } else { "${std.num.min(r.layers, 99)}" }
+    p.text(count, 76 - count.len().to_i64() * 4, 23, if r.undone { 0xff8a3a34 } else { RED }, 2)
+    if r.state != EMPTY { p.centered("${r.seconds.to_u64()}S", 76, 36, 0xff8a3a34) }
+    for b in n.buttons {
+        let down = if n.pressed is .Some(a) { a == b.action } else { false }
+        if b.action is .Stomp {
+            treadle(mut p, b, down, if r.state == RECORDING || r.state == LAYERING { "PLAY" } else if r.state == PLAYING { "ADD LAYER" } else if r.state == STOPPED { "PLAY" } else { "RECORD" }, "")
+            continue
+        }
+        if b.action is .Halt {
+            treadle(mut p, b, down, "STOP", "HOLD: CLEAR")
+            continue
+        }
+        let y = b.y + (if down { 1 } else { 0 })
+        let lit = if b.action is .Back { n.hold } else { r.undone }
+        p.soft(b.x - 1, b.y - 1, b.w + 2, b.h + 2, INK)
+        p.soft(b.x, y, b.w, b.h - (if down { 1 } else { 2 }), if lit { GOLD } else { STEEL2 })
+        p.box(b.x + 1, y, b.w - 2, 1, WHITE)
+        p.centered(if b.action is .Back { "REV" } else if r.undone { "REDO" } else { "UNDO" }, b.x + b.w / 2 + 1, y + 3, INK)
+    }
+}
+
+/// The colour of an arc round its white middle.
+priv const SPARK: u32 = 0xffb48cff
+
+/// An ellipse, two pixels thick like a copper tube. `front` draws only the half that is nearer.
+priv fn turn_of_tube(mut p: Picture, x: i64, y: i64, wide: f64, tall: f64, front: bool) {
+    for i in ZERO..96 {
+        let a = i.to_f64() * std.f64.PI / 48.0
+        if (sin(a) > 0.0) != front { continue }
+        let u = x + round(cos(a) * wide)
+        let v = y + round(sin(a) * tall)
+        p.dot(u, v + 1, 0xff7a3f1c)
+        p.dot(u, v, if i % 48 > 24 && i % 48 < 36 { 0xfff0a868 } else { COPPER })
+    }
+}
+
+/// The coil stands free on a wooden box with a brass front, beside a grounded rod for the sparks to hit. All round it,
+/// the desk shows.
+priv fn still_tesla(mut p: Picture, n: Node) {
+    let s = skin(TESLA)
+    let w = n.w
+    let h = n.h
+    // The top of the box, seen a little from above.
+    for y in ZERO..15 { p.box(7 - y / 2, 96 + y, w - 14 + y / 2 * 2, 1, INK) }
+    for y in ZERO..13 {
+        let in_by = 7 - y / 2
+        p.box(in_by + 1, 97 + y, w - in_by * 2 - 2, 1, 0xff6b3a22)
+        for x in in_by + 2..w - in_by - 2 { if grit(x >> 3, y + 700) > 0.66 { p.dot(x, 97 + y, 0xff8a5232) } }
+    }
+    p.box(8, 97, w - 16, 1, 0xff94603f)
+    // The front.
+    p.soft(0, 110, w, h - 110, INK)
+    p.soft(1, 111, w - 2, h - 112, s[2])
+    p.dither(2, 112, w - 4, h - 114, s[3], { i, j => 0.8 - i / 220.0 - j / 90.0 })
+    p.box(2, 111, w - 4, 1, s[4])
+    for i in ZERO..4 {
+        let x = 3 + (i % 2) * (w - 8)
+        let y = 113 + (i / 2) * (h - 118)
+        p.box(x, y, 2, 2, s[4])
+        p.dot(x + 1, y + 1, INK)
+    }
+    for k in n.knobs { p.centered(k.label, k.x + 1, k.y + 12, CREAM) }
+    p.text("ON", 80, 152, CREAM)
+    p.centered("MANTICORE TESLA", w / 2 + 1, 164, INK)
+    jack(mut p, 5, 153)
+    jack(mut p, 114, 153)
+    // The primary coil: a few turns of thick tube round the foot. Their back half is behind the tall coil.
+    for i in ZERO..3 { turn_of_tube(mut p, 48, 101, 17.0 + i.to_f64() * 5.0, 3.0 + i.to_f64() * 1.5, false) }
+    // The secondary coil: a tall tube with a thousand turns of thin wire.
+    p.box(37, 32, 23, 71, INK)
+    let light: [u32; 21] = [
+        0xff5b2a12, 0xff7a3f1c, 0xffa85c2c, 0xffc8743a, 0xffe08f50, 0xfff0a868, 0xffffd0a0, 0xfff0a868, 0xffe08f50, 0xffd07f44, 0xffc8743a
+        0xffc8743a, 0xffb9682f, 0xffb9682f, 0xffa85c2c, 0xffa85c2c, 0xff8f4a20, 0xff8f4a20, 0xff7a3f1c, 0xff5b2a12, 0xff5b2a12
+    ]
+    for x in 0..21 {
+        for y in ZERO..33 { p.dot(38 + x.to_i64(), 36 + y * 2, light[x]) }
+        for y in ZERO..33 { p.dot(38 + x.to_i64(), 37 + y * 2, light[if x < 2 { 0 } else { std.num.min(x + 9, 20) }]) }
+    }
+    for y in ZERO..2 {
+        p.box(37, 32 + y * 68, 23, 4, INK)
+        p.box(38, 33 + y * 68, 21, 2, 0xffd9d2bd)
+        p.box(41, 33 + y * 68, 6, 2, WHITE)
+    }
+    for i in ZERO..3 { turn_of_tube(mut p, 48, 101, 17.0 + i.to_f64() * 5.0, 3.0 + i.to_f64() * 1.5, true) }
+    // The neck, the ring on top, and the needle where most sparks leave.
+    p.box(44, 27, 9, 6, INK)
+    p.box(45, 27, 7, 5, STEEL1)
+    p.box(46, 27, 2, 5, STEEL3)
+    let shine: [u32; 15] = [STEEL2, STEEL3, WHITE, WHITE, STEEL3, STEEL3, STEEL2, STEEL2, STEEL2, STEEL1, STEEL1, STEEL1, STEEL0, STEEL0, STEEL1]
+    for y in ZERO - 8..9 {
+        let side = round(std.f64.sqrt((72 - y * y).to_f64()))
+        p.box(48 - 19 - side, 20 + y, 39 + side * 2, 1, INK)
+    }
+    for y in 0..15 {
+        let up = y.to_i64() - 7
+        let side = round(std.f64.sqrt((56 - up * up).to_f64()))
+        p.box(48 - 19 - side, 20 + up, 39 + side * 2, 1, shine[y])
+    }
+    p.box(30, 15, 9, 1, 0xffffffff)
+    p.box(47, 4, 3, 9, INK)
+    p.box(48, 3, 1, 10, STEEL3)
+    // The rod, its ball and its foot.
+    p.box(93, 46, 4, 58, INK)
+    p.box(94, 46, 2, 57, STEEL2)
+    p.box(94, 46, 1, 57, WHITE)
+    p.disc(95, 43, 5, INK)
+    p.disc(95, 43, 4, s[3])
+    p.disc(94, 42, 2, s[4])
+    p.dot(93, 41, WHITE)
+    p.soft(89, 102, 12, 5, INK)
+    p.box(90, 103, 10, 3, s[3])
+    p.box(90, 103, 10, 1, s[4])
+}
+
+/// A crooked way from one place to another, which looks different for each `seed`.
+priv fn bolt(mut p: Picture, x0: f64, y0: f64, x1: f64, y1: f64, seed: i64) {
+    let x = x0
+    let y = y0
+    let size = std.f64.hypot(x1 - x0, y1 - y0)
+    let parts = std.num.clamp((size / 5.0).to_i64(), 3, 9)
+    for i in ZERO + 1..parts + 1 {
+        let t = i.to_f64() / parts.to_f64()
+        let loose = if i == parts { 0.0 } else { size * 0.3 }
+        let to_x = x0 + (x1 - x0) * t + (grit(seed, i) - 0.5) * loose
+        let to_y = y0 + (y1 - y0) * t + (grit(seed, i + 50) - 0.5) * loose
+        p.stroke(x, y + 1.0, to_x, to_y + 1.0, SPARK)
+        p.stroke(x, y, to_x, to_y, WHITE)
+        // Some of them split.
+        if size > 20.0 && i < parts && grit(seed, i + 90) > 0.7 {
+            let far_x = to_x + (x1 - x0) * 0.25 + (grit(seed, i + 120) - 0.5) * 14.0
+            p.stroke(to_x, to_y, far_x, to_y + (y1 - y0) * 0.25 + (grit(seed, i + 150) - 0.5) * 14.0, SPARK)
+        }
+        x = to_x
+        y = to_y
+    }
+}
+
+/// How strong the sparks of a Tesla coil are, from 0 to 1.
+pub fn spark_force(n: Node) -> f64 { if n.kind != TESLA || !n.on { 0.0 } else if n.pressed is .Some(.Touch) { 1.0 } else { n.level } }
+
+/// The light of the sparks on everything that lies round the coil.
+pub fn draw_light(mut p: Picture, n: Node) {
+    let force = spark_force(n)
+    p.dither(n.x - 22, n.y - 50, 140, 140, 0xff6a4f9c, { i, j => force * (0.7 - std.f64.hypot(i - 70.0, j - 70.0) / 95.0) })
+}
+
+/// The louder it is, the longer are the sparks. Loud enough, they reach the rod.
+priv fn moving_tesla(mut p: Picture, n: Node, step: i64) {
+    let force = spark_force(n)
+    let fire = n.on && n.pressed is .Some(.Touch)
+    if force > 0.03 {
+        // Each spark stays for two frames.
+        let seed = (step >> 1) * 13
+        if force > 0.45 { bolt(mut p, 74.0, 21.0, 92.0, 40.0, seed) }
+        if fire {
+            bolt(mut p, 72.0, 26.0, 94.0, 56.0 + grit(seed, 3) * 30.0, seed + 1)
+            bolt(mut p, 23.0, 26.0, 22.0 + grit(seed, 4) * 10.0, 97.0, seed + 2)
+        }
+        for i in ZERO..2 + (force * 4.0).to_i64() {
+            // The first one leaves from the needle, the others from anywhere on the ring.
+            let angle = if i == 0 { 0.0 - std.f64.PI * (0.3 + grit(seed, 7) * 0.4) } else { 0.15 - grit(seed + i, 7) * (std.f64.PI + 0.3) }
+            let long = (8.0 + grit(seed + i, 8) * 34.0) * force
+            let x = if i == 0 { 48.0 } else { 48.0 + cos(angle) * 27.0 }
+            let y = if i == 0 { 3.0 } else { 20.0 + sin(angle) * 8.0 }
+            bolt(mut p, x, y, x + cos(angle) * long, y + sin(angle) * long, seed + i * 3 + 5)
+        }
+    }
+    for b in n.buttons {
+        let down = if n.pressed is .Some(a) { a == b.action } else { false }
+        if b.action is .Switch {
+            p.box(b.x, b.y, b.w, b.h, INK)
+            p.box(if n.on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 8, if n.on { RED } else { STEEL2 })
+            p.box(if n.on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 1, WHITE)
+            continue
+        }
+        let y = b.y + (if down { 1 } else { 0 })
+        let red = b.action is .Touch
+        p.soft(b.x - 1, b.y - 1, b.w + 2, b.h + 2, INK)
+        p.soft(b.x, y, b.w, b.h - (if down { 1 } else { 2 }), if red { RED } else if n.hold { SPARK } else { STEEL2 })
+        p.box(b.x + 1, y, b.w - 2, 1, WHITE)
+        p.centered(if red { "FIRE" } else if n.hold { "MUSIC" } else { "SELF" }, b.x + b.w / 2 + 1, y + (b.h - 6) / 2, if red { WHITE } else { INK })
+    }
+}
+
+priv const COPPER: u32 = 0xffc8743a
+priv const MASKING: u32 = 0xffe3d3a0
+
+/// A strip of masking tape with something written on it by hand.
+priv fn strip(mut p: Picture, words: str, x: i64, y: i64, w: i64) {
+    p.box(x, y, w, 8, MASKING)
+    p.box(x, y + 7, w, 1, 0xffb8a673)
+    // Torn ends.
+    for j in ZERO..8 { if grit(x + j, y) > 0.5 { p.dot(x, y + j, skin(DRONE)[2]) } else { p.dot(x + w - 1, y + j, skin(DRONE)[2]) } }
+    p.centered(words, x + w / 2 + 1, y + 2, INK)
+}
+
+/// A bare aluminium box with holes from a hand drill, masking tape for labels, and a sticker.
+priv fn still_drone(mut p: Picture, n: Node) {
+    let s = skin(DRONE)
+    let w = n.w
+    let h = n.h
+    p.soft(0, 0, w, h, INK)
+    p.soft(1, 1, w - 2, h - 2, s[2])
+    for y in ZERO..h - 4 { for x in 2..w - 2 { if grit(x >> 3, y) > 0.72 { p.dot(x, y + 2, s[3]) } else if grit(x >> 2, y + 300) > 0.84 { p.dot(x, y + 2, s[1]) } } }
+    // Scratches from the last concerts.
+    for i in ZERO..9 {
+        let x = 10.0 + grit(i, 61) * 130.0
+        let y = 8.0 + grit(i, 62) * 105.0
+        p.stroke(x, y, x + 6.0 + grit(i, 63) * 14.0, y + 5.0 - grit(i, 64) * 10.0, if i % 2 == 0 { s[4] } else { s[1] })
+    }
+    p.box(2, 1, w - 4, 1, WHITE)
+    p.box(1, 2, 1, h - 4, s[4])
+    p.box(w - 2, 2, 1, h - 4, s[0])
+    p.box(2, h - 2, w - 4, 1, s[0])
+    // Screws, and one that got lost.
+    for i in ZERO..4 {
+        let x = 3 + (i % 2) * (w - 9)
+        let y = 3 + (i / 2) * (h - 9)
+        p.box(x, y, 3, 3, INK)
+        if i != 2 {
+            p.box(x, y, 3, 3, s[4])
+            p.stroke(x.to_f64(), y.to_f64(), (x + 2).to_f64(), (y + 2).to_f64(), STEEL0)
+        }
+    }
+    strip(mut p, "40106 DRONE", 14, 6, 50)
+    strip(mut p, "DO NOT TOUCH", 92, 5, 54)
+    for i in 0..6 {
+        let x = drone_x(i)
+        p.disc(x, 27, 7, s[1])
+        p.text("${i + 1}", x + 8, 33, INK)
+    }
+    p.box(6, 85 - 4, w - 12, 1, s[1])
+    for i in 6..13 {
+        let k: view Knob = n.knobs[i]
+        p.disc(k.x, k.y, 7, s[1])
+        strip(mut p, k.label, k.x - 10, 82, 21)
+    }
+    // The copper plate: a piece of circuit board, glued on.
+    p.soft(8, 93, 70, 23, INK)
+    p.soft(9, 94, 68, 21, 0xff8f4a20)
+    // A skull made of black tape, and the word on the power switch.
+    p.soft(90, 97, 16, 14, INK)
+    p.box(93, 100, 4, 4, s[3])
+    p.box(99, 100, 4, 4, s[3])
+    p.box(97, 105, 2, 2, s[3])
+    for i in ZERO..4 { p.box(92 + i * 3 + 1, 109, 1, 4, INK) }
+    p.box(92, 111, 12, 3, INK)
+    for i in ZERO..3 { p.box(94 + i * 3, 111, 1, 2, s[3]) }
+    p.text("9V", 122, 103, INK)
+    p.text("OUT", 3, 57, INK)
+    jack(mut p, 5, 48)
+}
+
+priv fn moving_drone(mut p: Picture, n: Node, step: i64) {
+    for b in n.buttons {
+        match b.action {
+            .Voice(i) => {
+                let on = n.held[i]
+                let x = b.x + 5
+                // A light that shivers with the pitch, and a bat switch.
+                let hz = drone_pitch(n.knobs[i].value)
+                lamp(mut p, x, 42, on && n.on && (hz > 60.0 || step % 4 < 3), RED)
+                p.disc(x, 53, 4, INK)
+                p.disc(x, 53, 3, STEEL1)
+                if on {
+                    p.box(x - 1, 47, 3, 6, STEEL3)
+                    p.box(x - 1, 47, 1, 6, WHITE)
+                } else {
+                    p.box(x - 1, 53, 3, 6, STEEL3)
+                    p.box(x - 1, 58, 3, 1, WHITE)
+                }
+            }
+            .Touch => {
+                let held = n.pressed is .Some(.Touch)
+                p.box(b.x, b.y, b.w, b.h, COPPER)
+                p.dither(b.x, b.y, b.w, b.h, 0xfff0a868, { i, j => 0.7 - (i + j * 2.0) / 90.0 })
+                for i in ZERO..5 { p.box(b.x + 7 + i * 13, b.y, 1, b.h, 0xff8f4a20) }
+                p.text("TOUCH", b.x + 24, b.y + 7, if held && step % 4 < 2 { WHITE } else { 0xff5b2a12 })
+                if held { for k in ZERO..9 { p.dot(b.x + (grit(k, step) * 65.0).to_i64(), b.y + (grit(k + 20, step) * 18.0).to_i64(), WHITE) } }
+            }
+            _ => {
+                p.box(b.x, b.y, b.w, b.h, INK)
+                p.box(if n.on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 8, if n.on { RED } else { STEEL2 })
+                p.box(if n.on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 1, WHITE)
+            }
+        }
+    }
+}
+
+/// Black steel with bone letters and a red display.
+priv fn still_delay(mut p: Picture, n: Node) {
+    let s = skin(DELAY)
+    let w = n.w
+    let h = n.h
+    p.soft(0, 0, w, h, INK)
+    p.soft(1, 1, w - 2, h - 2, s[2])
+    p.dither(2, 2, w - 4, 50, s[3], { i, j => 0.6 - j / 60.0 - i / 260.0 })
+    p.dither(2, 50, w - 4, h - 52, s[1], { _, j => 0.2 + j / 60.0 })
+    p.box(2, 1, w - 4, 1, s[4])
+    p.box(1, 2, 1, h - 4, s[3])
+    for i in ZERO..4 {
+        p.box(3 + (i % 2) * (w - 8), 3 + (i / 2) * (h - 8), 2, 2, STEEL3)
+        p.dot(4 + (i % 2) * (w - 8), 4 + (i / 2) * (h - 8), INK)
+    }
+    p.text("DIGITAL DELAY", 23, 5, s[4])
+    p.soft(12, 13, 72, 27, INK)
+    p.box(13, 39, 70, 1, s[3])
+    p.box(14, 15, 68, 23, 0xff24090e)
+    for k in n.knobs { p.centered(k.label, k.x + 1, 61, s[4]) }
+    p.box(6, 68, w - 12, 1, s[0])
+    p.text("ON", 73, 87, s[4])
+    p.text("MANTICORE", 10, 89, RED)
+    jack(mut p, 5, 27)
+    jack(mut p, 90, 27)
+}
+
+priv fn moving_delay(mut p: Picture, n: Node, step: i64) {
+    let ms = delay_time(n.knobs[0].value)
+    let number = "${round(ms)}"
+    let dark: u32 = 0xff4a1218
+    p.text("8888", 17, 17, 0xff30101a, 2)
+    p.text(number, 49 - number.len().to_i64() * 8, 17, if n.on { 0xffff5a46 } else { dark }, 2)
+    p.text("MS", 17, 31, if n.on { RED } else { dark })
+    p.text("HOLD", 29, 31, if n.hold { GOLD } else { 0xff30101a })
+    // The repeats, each as much smaller as the knob says. The one that sounds is bright.
+    let place = (step.to_f64() * 1000.0 / 30.0 / ms).to_i64() % 7
+    let tall = 19.0
+    for i in ZERO..7 {
+        let size = std.num.max(1, round(tall))
+        let bright = n.on && n.level > 0.0 && i == place
+        p.box(52 + i * 4, 36 - size, 3, size, if bright { GOLD } else if n.on { RED } else { dark })
+        tall = tall * (if n.hold { 1.0 } else { n.knobs[1].value * 0.95 })
+    }
+    for b in n.buttons {
+        let down = if n.pressed is .Some(a) { a == b.action } else { false }
+        if b.action is .Switch {
+            p.box(b.x, b.y, b.w, b.h, INK)
+            p.box(if n.on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 8, if n.on { RED } else { STEEL2 })
+            p.box(if n.on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 1, WHITE)
+            continue
+        }
+        let lit = b.action is .Hold && n.hold
+        let y = b.y + (if down { 1 } else { 0 })
+        p.soft(b.x - 1, b.y - 1, b.w + 2, b.h + 2, INK)
+        p.soft(b.x, y, b.w, b.h - (if down { 1 } else { 2 }), if lit { GOLD } else { STEEL2 })
+        p.box(b.x + 1, y, b.w - 2, 1, WHITE)
+        p.centered(if b.action is .Tap { "TAP" } else { "HOLD" }, b.x + b.w / 2, y + 4, INK)
+    }
+}
+
+/// The display of a NEO, and the letters in it.
+priv const LCD: u32 = 0xffa9c24e
+priv const LCD_DIM: u32 = 0xff93ad40
+priv const LCD_INK: u32 = 0xff1f2b12
+/// Where the display is in the box, and where its first line of formula starts.
+pub const LCD_X: i64 = 6
+pub const LCD_Y: i64 = 63
+pub const LCD_W: i64 = 156
+pub const LCD_H: i64 = 48
+/// Letters in a line of the display, and its lines.
+pub const COLUMNS: u64 = 25
+pub const LINES: u64 = 4
+
+/// The colours of the rainbow, from 0 to 1, as the NEO's `Wheel` makes them.
+priv fn wheel(x: f64, bright: f64) -> u32 {
+    let a = std.f64.fract(x) * 3.0
+    let part = std.f64.fract(a)
+    let up = (part * bright * 255.0).to_u32()
+    let down = ((1.0 - part) * bright * 255.0).to_u32()
+    if a < 1.0 { 0xff000000 | (down << 16) | (up << 8) } else if a < 2.0 { 0xff000000 | (down << 8) | up } else { 0xff000000 | (down) | (up << 16) }
+}
+
+/// A line of copper with its bends.
+priv fn trace(mut p: Picture, places: [(i64, i64)], color: u32) {
+    for i in 1..places.len() { p.stroke(places[i - 1].0.to_f64(), places[i - 1].1.to_f64(), places[i].0.to_f64(), places[i].1.to_f64(), color) }
+}
+
+/// A board with the shape and the size of a cassette: wine red, with gold copper.
+priv fn still_neo(mut p: Picture, n: Node) {
+    let s = skin(NEO)
+    let gold = s[4]
+    let copper: u32 = 0xffa87420
+    let w = n.w
+    let h = n.h
+    p.soft(0, 0, w, h, INK)
+    p.soft(1, 1, w - 2, h - 2, gold)
+    p.soft(3, 3, w - 6, h - 6, s[1])
+    p.dither(4, 4, w - 8, h - 8, s[2], { i, j => 0.75 - (i + j) / 260.0 })
+    // Copper from the chip to everything else.
+    trace(mut p, [(78, 38), (70, 32), (52, 32), (46, 28)], copper)
+    trace(mut p, [(78, 42), (66, 42), (58, 36), (49, 36)], copper)
+    trace(mut p, [(78, 46), (64, 46), (58, 52), (48, 52)], copper)
+    trace(mut p, [(91, 38), (98, 32), (116, 32), (122, 28)], copper)
+    trace(mut p, [(91, 42), (102, 42), (110, 36), (119, 36)], copper)
+    trace(mut p, [(91, 46), (104, 46), (110, 52), (120, 52)], copper)
+    trace(mut p, [(84, 32), (84, 27)], copper)
+    trace(mut p, [(148, 45), (156, 45)], copper)
+    trace(mut p, [(12, 32), (12, 50), (18, 56), (18, 62)], copper)
+    trace(mut p, [(16, 114), (26, 114), (32, 125), (44, 125)], copper)
+    trace(mut p, [(152, 114), (144, 114), (140, 125), (136, 125)], copper)
+    // The light window: a trapezoid like the edge of a cassette.
+    for j in ZERO..22 { p.box(26 + j / 3, 3 + j, 116 - j / 3 * 2, 1, if j == 21 { copper } else { CREAM }) }
+    p.dither(34, 3, 100, 20, PAPER, { _, j => j / 26.0 })
+    p.centered("8BIT MIXTAPE NEO", 85, 6, s[2])
+    for i in ZERO..8 { p.soft(34 + i * 13, 13, 9, 9, STEEL1) }
+    for i in ZERO..2 {
+        let x = 8 + i * 146
+        p.disc(x + 3, 8, 4, gold)
+        p.disc(x + 3, 8, 2, INK)
+        // The reels, in square dots.
+        let c = if i == 0 { 34.0 } else { 134.0 }
+        for k in ZERO..28 {
+            let a = k.to_f64() * std.f64.PI / 14.0
+            p.box(round(c + cos(a) * 13.0), round(45.0 + sin(a) * 13.0), 2, 2, gold)
+        }
+    }
+    p.text("SPEED", 7, 25, gold)
+    p.text("P", 150, 33, gold)
+    p.text("OUT", 150, 53, gold)
+    // The chip.
+    for i in ZERO..4 {
+        p.box(75, 35 + i * 4, 3, 2, STEEL3)
+        p.box(91, 35 + i * 4, 3, 2, STEEL3)
+    }
+    p.box(78, 33, 13, 19, INK)
+    p.box(79, 34, 11, 1, STEEL0)
+    p.dot(80, 36, STEEL2)
+    p.text("T", 83, 38, STEEL1)
+    p.text("85", 81, 44, STEEL1)
+    p.centered("BERI BERI COOL", 85, 55, copper)
+    // The display.
+    p.soft(LCD_X - 2, LCD_Y - 2, LCD_W + 4, LCD_H + 4, INK)
+    p.box(LCD_X - 1, LCD_Y - 1, LCD_W + 2, 1, STEEL0)
+    p.box(LCD_X, LCD_Y, LCD_W, LCD_H, LCD)
+    for i in ZERO..2 { p.soft(5 + i * 143, 117, 16, 16, STEEL2) }
+    p.text("NEXT", 23, 129, gold)
+    p.text("LED", 135, 129, gold)
+    p.text("VOL", 103, 129, gold)
+    p.text("BIT", 71, 122, gold)
+    p.text("ON", 110, 122, gold)
+    jack(mut p, 161, 45)
+}
+
+/// The slot of a fader, with marks beside it.
+priv fn slot(mut p: Picture, x: i64, y: i64) {
+    p.box(x - 1, y - 2, 3, 38, INK)
+    p.box(x + 2, y - 2, 1, 38, STEEL0)
+    for i in ZERO..8 { p.box(x + 4, y + i * 5, if i == 2 { 4 } else { 2 }, 1, STEEL1) }
+}
+
+priv fn still_line(mut p: Picture, n: Node) {
+    let w = n.w
+    let h = n.h
+    p.soft(0, 0, w, h, INK)
+    p.soft(1, 1, w - 2, h - 2, STEEL1)
+    p.dither(2, 2, w - 4, 30, STEEL2, { _, j => 0.8 - j / 34.0 })
+    p.dither(2, 30, w - 4, h - 32, STEEL0, { _, j => j / 50.0 })
+    p.box(2, 1, w - 4, 1, WHITE)
+    p.box(1, 2, 1, h - 5, STEEL3)
+    p.box(4, 5, w - 8, 11, INK)
+    p.centered(n.title, 30, 8, GOLD)
+    p.text("GAIN", 9, 50, WHITE)
+    p.text("ON", 35, 53, WHITE)
+    jack(mut p, w - 6, 30)
+}
+
+priv fn still_amp(mut p: Picture, n: Node) {
+    let w = n.w
+    let h = n.h
+    p.soft(0, 0, w, h, INK)
+    p.soft(1, 1, w - 2, h - 2, 0xff5b3328)
+    p.dither(2, 2, w - 4, h - 4, 0xff3f221e, { _, j => 0.3 + j / 200.0 })
+    for y in 1..h / 3 - 1 { for x in 2..w - 3 { if grit(x >> 3, y) > 0.7 { p.dot(x, y * 3, 0xff7a4936) } } }
+    p.box(2, 1, w - 4, 1, 0xff94603f)
+    p.box(1, 2, 1, h - 4, 0xff94603f)
+    for i in ZERO..4 {
+        let x = if i % 2 == 0 { 1 } else { w - 6 }
+        let y = if i < 2 { 1 } else { h - 6 }
+        p.box(x, y, 5, 5, INK)
+        p.box(x + 1, y + 1, 3, 3, STEEL1)
+        p.dot(x + 1, y + 1, WHITE)
+    }
+    p.box(6, 7, w - 12, 72, INK)
+    // Woven cloth over a round speaker.
+    for y in ZERO + 9..45 { for x in 8..w - 8 { p.dot(x, y, if (x + y) % 4 == 0 { SHADE } else if (x - y + 400) % 4 == 0 { TAPE2 } else { 0xff8d7353 }) } }
+    p.dither(8, 9, w - 16, 36, INK, { i, j =>
+        let d = std.f64.hypot(i - 49.0, j - 18.0)
+        if d < 17.0 { 0.5 - std.f64.abs(d - 9.0) / 40.0 } else { 0.12 }
+    })
+    p.box(37, 11, 43, 9, INK)
+    p.box(38, 12, 41, 7, GOLD)
+    p.text("MANTICORE", 41, 13, INK)
+    p.box(6, 81, w - 12, 18, STEEL0)
+    p.box(6, 81, w - 12, 1, STEEL2)
+    p.text("WIDTH", 9, 88, WHITE)
+    p.text("MASTER", 46, 88, WHITE)
+    jack(mut p, 105, 92)
+    jack(mut p, 105, 68)
+    // The meter's face.
+    p.box(16, 48, 84, 28, STEEL0)
+    p.box(17, 49, 82, 26, GOLD)
+    p.dither(17, 49, 82, 26, CREAM, { i, j => 1.1 - std.f64.hypot(i - 41.0, j - 20.0) / 34.0 })
+    p.dither_even(17, 49, 82, 6, ORANGE, 0.25)
+    for i in ZERO..11 {
+        let a = (i.to_f64() * 12.0 - 150.0) * std.f64.PI / 180.0
+        p.box(round(58.0 + cos(a) * 34.0), round(88.0 + sin(a) * 34.0), 1, if i % 2 == 1 { 2 } else { 3 }, if i > 7 { RED } else { SHADE })
+    }
+    p.text("VU", 54, 62, TAPE2)
+}
+
+// ---- the moving parts ----
+
+priv fn reel(mut p: Picture, x: i64, y: i64, pack: i64, angle: f64) {
+    if pack > 6 { p.disc(x, y, pack, TAPE0) }
+    p.disc(x, y, 6, STEEL3)
+    p.disc(x, y, 5, WHITE)
+    p.disc(x, y, 3, INK)
+    // Six teeth. They move in small steps, like the frames of a film.
+    let a = round(angle * 24.0 / std.f64.PI).to_f64() * std.f64.PI / 24.0
+    let cx = x.to_f64()
+    let cy = y.to_f64()
+    for i in ZERO..6 {
+        let t = a + i.to_f64() * std.f64.PI / 3.0
+        p.dot(round(cx + cos(t) * 3.0), round(cy + sin(t) * 3.0), WHITE)
+    }
+    p.dot(round(cx + cos(a) * 5.0), round(cy + sin(a) * 5.0), RED)
+}
+
+/// Draws what changes in a box. `step` counts the frames of the animation, 30 each second.
+pub fn draw_moving(mut p: Picture, n: Node, step: i64) {
+    let id = n.kind
+    let dx = p.dx
+    let dy = p.dy
+    p.move_to(dx + n.x, dy + n.y)
+    match n.model {
+        .Walkman => moving_walkman(mut p, n, id, step)
+        .Pedal => {
+            lamp(mut p, 30, 4, n.on, if id == WARM { RED } else if id == ECHO { GREEN } else { 0xffb9b0ff })
+            if n.on && n.level > 0.0 {
+                if id == WARM {
+                    for k in ZERO..1 + (n.level * 7.0).to_i64() { p.dot(13 + (grit(k, step >> 2) * 36.0).to_i64(), 40 + (grit(k + 9, step >> 2) * 9.0).to_i64(), if k % 2 == 1 { GOLD } else { ORANGE }) }
+                } else if id == ECHO {
+                    let k = (step / 5) % 8
+                    if k < 6 { p.box(14 + k * 6, 48, 3, 2, GOLD) }
+                } else {
+                    for k in ZERO..5 { if grit(k, step >> 3) > 0.5 { p.dot(13 + (grit(k, 5) * 36.0).to_i64(), 39 + (grit(k, 6) * 9.0).to_i64(), WHITE) } }
+                }
+            }
+            let down: i64 = if n.pressed is .Some(_) { 1 } else { 0 }
+            p.disc(31, 80, 8, INK)
+            p.disc(31, 79, 7, STEEL1)
+            p.disc(31, 78 + down, 5, STEEL2)
+            p.disc(31, 78 + down, 3, STEEL3)
+            p.box(29, 75 + down, 3, 1, WHITE)
+        }
+        .Line => {
+            p.box(5, 18, 34, 5, INK)
+            for i in ZERO..8 {
+                let lit = i.to_f64() < n.level * 8.0
+                p.box(6 + i * 4, 19, 3, 3, if !lit { SHADE } else if i > 6 { RED } else if i > 4 { GOLD } else { GREEN })
+            }
+            p.box(30, 40, 16, 10, INK)
+            p.box(if n.on { 38 } else { 31 }, 41, 7, 8, if n.on { RED } else { STEEL2 })
+            p.box(if n.on { 38 } else { 31 }, 41, 7, 1, WHITE)
+        }
+        .Amp => {
+            p.clip(17, 49, 82, 26)
+            let a = (n.needle * 120.0 - 150.0) * std.f64.PI / 180.0
+            p.stroke(58.0 + cos(a) * 14.0, 88.0 + sin(a) * 14.0, 58.0 + cos(a) * 36.0, 88.0 + sin(a) * 36.0, RED)
+            p.unclip()
+            p.disc(57, 75, 3, INK)
+        }
+        .Keys => {}
+        .Neo => moving_neo(mut p, n)
+        .Delay => moving_delay(mut p, n, step)
+        .Drone => moving_drone(mut p, n, step)
+        .Benjolin => moving_benjolin(mut p, n)
+        .Fog => moving_fog(mut p, n, step)
+        .Tesla => moving_tesla(mut p, n, step)
+        .Looper => moving_looper(mut p, n, step)
+        .Mixer => {
+            for i in 0..4 {
+                let b = n.buttons[i]
+                p.soft(b.x, b.y, b.w, b.h, INK)
+                p.soft(b.x + 1, b.y + 1, b.w - 2, b.h - 2, if n.mute[i] { RED } else { STEEL1 })
+                p.text("M", b.x + 6, b.y + 2, if n.mute[i] { WHITE } else { INK })
+                meter(mut p, channel_x(i) - 8, 57, n.parts[i])
+            }
+            meter(mut p, 111, 57, n.level)
+        }
+    }
+    for k in n.knobs { if k.travel == 0 { needle(mut p, k) } else { handle(mut p, k, k.label == "MASTER") } }
+    p.move_to(dx, dy)
+}
+
+priv fn moving_neo(mut p: Picture, n: Node) {
+    for i in 0..8 {
+        let x = 35 + i.to_i64() * 13
+        let v = n.board.lights[i]
+        p.box(x, 14, 7, 7, WHITE)
+        p.disc(x + 3, 17, 2, PAPER)
+        if v <= 0.0 { continue }
+        let color = wheel(n.board.hue + (if n.board.show == 0 { v * 0.8 } else { 0.0 }), 1.0)
+        p.dither(x - 3, 11, 13, 13, color, { a, b => v * 1.1 - std.f64.hypot(a - 6.0, b - 6.0) / 9.0 })
+        p.box(x + 1, 15, 5, 5, wheel(n.board.hue + (if n.board.show == 0 { v * 0.8 } else { 0.0 }), 0.35 + v * 0.65))
+        if v > 0.5 { p.box(x + 2, 16, 3, 3, WHITE) }
+    }
+    for b in n.buttons {
+        let down: i64 = if n.pressed is .Some(a) { if a == b.action { 1 } else { 0 } } else { 0 }
+        match b.action {
+            .Next | .Lights => {
+                let next = b.action is .Next
+                p.disc(b.x + 5, b.y + 6, 5, INK)
+                p.disc(b.x + 5, b.y + 5 + down, 4, if next { RED } else { 0xff4aa3c0 })
+                if down == 0 { p.box(b.x + 3, b.y + 2, 3, 1, WHITE) }
+            }
+            .Bits => {
+                p.soft(b.x, b.y, b.w, b.h, INK)
+                let x = if n.board.one_bit { b.x + 1 } else { b.x + 12 }
+                p.box(x, b.y + 1, 11, 8, STEEL3)
+                p.box(x, b.y + 1, 11, 1, WHITE)
+                p.text("1", b.x + 5, b.y + 3, if n.board.one_bit { INK } else { STEEL1 })
+                p.text("8", b.x + 16, b.y + 3, if n.board.one_bit { STEEL1 } else { INK })
+            }
+            _ => {
+                p.box(b.x, b.y, b.w, b.h, INK)
+                p.box(if n.on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 8, if n.on { RED } else { STEEL2 })
+                p.box(if n.on { b.x + 8 } else { b.x + 1 }, b.y + 1, 7, 1, WHITE)
+            }
+        }
+    }
+}
+
+/// The first line of the formula that the display shows, so that the caret is always in sight.
+pub fn first_line(caret: u64) -> u64 { if caret / COLUMNS < LINES { 0 } else { caret / COLUMNS + 1 - LINES } }
+
+/// The display of a NEO. `caret` is where the player writes, if they do, and `wave` is what comes out next.
+pub fn draw_display(mut p: Picture, n: Node, caret: Option<u64>, wave: [f64], step: i64) {
+    let dx = p.dx
+    let dy = p.dy
+    p.move_to(dx + n.x + LCD_X, dy + n.y + LCD_Y)
+    p.clip(0, 0, LCD_W, LCD_H)
+    let b: view Board = n.board
+    p.box(0, 0, LCD_W, 1, LCD_DIM)
+    p.box(0, 10, LCD_W, 1, LCD_DIM)
+    p.text("${b.which + 1}/${b.formulas.len()}", 3, 3, LCD_INK)
+    if !b.why.is_empty() {
+        p.box(20, 1, LCD_W - 21, 9, LCD_INK)
+        p.text(b.why, 23, 3, LCD)
+    } else {
+        p.text(if caret is .Some(_) { "WRITING" } else if n.on { "PLAYING" } else { "OFF" }, 23, 3, LCD_INK)
+        for i in 0..wave.len() { p.box(LCD_W - 2 - wave.len().to_i64() + i.to_i64(), 8 - round(wave[i] * 6.0), 1, 1, LCD_INK) }
+    }
+    let text: view str = b.formulas[b.which]
+    let first = if caret is .Some(c) { first_line(c) } else { 0 }
+    for i in first * COLUMNS..std.num.min(text.len(), (first + LINES) * COLUMNS) {
+        let x = 3 + (i % COLUMNS).to_i64() * 6
+        let y = 12 + (i / COLUMNS - first).to_i64() * 9
+        let wrong = !b.why.is_empty() && i == b.at
+        if wrong { p.box(x - 1, y - 1, 7, 9, LCD_INK) }
+        p.sign(text[i..i + 1], x, y, if wrong { LCD } else { LCD_INK })
+    }
+    if text.len() > (first + LINES) * COLUMNS { p.box(LCD_W - 4, LCD_H - 3, 3, 2, LCD_INK) }
+    if caret is .Some(c) && step % 30 < 18 { p.box(2 + (c % COLUMNS).to_i64() * 6, 11 + (c / COLUMNS - first).to_i64() * 9, 1, 9, LCD_INK) }
+    p.unclip()
+    p.move_to(dx, dy)
+}
+
+/// Eight lights on top of each other.
+priv fn meter(mut p: Picture, x: i64, y: i64, level: f64) {
+    p.box(x - 1, y - 2, 4, 38, INK)
+    for i in ZERO..8 {
+        let lit = i.to_f64() < level * 8.0
+        p.box(x, y + 31 - i * 4 + (if i == 0 { 1 } else { 0 }), 2, 3, if !lit { SHADE } else if i > 6 { RED } else if i > 4 { GOLD } else { GREEN })
+    }
+}
+
+/// How far down a fader's handle is.
+pub fn fader_y(k: Knob) -> i64 { k.y + round((1.0 - (k.value - k.min) / (k.max - k.min)) * k.travel.to_f64()) }
+
+priv fn handle(mut p: Picture, k: Knob, main: bool) {
+    let y = fader_y(k)
+    p.box(k.x - 4, y - 2, 10, 7, INK)
+    p.box(k.x - 4, y - 3, 9, 7, INK)
+    p.box(k.x - 3, y - 2, 7, 5, if main { RED } else { STEEL3 })
+    p.box(k.x - 3, y - 2, 7, 1, WHITE)
+    p.box(k.x - 3, y, 7, 1, INK)
+}
+
+pub fn draw_piano(mut p: Picture, n: Node, keys: [PianoKey]) {
+    for k in keys {
+        let x = n.x + k.x
+        let y = n.y + 35
+        let down = n.held[k.note.to_u64()]
+        if k.black {
+            p.box(x - 1, y, k.w + 2, k.h + 1, INK)
+            p.box(x, y, k.w, if down { k.h } else { k.h - 3 }, if down { STEEL0 } else { SHADE })
+            if !down { p.box(x + 1, y, 1, k.h - 5, STEEL0) }
+        } else {
+            p.box(x, y, k.w, k.h, if down { GOLD } else { CREAM })
+            if !down {
+                p.box(x, y + k.h - 3, k.w, 3, TAN)
+                p.box(x + k.w - 1, y, 1, k.h - 3, PAPER)
+            }
+            p.text(k.letter, x + 2, y + k.h - 10, if down { TAPE1 } else { TAN })
+        }
+    }
+}
+
+/// The length of a loop in seconds, with one digit after the point.
+pub fn seconds(frames: u64) -> str {
+    let n = (frames + 2205) / 4410
+    "${n / 10}.${n % 10}"
+}
+
+priv fn moving_walkman(mut p: Picture, n: Node, id: u64, step: i64) {
+    let s = skin(id)
+    let sport = id == TAPE_B
+    p.clip(11, 19, 64, 40)
+    p.box(11, 19, 64, 40, INK)
+    // The cassette leaves and a new one comes back.
+    let y = 20 + round(sin(n.lid * std.f64.PI) * 44.0)
+    if y > 20 {
+        p.dither_even(11, 19, 64, 40, STEEL0, 0.2)
+        for i in ZERO..2 {
+            p.disc(27 + i * 32, 39, 3, STEEL1)
+            p.disc(27 + i * 32, 39, 1, STEEL3)
+        }
+    }
+    p.soft(12, y, 62, 38, PAPER)
+    p.soft(12, y, 61, 37, CREAM)
+    p.box(14, y + 2, 58, 29, LABELS[n.tape % 5])
+    p.box(14, y + 4, 58, 1, WHITE)
+    p.box(16, y + 6, 54, 7, WHITE)
+    let long = "${seconds(n.frames)} S"
+    let name = if n.sound.is_empty() { if sport { "LOOP B" } else { "LOOP A" } } else { n.sound }
+    p.text(name[0..std.num.min(name.len(), 12 - std.num.min(long.len(), 11))], 18, y + 7, SHADE)
+    p.text(long, 70 - text_width(long), y + 7, SHADE)
+    p.soft(20, y + 14, 46, 15, INK)
+    p.box(21, y + 15, 44, 13, TAPE0)
+    reel(mut p, 27, y + 21, 9, n.spin)
+    reel(mut p, 59, y + 21, 6, n.spin * 1.25)
+    // The loop itself: a short ribbon round two rollers.
+    let run = std.f64.floor(n.spin * 5.0).to_i64()
+    for i in ZERO..22 {
+        p.dot(32 + i, y + 16, if (((i - run) % 6) + 6) % 6 < 2 { TAN } else { TAPE2 })
+        p.dot(32 + i, y + 26, if (((i + run) % 6) + 6) % 6 < 2 { TAN } else { TAPE2 })
+    }
+    // Where the splice is.
+    p.box(35 + round(std.f64.fract(std.f64.fract(n.spin / 14.0) + 1.0) * 16.0), y + 20, 2, 3, GOLD)
+    p.soft(24, y + 31, 38, 7, PAPER)
+    for i in ZERO..3 { p.box(28 + i * 14, y + 34, 2, 2, INK) }
+    p.box(14, y + 33, 2, 2, STEEL1)
+    p.box(70, y + 33, 2, 2, STEEL1)
+    // Light on the glass.
+    p.box(13, 19, 26, 1, WHITE)
+    for j in ZERO..40 {
+        for i in 60 - j..75 - j { if i < 64 && (i + j < 68 || i + j > 72) && ((i + 11) & 1) + ((j + 19) & 1) == 0 && ((i + j) & 3) != 0 { p.dot(11 + i, 19 + j, WHITE) } }
+    }
+    p.unclip()
+    for b in n.buttons {
+        let held = if n.pressed is .Some(a) { a == b.action } else { false }
+        let down = held || (b.action is .Play && n.on) || (b.action is .Record && n.record)
+        let red = b.action is .Record
+        let face = if red { RED } else if sport { STEEL0 } else { STEEL2 }
+        let light = if red { 0xffff8a6b } else if sport { STEEL1 } else { WHITE }
+        let dark = if red { 0xff7d2b25 } else if sport { INK } else { STEEL0 }
+        let ink = if red { WHITE } else if sport { GOLD } else { INK }
+        p.soft(b.x - 1, b.y - 1, b.w + 2, b.h + 2, s[0])
+        if down {
+            p.soft(b.x, b.y + 1, b.w, b.h - 1, face)
+            p.dither_even(b.x, b.y + 1, b.w, b.h - 1, dark, 0.3)
+        } else {
+            p.box(b.x, b.y + b.h - 2, b.w, 2, dark)
+            p.soft(b.x, b.y, b.w, b.h - 2, face)
+            p.box(b.x + 1, b.y, b.w - 2, 1, light)
+        }
+        let x = b.x + 6
+        let top = b.y + (if down { 3 } else { 2 })
+        match b.action {
+            .Record => {
+                p.box(x + 1, top, 3, 5, ink)
+                p.box(x, top + 1, 5, 3, ink)
+            }
+            .Play => for i in ZERO..3 { p.box(x + i * 2 - 1, top + i, 2, 5 - i * 2, ink) }
+            .Stop => p.box(x, top, 5, 5, ink)
+            _ => {
+                for i in ZERO..3 { p.box(x + 2 - i, top + i, i * 2 + 1, 1, ink) }
+                p.box(x, top + 4, 5, 1, ink)
+            }
+        }
+    }
+    lamp(mut p, 42, 13, if n.record { step % 21 < 14 } else { n.on }, if n.record { RED } else { GREEN })
+}
+
+// ---- cables ----
+
+/// The end of a cable: a jack, the direction of its plug, and how far the plug reaches.
+@derive(Copy)
+pub struct End { pub x: i64, pub y: i64, pub dx: i64, pub dy: i64, pub reach: i64 }
+
+/// Round rubber: lit where it runs across the lamp's light, with a soft shadow on the desk.
+pub fn draw_cable(mut p: Picture, points: [Spot], color: u64) {
+    let count = points.len()
+    for q in points { if (q.x + q.y) & 1 == 1 { p.box(q.x + 3, q.y + 5, 2, 2, INK) } }
+    for q in points { p.box(q.x, q.y + 2, 3, 2, INK) }
+    for q in points {
+        p.box(q.x - 2, q.y - 1, 5, 3, INK)
+        p.box(q.x - 1, q.y - 2, 3, 5, INK)
+    }
+    for q in points { p.box(q.x - 1, q.y - 1, 3, 3, CABLE_DARK[color]) }
+    for q in points { p.box(q.x - 1, q.y - 1, 2, 2, CABLE_MAIN[color]) }
+    for i in 0..count {
+        let a = points[if i < 5 { 0 } else { i - 5 }]
+        let b = points[std.num.min(i + 5, count - 1)]
+        let dx = std.f64.abs((b.x - a.x).to_f64())
+        let dy = std.f64.abs((b.y - a.y).to_f64())
+        let rising = (b.x - a.x) * (b.y - a.y) < 0
+        // How much of the surface faces the light, from 0 to 1.
+        let lit = if rising { 1.0 } else { std.f64.abs(dx - dy) / std.f64.max(dx + dy, 1.0) }
+        if lit > 0.75 || (lit > 0.35 && i % 2 == 0) { p.dot(points[i].x - 1, points[i].y - 1, CABLE_LIGHT[color]) }
+    }
+}
+
+/// A plug: a gold tip in the jack, a steel collar, and a ribbed rubber boot where the cable starts.
+pub fn draw_plug(mut p: Picture, e: End, color: u64) {
+    p.disc(e.x, e.y, 3, INK)
+    p.disc(e.x, e.y, 2, GOLD)
+    p.dot(e.x - 1, e.y - 1, WHITE)
+    for t in 2..e.reach + 1 {
+        let x = e.x + e.dx * t
+        let y = e.y + e.dy * t
+        let collar = t < 5
+        let rib = !collar && t % 2 == 0
+        let half: i64 = if collar { 3 } else { 2 }
+        for k in 0 - half..half + 1 {
+            let edge = k == 0 - half || k == half
+            let shade = if edge { INK } else if collar { if k < 0 { STEEL3 } else if k == 0 { STEEL2 } else { STEEL0 } } else if rib { CABLE_DARK[color] } else if k < 0 { CABLE_LIGHT[color] } else { CABLE_MAIN[color] }
+            p.dot(x + (if e.dx == 0 { k } else { 0 }), y + (if e.dx == 0 { 0 } else { k }), shade)
+        }
+    }
+}
+
+/// A small lamp in the collar of an output plug that glows with the sound.
+pub fn draw_glow(mut p: Picture, e: End, level: f64) {
+    if level <= 0.25 { return }
+    p.box(e.x + e.dx * 3 - (if e.dx < 0 { 1 } else { 0 }), e.y + e.dy * 3, 2, 2, if level > 0.7 { WHITE } else { GOLD })
+}
+
+/// The bare metal of a plug that isn't in a jack. It points up from the cable.
+pub fn draw_tip(mut p: Picture, e: End) {
+    p.box(e.x - 1, e.y - 7, 3, 9, INK)
+    p.box(e.x - 1, e.y - 6, 2, 7, STEEL2)
+    p.box(e.x - 1, e.y - 6, 1, 7, WHITE)
+    p.box(e.x - 1, e.y - 4, 2, 1, INK)
+}
+
+/// Shows that a plug fits here.
+pub fn draw_target(mut p: Picture, x: i64, y: i64, near: bool) {
+    let color = if near { WHITE } else { GOLD }
+    let r: i64 = if near { 8 } else { 7 }
+    for i in ZERO..4 {
+        let dx: i64 = if i % 2 == 0 { -1 } else { 1 }
+        let dy: i64 = if i < 2 { -1 } else { 1 }
+        for k in ZERO..3 {
+            p.dot(x + dx * (r - k), y + dy * r, color)
+            p.dot(x + dx * r, y + dy * (r - k), color)
+        }
+    }
+}
+
+pub fn draw_bar(mut p: Picture, left: str) {
+    p.text(left, 6, p.h - 9, CREAM)
+    let right = "PUREBLOOD: PD WRITTEN IN BLOOD"
+    p.text(right, p.w - text_width(right) - 6, p.h - 9, TAN)
+}

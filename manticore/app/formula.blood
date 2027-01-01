@@ -1,0 +1,338 @@
+/// Byte beat formulas: one line of C arithmetic that turns the time `t` into sound. The low 8 bits of the answer are the sample.
+namespace manticore
+
+/// The longest formula that the editor takes.
+pub const FORMULA_MOST: u64 = 240
+/// How many numbers a formula can have waiting at once.
+priv const STACK: u64 = 32
+/// How deep parts of a formula can be inside each other. It protects the audio thread's small stack.
+priv const NEST: u64 = 90
+
+/// One step of a formula. Steps take their numbers from a stack and leave their answer there.
+@derive(Copy, Eq)
+priv enum Op {
+    Number(i32)
+    Time, Knob
+    Negate, Flip, Not
+    Times, Divide, Rest, Plus, Minus, Left, Right
+    Less, More, LessSame, MoreSame, Same, Other
+    And, Xor, Or, Both, Either
+    Choose
+}
+
+/// A formula that is ready to run. Without steps it answers 0.
+pub struct Program { priv ops: Vec<Op> }
+
+/// What came out of reading a formula. If `why` isn't empty it is wrong, and `at` is the place in the text.
+pub struct Reading { pub program: Program, pub why: str, pub at: u64 }
+
+priv struct Reader {
+    priv text: str
+    priv at: u64
+    priv ops: Vec<Op>
+    priv height: u64
+    priv nest: u64
+    priv why: str
+    priv wrong: u64
+}
+
+/// The formulas that the 8BitMixtape NEO's one-liner sketch has in its memory. `p` is its right knob.
+pub fn factory_formulas() -> Vec<str> {
+    [
+        "t*((t>>12|t>>8)&63&t>>(p>>3))"
+        "(t|5)*((t>>p|t>>11)&p&t>>3)"
+        "t*t/p"
+        "(t*(t>>8|t>>4))>>(t>>p)"
+        "(t|3)*((t>>1|t>>6)&p&t>>3)"
+        "t*((t>>p|t>>3)&17&t>>9)"
+        "t>>3&1?t>>4:-t>>(p>>3)"
+        "(((t/3&t>>11)|(t/5&t>>p))&7)*30"
+    ]
+}
+
+pub fn read_formula(text: str) -> Reading {
+    let r = Reader { text: text.clone(), at: 0, ops: [], height: 0, nest: 0, why: "", wrong: 0 }
+    r.choice()
+    if r.why.is_empty() && r.peek() != 0 { r.fail(if r.peek() == ')' { "NO ( FOR THIS )" } else { "NOT EXPECTED HERE" }) }
+    if !r.why.is_empty() { r.ops.clear() }
+    Reading { program: Program { ops: r.ops }, why: r.why, at: r.wrong }
+}
+
+/// Only the first problem counts.
+priv fn Reader.fail(mut r: Reader, why: str) {
+    if !r.why.is_empty() { return }
+    r.why = why.clone()
+    r.wrong = r.at
+}
+
+/// The next sign that isn't a space, or 0 at the end.
+priv fn Reader.peek(mut r: Reader) -> u8 {
+    while r.at < r.text.len() && r.text.byte(r.at) == ' ' { r.at += 1 }
+    r.ahead(0)
+}
+
+priv fn Reader.ahead(r: Reader, n: u64) -> u8 { if r.at + n < r.text.len() { r.text.byte(r.at + n) } else { 0 } }
+
+/// Adds a step that takes some numbers from the stack and leaves one.
+priv fn Reader.emit(mut r: Reader, op: Op, takes: u64) {
+    if !r.why.is_empty() { return }
+    r.ops.push(op)
+    r.height = r.height + 1 - takes
+    if r.height > STACK { r.fail("TOO MANY PARTS AT ONCE") }
+}
+
+/// Goes one level deeper. Answers false if there was a problem.
+priv fn Reader.enter(mut r: Reader) -> bool {
+    r.nest += 1
+    if r.nest > NEST { r.fail("TOO MANY LEVELS") }
+    r.why.is_empty()
+}
+
+/// `a ? b : c`, or anything simpler. Both sides are computed, which is safe because steps change nothing.
+priv fn Reader.choice(mut r: Reader) {
+    if r.enter() {
+        r.pairs(1)
+        if r.why.is_empty() && r.peek() == '?' {
+            r.at += 1
+            r.choice()
+            if r.peek() == ':' {
+                r.at += 1
+                r.choice()
+                r.emit(.Choose, 3)
+            } else { r.fail(": IS MISSING") }
+        }
+    }
+    r.nest -= 1
+}
+
+@derive(Copy)
+priv struct Pair { priv op: Op, priv binds: u64, priv size: u64 }
+
+/// The operator between two numbers that comes next. Those that bind more come first, as in C.
+priv fn Reader.operator(mut r: Reader) -> Option<Pair> {
+    let a = r.peek()
+    let b = r.ahead(1)
+    match a {
+        '*' => .Some(Pair { op: .Times, binds: 10, size: 1 })
+        '/' => .Some(Pair { op: .Divide, binds: 10, size: 1 })
+        '%' => .Some(Pair { op: .Rest, binds: 10, size: 1 })
+        '+' => .Some(Pair { op: .Plus, binds: 9, size: 1 })
+        '-' => .Some(Pair { op: .Minus, binds: 9, size: 1 })
+        '<' => .Some(if b == '<' { Pair { op: .Left, binds: 8, size: 2 } } else if b == '=' { Pair { op: .LessSame, binds: 7, size: 2 } } else { Pair { op: .Less, binds: 7, size: 1 } })
+        '>' => .Some(if b == '>' { Pair { op: .Right, binds: 8, size: 2 } } else if b == '=' { Pair { op: .MoreSame, binds: 7, size: 2 } } else { Pair { op: .More, binds: 7, size: 1 } })
+        '=' => if b == '=' { .Some(Pair { op: .Same, binds: 6, size: 2 }) } else { .None }
+        '!' => if b == '=' { .Some(Pair { op: .Other, binds: 6, size: 2 }) } else { .None }
+        '&' => .Some(if b == '&' { Pair { op: .Both, binds: 2, size: 2 } } else { Pair { op: .And, binds: 5, size: 1 } })
+        '^' => .Some(Pair { op: .Xor, binds: 4, size: 1 })
+        '|' => .Some(if b == '|' { Pair { op: .Either, binds: 1, size: 2 } } else { Pair { op: .Or, binds: 3, size: 1 } })
+        _ => .None
+    }
+}
+
+/// Numbers with operators between them that bind at least so much.
+priv fn Reader.pairs(mut r: Reader, least: u64) {
+    if r.enter() {
+        r.single()
+        while r.why.is_empty() {
+            let .Some(pair) = r.operator() else { break }
+            if pair.binds < least { break }
+            r.at += pair.size
+            r.pairs(pair.binds + 1)
+            r.emit(pair.op, 2)
+        }
+    }
+    r.nest -= 1
+}
+
+/// A number, `t`, `p`, something in brackets, or a sign and one of these.
+priv fn Reader.single(mut r: Reader) {
+    if r.enter() {
+        let c = r.peek()
+        match c {
+            '-' | '~' | '!' | '+' => {
+                r.at += 1
+                r.single()
+                if c != '+' { r.emit(if c == '-' { .Negate } else if c == '~' { .Flip } else { .Not }, 1) }
+            }
+            '(' => {
+                r.at += 1
+                r.choice()
+                if r.peek() == ')' { r.at += 1 } else { r.fail(") IS MISSING") }
+            }
+            0 => r.fail("SOMETHING IS MISSING")
+            _ => if digit(c) < 10 { r.number() } else { r.name() }
+        }
+    }
+    r.nest -= 1
+}
+
+/// The value of a digit up to F, or 99.
+priv fn digit(c: u8) -> i64 {
+    if c >= '0' && c <= '9' { (c - '0').to_i64() } else if c >= 'a' && c <= 'f' { (c - 'a').to_i64() + 10 } else if c >= 'A' && c <= 'F' { (c - 'A').to_i64() + 10 } else { 99 }
+}
+
+priv fn Reader.number(mut r: Reader) {
+    let base: i64 = 10
+    if r.ahead(0) == '0' && (r.ahead(1) == 'x' || r.ahead(1) == 'X') && digit(r.ahead(2)) < 16 {
+        base = 16
+        r.at += 2
+    }
+    let value: i64 = 0
+    while digit(r.ahead(0)) < base {
+        value = value * base + digit(r.ahead(0))
+        if value > 0xffff_ffff {
+            r.fail("THIS NUMBER IS TOO LARGE")
+            return
+        }
+        r.at += 1
+    }
+    if r.ahead(0) == '.' { r.fail("WHOLE NUMBERS ONLY") }
+    r.emit(.Number(low_bits(value)), 0)
+}
+
+priv fn Reader.name(mut r: Reader) {
+    let c = r.ahead(0)
+    let known = c == 't' || c == 'T' || c == 'p' || c == 'P'
+    let skip: u64 = if !known { 0 } else if (c == 'p' || c == 'P') && r.ahead(1) == '1' { 2 } else { 1 }
+    let next = r.ahead(skip)
+    // The sketch calls its knob p1, so that is fine too.
+    if (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') { r.fail("ONLY T AND P HAVE A VALUE") } else if !known { r.fail("A NUMBER, T OR P GOES HERE") }
+    r.at += skip
+    r.emit(if c == 't' || c == 'T' { .Time } else { .Knob }, 0)
+}
+
+/// The lowest 32 bits, as a signed number.
+pub fn low_bits(x: i64) -> i32 {
+    let low = x & 0xffff_ffff
+    (if low >= 0x8000_0000 { low - 0x1_0000_0000 } else { low }).to_i32()
+}
+
+priv fn yes(x: bool) -> i32 { if x { 1 } else { 0 } }
+
+/// Runs a formula. Numbers have 32 bits and wrap, dividing by 0 gives 0, and only the lowest 5 bits of a shift count.
+@overflow(wrap)
+pub fn Program.run(f: Program, t: i32, p: i32) -> i32 {
+    let s: [i32; 32] = [0; 32]
+    // The top of the stack is `x`, and `n` more are below it.
+    let x: i32 = 0
+    let n: u64 = 0
+    for op in f.ops {
+        match op {
+            .Number(_) | .Time | .Knob => {
+                s[n & 31] = x
+                n += 1
+                x = match op { .Number(v) => v, .Time => t, _ => p }
+            }
+            .Negate => { x = 0 - x }
+            .Flip => { x = x ^ -1 }
+            .Not => { x = yes(x == 0) }
+            .Choose => {
+                n -= 2
+                x = if s[n & 31] != 0 { s[(n + 1) & 31] } else { x }
+            }
+            _ => {
+                n -= 1
+                let a = s[n & 31]
+                let b = x
+                x = match op {
+                    .Times => a * b
+                    .Divide => if b == 0 { 0 } else if b == -1 { 0 - a } else { a / b }
+                    .Rest => if b == 0 || b == -1 { 0 } else { a % b }
+                    .Plus => a + b
+                    .Minus => a - b
+                    .Left => a << (b & 31)
+                    .Right => a >> (b & 31)
+                    .Less => yes(a < b)
+                    .More => yes(a > b)
+                    .LessSame => yes(a <= b)
+                    .MoreSame => yes(a >= b)
+                    .Same => yes(a == b)
+                    .Other => yes(a != b)
+                    .And => a & b
+                    .Xor => a ^ b
+                    .Or => a | b
+                    .Both => yes(a != 0 && b != 0)
+                    _ => yes(a != 0 || b != 0)
+                }
+            }
+        }
+    }
+    x
+}
+
+/// The part of an 8BitMixtape NEO that computes sound: a clock and a formula. It belongs to the audio thread.
+pub struct Chip {
+    /// The box that it plays for, or 0 if it is free.
+    pub serial: u64
+    pub program: Program
+    /// The text of the next formula, while it arrives in pieces.
+    priv text: str
+    priv t: i32
+    /// How far the clock is on its way to the next `t`, 0 to 1.
+    priv phase: f64
+    priv rate: f64
+    priv knob: i32
+    priv one_bit: bool
+    priv on: bool
+    priv now: f32
+}
+
+pub fn Chip.new(serial: u64) -> Chip {
+    Chip { serial, program: Program { ops: [] }, text: "", t: 0, phase: 0.0, rate: 8000.0, knob: 0, one_bit: false, on: false, now: 0.0 }
+}
+
+/// Text for the formula. `=` begins, `.` brings a piece, and `!` starts to play it if it is right.
+pub fn Chip.take_text(mut c: Chip, piece: [u8]) {
+    match piece[0] {
+        '=' => c.text.clear()
+        '.' => { if c.text.len() < FORMULA_MOST { c.text.push(std.text.from_utf8_lossy(piece[1..].to_vec())) } }
+        _ => {
+            let r = read_formula(c.text)
+            if r.why.is_empty() { c.program = r.program }
+        }
+    }
+}
+
+/// A knob or a switch, by its letter. Answers false if the chip has none of that name.
+pub fn Chip.set(mut c: Chip, which: u8, value: f32) -> bool {
+    match which {
+        'r' => { c.rate = std.f64.clamp(value.to_f64(), 1.0, 44100.0) }
+        'p' => { c.knob = value.to_i32() }
+        'b' => { c.one_bit = value == 1.0 }
+        'a' => { c.t = 0 }
+        'o' => {
+            if value != 0.0 && !c.on { c.t = 0 }
+            c.on = value != 0.0
+        }
+        _ => return false
+    }
+    true
+}
+
+/// The voltage at the chip's sound pin for the present `t`, from -1 to 1.
+priv fn Chip.sample(c: Chip) -> f32 {
+    let low = c.program.run(c.t, c.knob) & 255
+    if c.one_bit { return if low != 0 { 1.0 } else { -1.0 } }
+    (low - 128).to_f32() / 128.0
+}
+
+/// Computes a block for one of the interleaved channels.
+@overflow(wrap)
+pub fn Chip.play(mut c: Chip, mut out: [f32], channel: u64, channels: u64, sample_rate: f64) {
+    let step = std.f64.min(c.rate / sample_rate, 1.0)
+    let i = channel
+    while i < out.len() {
+        let old = c.now
+        out[i] = old
+        i += channels
+        if !c.on { continue }
+        c.phase += step
+        if c.phase < 1.0 { continue }
+        c.phase -= 1.0
+        c.t += 1
+        c.now = c.sample()
+        // The pin changed during this sample, so it is a mix of both. That keeps the steps from ringing.
+        let part = (c.phase / step).to_f32()
+        out[i - channels] = old + (c.now - old) * part
+    }
+}

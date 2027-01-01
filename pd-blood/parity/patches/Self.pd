@@ -1,0 +1,4 @@
+#N canvas 0 0 400 300 12;
+#X obj 10 20 inlet;
+#X obj 10 40 Self;
+#X obj 10 60 print self;

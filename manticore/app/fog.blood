@@ -1,0 +1,185 @@
+/// The sound of a FOG box: the granular processor of `grains.blood`, which wants 32000 samples a second, between an
+/// output and an input of Pure Data, which may have another rate.
+namespace manticore
+
+/// How many samples one new sample is made of, and how many places between two samples the table has.
+priv const TAPS: u64 = 96
+priv const PHASES: u64 = 128
+/// Blocks between two reports for the display, which shows one second in 59 of them.
+priv const REPORT: u64 = 12
+
+/// A low pass filter for a change of rate, at every place between two samples. It is good for 44100 and 48000 Hz.
+priv fn make_filter(from: f64, to: f64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let cut = 0.94 * std.f64.min(1.0, to / from)
+    let half = TAPS.to_f64() / 2.0
+    for phase in 0..PHASES + 1 {
+        let row: Vec<f64> = []
+        let sum = 0.0
+        for k in 0..TAPS {
+            let x = k.to_f64() - half + 1.0 - phase.to_f64() / PHASES.to_f64()
+            let angle = std.f64.PI * x
+            let wave = if x == 0.0 { 1.0 } else { std.f64.sin(angle * cut) / (angle * cut) }
+            // Blackman's window.
+            let window = if std.f64.abs(x) >= half { 0.0 } else { 0.42 + 0.5 * std.f64.cos(angle / half) + 0.08 * std.f64.cos(2.0 * angle / half) }
+            row.push(wave * window)
+            sum += wave * window
+        }
+        for x in row { out.push((x / sum).to_f32()) }
+    }
+    out
+}
+
+/// What all FOG boxes share.
+pub struct Air {
+    curves: Curves
+    down: Vec<f32>
+    up: Vec<f32>
+    /// Samples of Pure Data for each sample at 32000 Hz.
+    ratio: f64
+}
+
+pub fn Air.new(sample_rate: f64) -> Air { Air { curves: Curves.new(), down: make_filter(sample_rate, GRAIN_RATE), up: make_filter(GRAIN_RATE, sample_rate), ratio: sample_rate / GRAIN_RATE } }
+
+/// Sound that waits to be read at another rate. `at` is where the next window begins.
+priv struct Queue { memory: Vec<f32>, count: u64, at: f64 }
+
+/// Begins with some silence.
+priv fn Queue.new(count: u64) -> Queue { Queue { memory: Vec.filled(400, 0.0), count, at: 0.0 } }
+
+/// Reads one sample, and moves on by `step`.
+priv fn Queue.read(mut q: Queue, filter: [f32], step: f64) -> f32 {
+    let first = q.at.to_u64()
+    let place = (q.at - first.to_f64()) * PHASES.to_f64()
+    let phase = place.to_u64()
+    let t = (place - phase.to_f64()).to_f32()
+    let sound = q.memory[first..first + TAPS]
+    let a = filter[phase * TAPS..(phase + 1) * TAPS]
+    let b = filter[(phase + 1) * TAPS..(phase + 2) * TAPS]
+    let sum: f32 = 0.0
+    for k in 0..TAPS { sum += sound[k] * (a[k] + (b[k] - a[k]) * t) }
+    q.at += step
+    sum
+}
+
+priv fn Queue.has(q: Queue) -> bool { q.at.to_u64() + TAPS <= q.count }
+
+priv fn Queue.push(mut q: Queue, x: f32) {
+    q.memory[q.count] = x
+    q.count += 1
+}
+
+/// Forgets what was read.
+priv fn Queue.tidy(mut q: Queue) {
+    let old = std.num.min(q.at.to_u64(), q.count)
+    for i in old..q.count { q.memory[i - old] = q.memory[i] }
+    q.count -= old
+    q.at -= old.to_f64()
+}
+
+pub struct Fog {
+    pub serial: u64
+    /// Which of the chips' places it uses, for its output and input of Pure Data.
+    pub place: u64
+    pub grains: Grains
+    /// Where the knobs are. The sound follows in 20 ms.
+    priv aim: GrainKnobs
+    /// For the sum of left and right, and for how they differ.
+    priv coming: [Queue; 2]
+    priv going: [Queue; 2]
+    priv block: Vec<f32>
+    priv filled: u64
+    priv sound: Vec<f32>
+    priv loudest: f32
+    priv blocks: u64
+}
+
+pub fn Fog.new(serial: u64, place: u64) -> Fog {
+    let grains = Grains.new()
+    let aim = grains.knobs
+    Fog {
+        serial, place, grains, aim, coming: [Queue.new(TAPS), Queue.new(TAPS)]
+        // Enough silence that it never runs empty while a block fills up.
+        going: [Queue.new(TAPS + GRAIN_BLOCK + 4), Queue.new(TAPS + GRAIN_BLOCK + 4)]
+        block: Vec.filled(GRAIN_BLOCK * 2, 0.0), filled: 0, sound: Vec.filled(GRAIN_BLOCK * 2, 0.0), loudest: 0.0, blocks: 0
+    }
+}
+
+/// A knob or a button, by its letter. Answers false if there is none of that name.
+pub fn Fog.set(mut f: Fog, which: u8, value: f32) -> bool {
+    let part = std.f32.clamp(value, 0.0, 1.0)
+    match which {
+        'p' => { f.aim.position = part }
+        's' => { f.aim.size = part }
+        'n' => { f.aim.pitch = std.f32.clamp(value, -48.0, 48.0) }
+        'd' => { f.aim.density = part }
+        't' => { f.aim.texture = part }
+        'f' => { f.aim.feedback = part }
+        'v' => { f.aim.reverb = part }
+        'q' => { f.aim.spread = part }
+        'w' => { f.aim.wet = part }
+        'z' => { f.aim.freeze = value != 0.0 }
+        // The button: it does something when it goes down, and the spectral way also as long as it is down.
+        'g' => {
+            f.aim.gate = value != 0.0
+            if f.aim.gate { f.grains.knobs.seed = true }
+        }
+        // The way to play, and 4 more for rough sound.
+        'm' => { f.grains.set_mode(value.to_u64() % 4, value >= 4.0) }
+        _ => return false
+    }
+    true
+}
+
+priv fn nearer(now: f32, aim: f32) -> f32 { now + 0.05 * (aim - now) }
+
+/// Computes a block of Pure Data's size, or less, in place. The two signals of a cable are interleaved in `sound`.
+pub fn Fog.play(mut f: Fog, air: Air, mut sound: [f32]) {
+    let size = sound.len() / 2
+    for i in 0..size * 2 {
+        // Neither numbers that are no numbers nor infinite ones may go round in the memory.
+        let x = if sound[i] >= -4.0 && sound[i] <= 4.0 { sound[i] } else { 0.0 }
+        f.coming[i % 2].push(x)
+        if i % 2 == 0 { f.loudest = std.f32.max(f.loudest, std.f32.abs(x)) }
+    }
+    while f.coming[0].has() {
+        let sum = f.coming[0].read(air.down, air.ratio)
+        let side = f.coming[1].read(air.down, air.ratio)
+        f.block[f.filled * 2] = sum + side
+        f.block[f.filled * 2 + 1] = sum - side
+        f.filled += 1
+        if f.filled < GRAIN_BLOCK { continue }
+        f.filled = 0
+        let now = f.grains.knobs
+        let aim = f.aim
+        f.grains.knobs = GrainKnobs {
+            position: nearer(now.position, aim.position), size: nearer(now.size, aim.size), pitch: aim.pitch, density: nearer(now.density, aim.density), texture: nearer(now.texture, aim.texture)
+            spread: nearer(now.spread, aim.spread), feedback: nearer(now.feedback, aim.feedback), reverb: nearer(now.reverb, aim.reverb), wet: nearer(now.wet, aim.wet), freeze: aim.freeze, seed: now.seed, gate: aim.gate
+        }
+        f.grains.tick(air.curves, f.block, mut f.sound)
+        for i in 0..GRAIN_BLOCK {
+            let left = std.f32.clamp(f.sound[i * 2], -1.0, 1.0)
+            let right = std.f32.clamp(f.sound[i * 2 + 1], -1.0, 1.0)
+            // Undoes the half and the 3 dB that the processor takes.
+            f.going[0].push((left + right) * 1.4142)
+            f.going[1].push((left - right) * 1.4142)
+        }
+    }
+    for k in 0..2 {
+        f.coming[k].tidy()
+        for i in 0..size { sound[i * 2 + k] = f.going[k].read(air.up, 1.0 / air.ratio) }
+        f.going[k].tidy()
+    }
+    f.blocks += 1
+}
+
+/// Now and then a line for the display: how loud it was, or `-` if that comes later, because rough sound fills the
+/// memory four times as slowly, and what `Grains.ages` tells, as signs from `0` on.
+pub fn Fog.report(mut f: Fog) -> Option<str> {
+    if f.blocks % REPORT != 0 { return .None }
+    let later = f.grains.rough && f.blocks % (REPORT * 4) != 0
+    let signs: Vec<u8> = [if later { '-' } else { '0' + std.f32.min(f.loudest * 24.0, 15.0).to_u8() }]
+    if !later { f.loudest = 0.0 }
+    for age in f.grains.ages() { signs.push('0' + std.num.min((age * 64.0).to_u64(), 63).to_u8()) }
+    .Some("g-${f.serial}: ${std.text.from_utf8_lossy(signs)}\n")
+}

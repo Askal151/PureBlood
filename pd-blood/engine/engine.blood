@@ -1,0 +1,442 @@
+/// The engine's state, and how messages and clocks move through it.
+/// Ported from `m_obj.c`, `m_class.c`, `m_sched.c` and `g_text.c`.
+namespace pd
+
+/// Samples per tick, Pd's `DEFDACBLKSIZE`.
+pub const BLOCK: u64 = 64
+/// Pd's clock counts in units that are whole for the usual sample rates.
+pub const UNITS_PER_MSEC: f64 = 14112.0
+/// Pd's limit on nested messages.
+priv const MAX_DEPTH: u64 = 1000
+pub const NO_OBJECT: u64 = 0xffff_ffff
+
+@derive(Copy, Eq)
+pub enum Math {
+    Add, Sub, Mul, Div, Pow, Max, Min, Log
+    Equal, Unequal, Greater, Less, GreaterEqual, LessEqual
+    BitAnd, And, BitOr, Or, ShiftLeft, ShiftRight, Percent, Mod, IntDiv, Atan2
+    Sin, Cos, Tan, Atan, Sqrt, Exp, Abs, Wrap
+    Mtof, Ftom, RmsToDb, DbToRms, PowToDb, DbToPow
+}
+
+@derive(Copy, Eq)
+pub enum Kind {
+    /// A comment, or a box whose object doesn't exist.
+    Text
+    Message
+    NumberBox
+    SymbolBox
+    /// A subpatch or abstraction, by its index in `Engine.canvases`.
+    Canvas(u64)
+    Inlet
+    Outlet
+    Bang, Float, Int, SymbolHolder, Send, Receive, Select, Route, Pack, Unpack, Trigger
+    Spigot, Moses, Until, Swap, Change, Value, Random, Print, LoadBang
+    Metro, Delay, Timer, Line, Clip
+    ListAppend, ListPrepend, ListSplit, ListTrim, ListLength
+    Binary(Math)
+    Unary(Math)
+    Osc, CosWave, Phasor, Noise, Sig, LineSignal, VLine, Snapshot
+    SignalBinary(Math)
+    SignalUnary(Math)
+    ClipSignal, LowPass, HighPass, BandPass, SampleHold, RealPole, RealZero, VoltageFilter
+    Dac, Adc, SendSignal, ReceiveSignal, Throw, Catch
+    DelayWrite, DelayRead, DelayRead4, Envelope
+    InletSignal, OutletSignal
+}
+
+/// Where an outlet's messages go.
+@derive(Copy, Eq)
+pub struct Wire {
+    pub to: u64
+    pub inlet: u64
+}
+
+/// A ramp that `vline~` will start later.
+@derive(Copy)
+pub struct Segment {
+    pub start: f64
+    pub end: f64
+    pub target: f32
+}
+
+/// One box. Every kind uses the same few fields. `new_object` and the kind's own code say for what.
+pub struct Object {
+    pub kind: Kind
+    /// The class name, for error messages.
+    pub name: u64
+    pub canvas: u64
+    /// The box's horizontal position, which orders a subpatch's inlets and outlets.
+    pub column: f32
+    pub inlets: u64
+    /// One bit for each inlet that takes a signal.
+    pub signal_inlets: u64
+    /// One bit for each outlet that sends a signal.
+    pub signal_outlets: u64
+    pub wires: Vec<Vec<Wire>>
+    pub atoms: Vec<Atom>
+    pub hot: f32
+    pub cold: f32
+    pub extra: f32
+    pub x: [f64; 6]
+    pub n: [i64; 4]
+    /// Milliseconds times this are clock units. Negative means samples.
+    pub unit: f64
+    pub symbol: u64
+    /// Delay lines, buses and windows.
+    pub memory: Vec<f32>
+    pub sums: Vec<f32>
+    pub segments: Vec<Segment>
+    /// The value of each signal inlet that has no signal connected.
+    pub scalars: Vec<f32>
+    /// One bit for each signal inlet with a signal connected.
+    pub linked: u64
+    /// Where in `Engine.signals` each signal inlet and outlet has its block.
+    pub ins: Vec<u64>
+    pub outs: Vec<u64>
+}
+
+pub struct Canvas {
+    /// The box in the parent patch, or `NO_OBJECT` for an open file.
+    pub box: u64
+    pub objects: Vec<u64>
+    pub inlets: Vec<u64>
+    pub outlets: Vec<u64>
+    pub args: Vec<Atom>
+    /// The value of `$0`.
+    pub zero: f32
+    /// The file's name, or a subpatch's own name.
+    pub name: str
+    pub abstraction: bool
+    pub dir: str
+}
+
+@derive(Copy)
+pub struct Alarm {
+    pub time: f64
+    pub object: u64
+}
+
+pub struct Engine {
+    pub symbols: Symbols
+    pub objects: Vec<Object>
+    /// Places in `objects` that closed patches left empty.
+    pub vacant: Vec<u64>
+    pub canvases: Vec<Canvas>
+    /// Files opened by the host, in order.
+    pub open: Vec<u64>
+    pub receivers: Map<u64, Vec<u64>>
+    pub values: Map<u64, f32>
+    /// Clocks that are set, soonest first.
+    pub alarms: Vec<Alarm>
+    pub time: f64
+    pub sample_rate: f32
+    pub channels_in: u64
+    pub channels_out: u64
+    pub dsp: bool
+    pub chain: Vec<Step>
+    pub signals: Vec<f32>
+    pub sound_in: Vec<f32>
+    pub sound_out: Vec<f32>
+    pub cosine: Vec<f32>
+    /// Counts DSP graph builds, so that delay lines know who came first in this one.
+    pub build: i64
+    pub depth: u64
+    /// Set when messages are nested too deeply, until the outermost one is done.
+    pub overflow: bool
+    /// Names of the abstractions that are being loaded, outermost first.
+    pub loading: Vec<u64>
+    /// The next patch's `$0`. Pd uses the first three itself when it starts.
+    pub next_zero: f32
+    pub noise_seed: i32
+    pub random_seed: u32
+    /// What Pd would print.
+    pub log: str
+    /// Names of the boxes that have no object here yet.
+    pub missing: Vec<str>
+}
+
+pub fn Engine.new(channels_in: u64, channels_out: u64, sample_rate: f32) -> Engine {
+    Engine {
+        symbols: Symbols.new(), objects: [], vacant: [], canvases: [], open: [], receivers: Map.new()
+        values: Map.new(), alarms: [], time: 0.0, sample_rate, channels_in, channels_out
+        dsp: false, chain: [], signals: []
+        sound_in: Vec.filled(channels_in * BLOCK, 0.0)
+        sound_out: Vec.filled(channels_out * BLOCK, 0.0)
+        cosine: cosine_table(), build: 0, depth: 0, overflow: false, loading: [], next_zero: 1003.0, noise_seed: 307
+        random_seed: 1489853723, log: "", missing: []
+    }
+}
+
+pub fn Engine.error(mut e: Engine, text: str) {
+    e.log.push("error: ")
+    e.log.push(text)
+    e.log.push("\n")
+}
+
+/// Sends a message to a named receiver. Returns false if there is none.
+pub fn Engine.send(mut e: Engine, name: u64, selector: u64, args: [Atom]) -> bool {
+    if name == S_PD {
+        if selector == S_DSP { e.set_dsp(number_at(args, 0) != 0.0) }
+        return true
+    }
+    let list = e.receivers.lookup(name) ?? []
+    let i = list.len()
+    // Pd calls the newest receiver first.
+    while i > 0 {
+        i -= 1
+        e.receive(list[i], 0, selector, args)
+    }
+    list.len() > 0
+}
+
+pub fn Engine.bind(mut e: Engine, name: u64, id: u64) {
+    let list = e.receivers.lookup(name) ?? []
+    list.push(id)
+    e.receivers.insert(name, move list)
+}
+
+pub fn number_at(args: [Atom], i: u64) -> f32 {
+    if i < args.len() && args[i] is .Float(f) { f } else { 0.0 }
+}
+
+/// Sends a message out of an outlet, to its connections in the order they were made.
+pub fn Engine.output(mut e: Engine, id: u64, outlet: u64, selector: u64, args: [Atom]) {
+    e.depth += 1
+    if e.depth >= MAX_DEPTH { e.overflow = true }
+    // Messages that are already on their way still arrive after an overflow.
+    let stopped = e.overflow
+    if stopped { e.error("stack overflow") }
+    let i: u64 = 0
+    while !stopped && outlet < e.objects[id].wires.len() && i < e.objects[id].wires[outlet].len() {
+        let wire = e.objects[id].wires[outlet][i]
+        e.receive(wire.to, wire.inlet, selector, args)
+        i += 1
+    }
+    e.depth -= 1
+    if e.depth == 0 { e.overflow = false }
+}
+
+pub fn Engine.output_float(mut e: Engine, id: u64, outlet: u64, f: f32) {
+    let args: [Atom; 1] = [.Float(f)]
+    e.output(id, outlet, S_FLOAT, args)
+}
+
+pub fn Engine.output_symbol(mut e: Engine, id: u64, outlet: u64, s: u64) {
+    let args: [Atom; 1] = [.Symbol(s)]
+    e.output(id, outlet, S_SYMBOL, args)
+}
+
+pub fn Engine.output_bang(mut e: Engine, id: u64, outlet: u64) {
+    let none: [Atom; 0] = []
+    e.output(id, outlet, S_BANG, none)
+}
+
+/// Sends a list on as a message if it starts with a symbol, like `route` does.
+pub fn Engine.output_rest(mut e: Engine, id: u64, outlet: u64, args: [Atom]) {
+    if args.len() > 0 && args[0] is .Symbol(s) {
+        e.output(id, outlet, s, args[1..])
+    } else {
+        e.output(id, outlet, S_LIST, args)
+    }
+}
+
+/// Delivers a message to an inlet.
+pub fn Engine.receive(mut e: Engine, id: u64, inlet: u64, selector: u64, args: [Atom]) {
+    let signal = (e.objects[id].signal_inlets >> inlet) & 1 == 1
+    if e.objects[id].kind is .Canvas(c) {
+        if signal {
+            if first_float(selector, args) is .Some(f) { e.set_scalar(id, inlet, f) }
+        } else if inlet < e.canvases[c].inlets.len() {
+            let target = e.canvases[c].inlets[inlet]
+            e.output(target, 0, selector, args)
+        }
+    } else if inlet > 0 {
+        if !signal {
+            e.receive_cold(id, inlet, selector, args)
+        } else if first_float(selector, args) is .Some(f) {
+            e.set_scalar(id, inlet, f)
+        } else {
+            e.wrong_inlet("signal", selector)
+        }
+    } else {
+        e.receive_hot(id, selector, args)
+    }
+}
+
+priv fn first_float(selector: u64, args: [Atom]) -> Option<f32> {
+    if selector == S_FLOAT || (selector == S_LIST && args.len() == 1) {
+        if args.len() == 0 { return .Some(0.0) }
+        if args[0] is .Float(f) { return .Some(f) }
+    }
+    .None
+}
+
+priv fn Engine.wrong_inlet(mut e: Engine, expected: str, selector: u64) {
+    let got = e.symbols.name(selector)
+    e.error("inlet: expected '$expected' but got '$got'")
+}
+
+pub fn Engine.set_scalar(mut e: Engine, id: u64, inlet: u64, f: f32) {
+    let index = signal_index(e.objects[id].signal_inlets, inlet)
+    e.objects[id].scalars[index] = f
+}
+
+/// How many signal inlets (or outlets) come before this one.
+pub fn signal_index(mask: u64, inlet: u64) -> u64 {
+    let count: u64 = 0
+    for i in 0..inlet { count += (mask >> i) & 1 }
+    count
+}
+
+priv fn takes_lists(kind: Kind) -> bool {
+    kind is .Message | .Print | .Trigger | .Route | .Pack | .Unpack | .Spigot | .Send | .Receive
+        | .ListAppend | .ListPrepend | .ListSplit | .ListTrim | .ListLength | .Bang | .SymbolHolder
+}
+
+/// Turns a list into what the left inlet takes, as `pd_defaultlist` and `obj_list` do.
+priv fn Engine.receive_hot(mut e: Engine, id: u64, selector: u64, args: [Atom]) {
+    let kind = e.objects[id].kind
+    if selector != S_LIST || takes_lists(kind) {
+        e.act(id, kind, selector, args)
+        return
+    }
+    if args.len() == 0 {
+        e.act(id, kind, S_BANG, args)
+        return
+    }
+    let i: u64 = 1
+    while i < args.len() && i < e.objects[id].inlets {
+        let one: [Atom; 1] = [args[i]]
+        e.receive(id, i, selector_of(args[i]), one)
+        i += 1
+    }
+    let one: [Atom; 1] = [args[0]]
+    e.act(id, kind, selector_of(args[0]), one)
+}
+
+pub fn selector_of(atom: Atom) -> u64 { if atom is .Float(_) { S_FLOAT } else { S_SYMBOL } }
+
+/// Runs a message box: fills in `$` arguments and sends each message on.
+pub fn Engine.run_message(mut e: Engine, id: u64, args: [Atom]) {
+    let atoms = e.objects[id].atoms.clone()
+    // Pd only knows `$0` while it creates boxes, so in a message it's 0.
+    let zero: f32 = 0.0
+    // `.None` is the box's own outlet. After a semicolon it's a receiver's name.
+    let target: Option<u64> = .None
+    let named = false
+    let message: Vec<Atom> = []
+    let i: u64 = 0
+    while i <= atoms.len() {
+        let end = i == atoms.len()
+        if !end && named && target is .None {
+            if atoms[i] is .Semi | .Comma {
+                i += 1
+                continue
+            }
+            let found = e.expand(atoms[i], args, zero)
+            i += 1
+            let name = if found is .Symbol(s) { s } else { S_EMPTY }
+            if name == S_PD || e.receivers.contains(name) {
+                target = .Some(name)
+            } else {
+                let text = e.symbols.name(name)
+                e.error("$text: no such object ")
+                while i < atoms.len() && !(atoms[i] is .Semi) { i += 1 }
+            }
+            continue
+        }
+        if end || atoms[i] is .Semi | .Comma {
+            if message.len() > 0 {
+                let is_symbol = message[0] is .Symbol(_)
+                let selector = if message[0] is .Symbol(s) { s } else if message.len() == 1 { S_FLOAT } else { S_LIST }
+                let from: u64 = if is_symbol { 1 } else { 0 }
+                let sent = std.mem.take(mut message)
+                e.send_checked(id, target, selector, sent[from..])
+            }
+            if !end && atoms[i] is .Semi {
+                target = .None
+                named = true
+            }
+        } else {
+            message.push(e.expand(atoms[i], args, zero))
+        }
+        i += 1
+    }
+}
+
+/// `float` and `symbol` always carry one value.
+priv fn Engine.send_checked(mut e: Engine, id: u64, target: Option<u64>, selector: u64, args: [Atom]) {
+    let one: Vec<Atom> = args.to_vec()
+    if selector == S_FLOAT {
+        if args.len() > 0 && !(args[0] is .Float(_)) {
+            e.error("bad arguments for message 'float' to object 'message'")
+            return
+        }
+        one = [.Float(number_at(args, 0))]
+    } else if selector == S_SYMBOL {
+        let s = if args.len() > 0 && args[0] is .Symbol(v) { v } else { S_EMPTY }
+        one = [.Symbol(s)]
+    }
+    match target {
+        .Some(name) => { let _ = e.send(name, selector, one) }
+        .None => e.output(id, 0, selector, one)
+    }
+}
+
+pub fn Engine.expand(mut e: Engine, atom: Atom, args: [Atom], zero: f32) -> Atom {
+    match atom {
+        .Dollar(n) => {
+            if n == 0 { return .Float(zero) }
+            if n <= args.len() { return args[n - 1] }
+            e.error("$$$n: argument number out of range")
+            .Float(0.0)
+        }
+        .DollarSymbol(s) => {
+            if expand_symbol(mut e.symbols, s, args, zero, false) is .Some(full) { return .Symbol(full) }
+            let name = e.symbols.name(s)
+            e.error("$name: argument number out of range")
+            .Symbol(s)
+        }
+        _ => atom
+    }
+}
+
+pub fn Engine.stop_clock(mut e: Engine, id: u64) {
+    e.alarms.retain { a => a.object != id }
+}
+
+/// Sets an object's clock to go off after `delay`, in the object's own unit.
+pub fn Engine.start_clock(mut e: Engine, id: u64, delay: f64) {
+    e.stop_clock(id)
+    let unit = e.objects[id].unit
+    let scale = if unit > 0.0 { unit } else { 0.0 - unit * (UNITS_PER_MSEC * 1000.0 / e.sample_rate.to_f64()) }
+    let time = std.f64.max(e.time + scale * delay, e.time)
+    let i = e.alarms.len()
+    while i > 0 && e.alarms[i - 1].time > time { i -= 1 }
+    e.alarms.insert(i, Alarm { time, object: id }) ?? ()
+}
+
+/// Milliseconds since an earlier `Engine.time`.
+pub fn Engine.since(e: Engine, time: f64) -> f64 { (e.time - time) / UNITS_PER_MSEC }
+
+/// Runs one block: first the clocks that are due, then the DSP chain.
+/// Samples are interleaved. `sound_in` and `sound_out` hold 64 frames.
+pub fn Engine.tick(mut e: Engine, sound_in: [f32], mut sound_out: [f32]) {
+    for frame in 0..BLOCK {
+        for c in 0..e.channels_in { e.sound_in[c * BLOCK + frame] = sound_in[frame * e.channels_in + c] }
+    }
+    for i in 0..e.sound_out.len() { e.sound_out[i] = 0.0 }
+    let next = e.time + (64.0 / e.sample_rate).to_f64() * (UNITS_PER_MSEC * 1000.0)
+    while e.alarms.len() > 0 && e.alarms[0].time < next {
+        let alarm = e.alarms[0]
+        e.alarms.try_remove(0) ?? alarm
+        e.time = alarm.time
+        e.clock_fired(alarm.object)
+    }
+    e.time = next
+    if e.dsp { e.run_chain() }
+    for frame in 0..BLOCK {
+        for c in 0..e.channels_out { sound_out[frame * e.channels_out + c] = e.sound_out[c * BLOCK + frame] }
+    }
+}

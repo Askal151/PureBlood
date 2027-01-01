@@ -1,0 +1,7 @@
+/// The tape loop rig as a native program. Blood draws every pixel and computes every sample; `mac/host.m` only opens the window and the audio devices.
+Package {
+    name: "manticore"
+    deps: [Dep { name: "pd", source: .Path { path: "../pd-blood" }, caps: [.Fs] }]
+    caps: [.Fs]
+    ffi: Ffi { symbols: ["mtc_*"] }
+}

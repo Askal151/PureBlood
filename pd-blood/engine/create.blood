@@ -1,0 +1,468 @@
+/// Turns the text of a box into an object.
+namespace pd
+
+/// What a class name stands for.
+priv struct Class {
+    /// The name that Pd shows in messages. `f` is a `float`, for example.
+    name: str
+    kind: Kind
+    /// Creation arguments: `f` for a number, `s` for a symbol, `*` for anything.
+    takes: str
+    inlets: u64
+    signal_inlets: u64
+    outlets: u64
+    signal_outlets: u64
+}
+
+pub fn new_object(kind: Kind, inlets: u64, signal_inlets: u64, outlets: u64, signal_outlets: u64) -> Object {
+    let wires: Vec<Vec<Wire>> = []
+    for i in 0..outlets { wires.push([]) }
+    Object {
+        kind, name: S_EMPTY, canvas: 0, column: 0.0, inlets, signal_inlets, signal_outlets, wires: move wires
+        atoms: [], hot: 0.0, cold: 0.0, extra: 0.0, x: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], n: [0, 0, 0, 0]
+        unit: UNITS_PER_MSEC, symbol: S_EMPTY, memory: [], sums: [], segments: []
+        scalars: Vec.filled(signal_index(signal_inlets, inlets), 0.0), linked: 0, ins: [], outs: []
+    }
+}
+
+/// A class without signals.
+priv fn control(name: str, kind: Kind, takes: str, inlets: u64, outlets: u64) -> Option<Class> {
+    .Some(Class { name: name.clone(), kind, takes: takes.clone(), inlets, signal_inlets: 0, outlets, signal_outlets: 0 })
+}
+
+/// A class whose first `signals` inlets and only outlet carry signals.
+priv fn signal(name: str, kind: Kind, takes: str, inlets: u64, signals: u64) -> Option<Class> {
+    .Some(Class {
+        name: name.clone(), kind, takes: takes.clone(), inlets, signal_inlets: (1 << signals) - 1
+        outlets: 1, signal_outlets: 1
+    })
+}
+
+/// A class that takes a signal but doesn't send one.
+priv fn sink(name: str, kind: Kind, takes: str, outlets: u64) -> Option<Class> {
+    .Some(Class { name: name.clone(), kind, takes: takes.clone(), inlets: 1, signal_inlets: 1, outlets, signal_outlets: 0 })
+}
+
+priv fn find_class(name: str) -> Option<Class> {
+    match name {
+        "bang" | "b" => control("bang", .Bang, "", 1, 1)
+        "float" | "f" => control("float", .Float, "f", 2, 1)
+        "int" | "i" => control("int", .Int, "f", 2, 1)
+        "symbol" => control("symbol", .SymbolHolder, "s", 2, 1)
+        "send" | "s" => control("send", .Send, "s", 1, 0)
+        "receive" | "r" => control("receive", .Receive, "s", 0, 1)
+        "select" | "sel" => control("select", .Select, "*", 1, 0)
+        "route" => control("route", .Route, "*", 1, 0)
+        "pack" => control("pack", .Pack, "*", 1, 1)
+        "unpack" => control("unpack", .Unpack, "*", 1, 0)
+        "trigger" | "t" => control("trigger", .Trigger, "*", 1, 0)
+        "spigot" => control("spigot", .Spigot, "f", 2, 1)
+        "moses" => control("moses", .Moses, "f", 2, 2)
+        "until" => control("until", .Until, "", 2, 1)
+        "swap" | "fswap" => control("swap", .Swap, "f", 2, 2)
+        "change" => control("change", .Change, "f", 1, 1)
+        "value" | "v" => control("value", .Value, "s", 1, 1)
+        "random" => control("random", .Random, "f", 2, 1)
+        "print" => control("print", .Print, "*", 1, 0)
+        "loadbang" => control("loadbang", .LoadBang, "", 1, 1)
+        "metro" => control("metro", .Metro, "ffs", 2, 1)
+        "delay" | "del" => control("delay", .Delay, "ffs", 2, 1)
+        "timer" => control("timer", .Timer, "fs", 2, 1)
+        "line" => control("line", .Line, "ff", 3, 1)
+        "clip" => control("clip", .Clip, "ff", 3, 1)
+        "inlet" => control("inlet", .Inlet, "", 0, 1)
+        "outlet" => control("outlet", .Outlet, "", 1, 0)
+        "osc~" => signal("osc~", .Osc, "f", 2, 1)
+        "cos~" => signal("cos~", .CosWave, "f", 1, 1)
+        "phasor~" => signal("phasor~", .Phasor, "f", 2, 1)
+        "noise~" => signal("noise~", .Noise, "", 1, 0)
+        "sig~" => signal("sig~", .Sig, "*", 1, 0)
+        "line~" => signal("line~", .LineSignal, "", 2, 0)
+        "vline~" => signal("vline~", .VLine, "", 3, 0)
+        "clip~" => signal("clip~", .ClipSignal, "ff", 3, 1)
+        "lop~" => signal("lop~", .LowPass, "f", 2, 2)
+        "hip~" => signal("hip~", .HighPass, "f", 2, 1)
+        "bp~" => signal("bp~", .BandPass, "ff", 3, 1)
+        "samphold~" => signal("samphold~", .SampleHold, "", 2, 2)
+        "rpole~" => signal("rpole~", .RealPole, "f", 2, 2)
+        "vcf~" => .Some(Class { name: "vcf~", kind: .VoltageFilter, takes: "f", inlets: 3, signal_inlets: 3, outlets: 2, signal_outlets: 3 })
+        "rzero~" => signal("rzero~", .RealZero, "f", 2, 2)
+        "snapshot~" => sink("snapshot~", .Snapshot, "", 1)
+        "env~" => sink("env~", .Envelope, "ff", 1)
+        "dac~" => sink("dac~", .Dac, "*", 0)
+        "adc~" => signal("adc~", .Adc, "*", 1, 0)
+        "send~" | "s~" => sink("send~", .SendSignal, "sf", 0)
+        "receive~" | "r~" => signal("receive~", .ReceiveSignal, "s", 1, 0)
+        "throw~" => sink("throw~", .Throw, "s", 0)
+        "catch~" => signal("catch~", .Catch, "sf", 1, 0)
+        "delwrite~" => sink("delwrite~", .DelayWrite, "sff", 0)
+        "delread~" => signal("delread~", .DelayRead, "sf", 1, 0)
+        "delread4~" | "vd~" => signal("delread4~", .DelayRead4, "s", 1, 1)
+        "inlet~" => signal("inlet~", .InletSignal, "", 0, 0)
+        "outlet~" => sink("outlet~", .OutletSignal, "", 0)
+        _ => find_math(name)
+    }
+}
+
+priv fn find_math(name: str) -> Option<Class> {
+    if binary_math(name) is .Some(op) { return control(name, .Binary(op), if op == .Atan2 { "" } else { "f" }, 2, 1) }
+    if unary_math(name) is .Some(op) { return control(name, .Unary(op), "", 1, 1) }
+    if !name.ends_with("~") { return .None }
+    let plain: str = name[..name.len() - 1].clone()
+    if binary_math(plain) is .Some(op) {
+        if op == .Add || op == .Sub || op == .Mul || op == .Div || op == .Max || op == .Min || op == .Log || op == .Pow {
+            return signal(name, .SignalBinary(op), "*", 2, 1)
+        }
+        return .None
+    }
+    if unary_math(plain) is .Some(op) {
+        if op == .Sin || op == .Cos || op == .Tan || op == .Atan { return .None }
+        return signal(name, .SignalUnary(op), "", 1, 1)
+    }
+    .None
+}
+
+priv fn binary_math(name: str) -> Option<Math> {
+    match name {
+        "+" => .Some(.Add)
+        "-" => .Some(.Sub)
+        "*" => .Some(.Mul)
+        "/" => .Some(.Div)
+        "pow" => .Some(.Pow)
+        "max" => .Some(.Max)
+        "min" => .Some(.Min)
+        "log" => .Some(.Log)
+        "==" => .Some(.Equal)
+        "!=" => .Some(.Unequal)
+        ">" => .Some(.Greater)
+        "<" => .Some(.Less)
+        ">=" => .Some(.GreaterEqual)
+        "<=" => .Some(.LessEqual)
+        "&" => .Some(.BitAnd)
+        "&&" => .Some(.And)
+        "|" => .Some(.BitOr)
+        "||" => .Some(.Or)
+        "<<" => .Some(.ShiftLeft)
+        ">>" => .Some(.ShiftRight)
+        "%" => .Some(.Percent)
+        "mod" => .Some(.Mod)
+        "div" => .Some(.IntDiv)
+        "atan2" => .Some(.Atan2)
+        _ => .None
+    }
+}
+
+priv fn unary_math(name: str) -> Option<Math> {
+    match name {
+        "sin" => .Some(.Sin)
+        "cos" => .Some(.Cos)
+        "tan" => .Some(.Tan)
+        "atan" => .Some(.Atan)
+        "sqrt" => .Some(.Sqrt)
+        "exp" => .Some(.Exp)
+        "abs" => .Some(.Abs)
+        "wrap" => .Some(.Wrap)
+        "mtof" => .Some(.Mtof)
+        "ftom" => .Some(.Ftom)
+        "rmstodb" => .Some(.RmsToDb)
+        "dbtorms" => .Some(.DbToRms)
+        "powtodb" => .Some(.PowToDb)
+        "dbtopow" => .Some(.DbToPow)
+        _ => .None
+    }
+}
+
+/// Creates the object that a box's text asks for. `.None` means there is no such object.
+pub fn Engine.create(mut e: Engine, c: u64, column: f32, text: [Atom]) -> Option<u64> needs { std.sys.Fs } {
+    if text.len() == 0 { return .None }
+    // `[5]` is `[float 5]`, and `[1 2]` is `[list 1 2]`.
+    if text[0] is .Float(_) {
+        let words: Vec<Atom> = [.Symbol(if text.len() == 1 { S_FLOAT } else { S_LIST })]
+        for atom in text { words.push(atom) }
+        return e.create(c, column, words)
+    }
+    let .Symbol(s) = text[0] else { return .None }
+    let name = e.symbols.name(s)
+    let args: Vec<Atom> = text[1..].to_vec()
+    if name == "list" { return e.create_list(c, column, args) }
+    if name == "pd" { return .Some(e.create_subpatch(c, column)) }
+    if find_class(name) is .Some(class) {
+        if !e.arguments_fit(name, class.takes, args) { return .None }
+        let o = new_object(class.kind, class.inlets, class.signal_inlets, class.outlets, class.signal_outlets)
+        if class.kind == .Sig && args.len() > 1 { return .None }
+        e.set_up(mut o, name, args)
+        let shown = e.symbols.intern(class.name)
+        let id = e.add(c, column, shown, move o)
+        e.bind_new(id)
+        return .Some(id)
+    }
+    e.create_abstraction(c, column, name, move args)
+}
+
+priv fn Engine.create_list(mut e: Engine, c: u64, column: f32, args: [Atom]) -> Option<u64> {
+    let function = if args.len() > 0 && args[0] is .Symbol(s) { e.symbols.name(s) } else { "" }
+    let kind: Kind = .ListAppend
+    let from: u64 = 1
+    let inlets: u64 = 1
+    let outlets: u64 = 1
+    match function {
+        "" => {
+            from = 0
+            inlets = 2
+        }
+        "append" => { inlets = 2 }
+        "prepend" => {
+            kind = .ListPrepend
+            inlets = 2
+        }
+        "split" => {
+            kind = .ListSplit
+            inlets = 2
+            outlets = 3
+        }
+        "trim" => { kind = .ListTrim }
+        "length" => { kind = .ListLength }
+        "fromsymbol" | "tosymbol" | "store" => { return .None }
+        _ => {
+            e.error("list $function: unknown function")
+            return .None
+        }
+    }
+    let o = new_object(kind, inlets, 0, outlets, 0)
+    o.atoms = args[from..].to_vec()
+    o.cold = number_at(args, 1)
+    let name = e.symbols.intern("list ${if function == "" { "append" } else { function }}")
+    .Some(e.add(c, column, name, move o))
+}
+
+/// Pd refuses a box when a creation argument has the wrong type.
+priv fn Engine.arguments_fit(mut e: Engine, name: str, takes: str, args: [Atom]) -> bool {
+    if takes == "*" { return true }
+    let i: u64 = 0
+    while i < takes.len() && i < args.len() {
+        let number = takes.byte(i) == 'f'
+        let fits = if args[i] is .Float(f) { number || f == 0.0 } else { !number }
+        if !fits {
+            e.error("bad arguments for message '$name' to object 'objectmaker'")
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+priv fn symbol_at(args: [Atom], i: u64) -> u64 {
+    if i < args.len() && args[i] is .Symbol(s) { s } else { S_EMPTY }
+}
+
+priv fn add_outlets(mut o: Object, count: u64) {
+    for i in 0..count { o.wires.push([]) }
+}
+
+/// Fills in a new object from its creation arguments.
+priv fn Engine.set_up(mut e: Engine, mut o: Object, name: str, args: [Atom]) {
+    let a = number_at(args, 0)
+    let b = number_at(args, 1)
+    match o.kind {
+        .Float | .Int | .Change => { o.hot = a }
+        .Spigot | .Moses | .Swap | .Binary(_) => { o.cold = a }
+        .SymbolHolder | .Receive | .Throw | .ReceiveSignal | .Catch | .SendSignal | .DelayRead4 => { o.symbol = symbol_at(args, 0) }
+        .Send | .Value => {
+            o.symbol = symbol_at(args, 0)
+            if o.symbol == S_EMPTY { o.inlets = 2 }
+        }
+        .Select | .Route => {
+            // The first argument's type is everyone's type.
+            let numbers = args.len() == 0 || args[0] is .Float(_)
+            let count = std.num.max(args.len(), 1)
+            for i in 0..count {
+                o.atoms.push(if numbers { Atom.Float(number_at(args, i)) } else { Atom.Symbol(symbol_at(args, i)) })
+            }
+            add_outlets(mut o, count + 1)
+            if count == 1 { o.inlets = 2 }
+        }
+        .Pack | .Unpack => e.set_up_pack(mut o, args)
+        .Trigger => e.set_up_trigger(mut o, args)
+        .Random => {
+            o.cold = a
+            e.random_seed = next_seed(e.random_seed)
+            o.n[0] = (e.random_seed & 0x7fff_ffff).to_i64()
+        }
+        .Print => {
+            let label = "print"
+            if args.len() == 1 && args[0] is .Symbol(s) {
+                label = e.symbols.name(s)
+                if label == "-n" { label = "" }
+            } else if args.len() > 0 {
+                label = atoms_text(e.symbols, args)
+            }
+            o.symbol = e.symbols.intern(label)
+        }
+        .Metro | .Delay => {
+            o.x[0] = if o.kind == .Metro && a <= 0.0 { 1.0 } else { std.num.max(a, 0.0).to_f64() }
+            if b != 0.0 { e.set_tempo(mut o, b, symbol_at(args, 2)) }
+        }
+        .Timer => {
+            o.x[0] = e.time
+            if a != 0.0 { e.set_tempo(mut o, a, symbol_at(args, 1)) }
+        }
+        .Line => {
+            o.hot = a
+            o.cold = a
+            o.extra = b
+            o.x = [e.time, e.time, 1.0, 0.0, 0.0, 0.0]
+        }
+        .Clip | .ClipSignal => {
+            o.cold = a
+            o.extra = b
+        }
+        .Osc | .CosWave | .Phasor => { o.scalars[0] = a }
+        .Noise => {
+            e.noise_seed = std.i32.wrapping_mul(e.noise_seed, 1319)
+            o.n[0] = e.noise_seed.to_i64()
+        }
+        .Sig => { o.hot = a }
+        .VLine => {
+            o.x = [0.0, 0.0, e.time, e.time, e.time, 1.0e20]
+        }
+        .LowPass | .RealPole | .RealZero => { o.scalars[1] = a }
+        .HighPass => {
+            o.x[0] = 44100.0
+            set_high_pass(mut o, a)
+        }
+        .VoltageFilter => { o.extra = a }
+        .BandPass => {
+            o.x[5] = 44100.0
+            set_band_pass(mut o, a, b)
+        }
+        .SignalBinary(_) => {
+            if args.len() > 1 { e.log.push("$name: extra arguments ignored\n") }
+            if args.len() > 0 { o.cold = a } else {
+                o.signal_inlets = 3
+                o.scalars.push(0.0)
+            }
+        }
+        .Dac | .Adc => {
+            o.atoms = args.to_vec()
+            if args.len() == 0 { o.atoms = [.Float(1.0), .Float(2.0)] }
+            let count = o.atoms.len()
+            if o.kind == .Dac {
+                o.inlets = count
+                o.signal_inlets = (1 << count) - 1
+                o.scalars = Vec.filled(count, 0.0)
+            } else {
+                o.signal_outlets = (1 << count) - 1
+                add_outlets(mut o, count - 1)
+            }
+        }
+        .DelayWrite => {
+            o.symbol = symbol_at(args, 0)
+            if o.symbol == S_EMPTY { o.symbol = e.symbols.intern("delwrite~") }
+            o.cold = b
+        }
+        .DelayRead => {
+            o.symbol = symbol_at(args, 0)
+            o.cold = b
+            o.x[0] = 1.0
+            o.x[1] = 1.0
+        }
+        .Envelope => set_up_envelope(mut o, a, b)
+        _ => ()
+    }
+}
+
+/// Gives a new object its receiver name.
+priv fn Engine.bind_new(mut e: Engine, id: u64) {
+    let named = e.objects[id].kind is .Receive | .SendSignal | .Catch | .DelayWrite
+    if e.objects[id].kind is .Value {
+        let name = e.objects[id].symbol
+        if !e.values.contains(name) {
+            e.values.insert(name, 0.0)
+            e.bind(name, id)
+        }
+    } else if named && (e.objects[id].symbol != S_EMPTY || e.objects[id].kind is .Receive) {
+        let name = e.objects[id].symbol
+        e.bind(name, id)
+    }
+}
+
+@overflow(wrap)
+priv fn next_seed(seed: u32) -> u32 { seed * 435898247 + 938284287 }
+
+priv fn Engine.set_up_pack(mut e: Engine, mut o: Object, args: [Atom]) {
+    let packing = o.kind == .Pack
+    let given: Vec<Atom> = if args.len() == 0 { [.Float(0.0), .Float(0.0)] } else { args.to_vec() }
+    for atom in given {
+        if atom is .Symbol(s) {
+            let word = e.symbols.name(s)
+            let letter = if word.len() > 0 { word.byte(0) } else { 0 }
+            if letter == 's' {
+                o.atoms.push(.Symbol(S_SYMBOL))
+            } else {
+                if letter == 'p' {
+                    e.error("${if packing { "pack" } else { "unpack" }}: pointers aren't supported yet")
+                } else if letter != 'f' {
+                    e.error("${if packing { "pack" } else { "unpack" }}: $word: bad type")
+                }
+                o.atoms.push(.Float(0.0))
+            }
+        } else {
+            o.atoms.push(atom)
+        }
+    }
+    if packing { o.inlets = given.len() } else { add_outlets(mut o, given.len()) }
+}
+
+/// Stores what each outlet sends: a selector, or the empty symbol for `anything`.
+priv fn Engine.set_up_trigger(mut e: Engine, mut o: Object, args: [Atom]) {
+    let given: Vec<Atom> = if args.len() == 0 { [.Symbol(S_BANG), .Symbol(S_BANG)] } else { args.to_vec() }
+    for atom in given {
+        let sends = S_FLOAT
+        if atom is .Symbol(s) {
+            let word = e.symbols.name(s)
+            let letter = if word.len() > 0 { word.byte(0) } else { 0 }
+            if letter == 'b' {
+                sends = S_BANG
+            } else if letter == 'l' {
+                sends = S_LIST
+            } else if letter == 's' {
+                sends = S_SYMBOL
+            } else if letter == 'a' {
+                sends = S_EMPTY
+            } else if letter == 'p' {
+                sends = e.symbols.intern("pointer")
+            } else if letter != 'f' {
+                e.error("trigger: $word: bad type")
+            }
+        }
+        o.atoms.push(.Symbol(sends))
+    }
+    add_outlets(mut o, given.len())
+}
+
+/// Reads a unit such as `1 sec` or `60 permin`, as `parsetimeunits` does.
+pub fn Engine.set_tempo(mut e: Engine, mut o: Object, given: f32, unit_name: u64) {
+    let amount = if given <= 0.0 { 1.0 } else { given.to_f64() }
+    let name = e.symbols.name(unit_name)
+    let per = name.starts_with("per")
+    let word: str = if per { name[3..].clone() } else { name.clone() }
+    let samples = word.starts_with("sam")
+    let scale: f64 = 1.0
+    if word.starts_with("sec") {
+        scale = 1000.0
+    } else if word.starts_with("min") {
+        scale = 60000.0
+    } else if word != "millisecond" && word != "msec" && !samples {
+        if name == "" {
+            e.error("tempo setting needs time unit ('sec', 'samp', 'permin', etc.")
+        } else {
+            e.error("$name: unknown time unit")
+        }
+        o.unit = UNITS_PER_MSEC
+        return
+    }
+    let size = (if per { scale / amount } else { scale * amount }).to_f32().to_f64()
+    // Pd keeps the unit as a 32-bit float.
+    let unit = if samples { 0.0 - size } else { size * UNITS_PER_MSEC }
+    o.unit = unit.to_f32().to_f64()
+}

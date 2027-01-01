@@ -1,0 +1,1565 @@
+/// The program's state, what the mouse and keys do to it, and the picture of each frame.
+namespace manticore
+
+/// The space that the boxes need.
+pub const DESK_W: i64 = 640
+pub const DESK_H: i64 = 400
+/// The width of the whole desk. The window shows a part of it.
+pub const WORLD: i64 = 1480
+/// The most boxes on the desk. More could be too much work for the sound.
+priv const MOST: u64 = 24
+priv const ESCAPE: u8 = 27
+priv const BACKSPACE: u8 = 8
+priv const DELETE: u8 = 127
+
+/// Where the tabs at the edges are.
+priv const MORE_Y: i64 = 150
+
+/// What is under the mouse.
+@derive(Copy, Eq)
+priv enum Hit {
+    Nothing
+    Knob { node: u64, which: u64 }
+    Button { node: u64, which: u64 }
+    Input { node: u64, port: u64 }
+    Output(u64)
+    Piano { node: u64, note: i64 }
+    Body(u64)
+    Cable(u64)
+    /// The tab at the edge of the window: true is the right one.
+    More(bool)
+    /// A slot of the tool tray, or its edge.
+    Tool(u64)
+    Tray
+    /// The arrow at an end of the tray, where more tools are: true is the right one.
+    Shelf(bool)
+    /// The display of a NEO.
+    Display(u64)
+    /// The window of a Walkman.
+    Cassette(u64)
+}
+
+/// What the held mouse button is doing.
+@derive(Copy, Eq)
+priv enum Drag {
+    Nothing
+    Knob { node: u64, which: u64, y: f64, value: f64 }
+    Button(u64)
+    /// The empty desk, from a place of the mouse and of the desk.
+    Desk { x: f64, pan: i64 }
+    Wire { from: u64, color: u64 }
+    Piano(i64)
+    /// `fresh` is a box that just came out of the tray and hasn't left it yet.
+    Body { node: u64, dx: i64, dy: i64, fresh: bool }
+    /// The mouse went down on a cassette. It is a click if it doesn't move.
+    Cassette { node: u64, x: i64, y: i64 }
+}
+
+/// Something that the opening phrase does later.
+@derive(Copy, Eq)
+priv enum Cue { Press(i64), Release(i64), Record(u64), Finish(u64), Close(u64) }
+
+@derive(Copy)
+priv struct Timer { priv at: f64, priv cue: Cue }
+
+/// The samples of a tape loop on their way to the sound engine.
+pub struct Load { pub serial: u64, pub samples: Vec<f32> }
+
+pub struct App {
+    pub nodes: Vec<Node>
+    pub cables: Vec<Cable>
+    /// How each cable lies, in the same order.
+    priv ropes: Vec<Rope>
+    /// The cable in the player's hand.
+    priv loose: Option<Rope>
+    priv next_serial: u64
+    /// The keyboard that the computer's keys play.
+    priv keyboard: u64
+    /// Numbers for the sound engine that the host hasn't fetched yet.
+    pub out: Vec<Message>
+    pub wants_mic: bool
+    pub started: bool
+    /// Whether it was started before, so that the opening phrase plays once.
+    priv played: bool
+    pub notice: str
+    priv mic: bool
+    priv now: f64
+    priv began: f64
+    /// The boxes on the desk, from the lowest to the topmost. `nodes` also has places of boxes that are gone.
+    pub order: Vec<u64>
+    /// The NEO whose formula the player writes, and the place where the next sign goes.
+    pub writing: Option<u64>
+    pub caret: u64
+    /// The schematic that covers the desk, if one is open.
+    pub sheet: Option<Sheet>
+    /// The sound of the last file, and whether the loop cutter shows it.
+    pub cutter: Option<Cutter>
+    pub cutting: bool
+    /// The tape that waits for a file, and whether the host has to ask the player for one.
+    pub file_for: Option<u64>
+    pub wants_file: bool
+    /// A loop for the sound engine, with the box that plays it.
+    pub load: Option<Load>
+    priv piano: Vec<PianoKey>
+    priv timers: Vec<Timer>
+    priv drag: Drag
+    priv hover: Hit
+    priv x: f64
+    priv y: f64
+    priv wires: u64
+    priv log: str
+    // Pictures, from the slowest to change to the fastest.
+    priv stills: Vec<Stamp>
+    /// The first tool that the tray shows, and how far the wheel has turned towards the next one.
+    pub shelf: u64
+    priv roll: f64
+    priv wood: Picture
+    /// How far the desk is moved to the left, and where it goes.
+    pub pan: i64
+    priv pan_want: i64
+    priv desk_pan: i64
+    priv desk: Picture
+    /// The desk with everything that stands still on it.
+    priv base: Picture
+    priv base_old: bool
+    priv paths: Vec<Vec<Spot>>
+    /// The animation step of the last frame, and whether the player did something since.
+    priv drawn: i64
+    priv touched: bool
+    priv screen: Picture
+    priv shown: Picture
+    priv splash: Splash
+}
+
+pub fn App.new() -> App {
+    let stills: Vec<Stamp> = []
+    for kind in 0..KINDS { stills.push(draw_still(make_node(kind))) }
+    let a = App {
+        nodes: [], stills, shelf: 0, roll: 0.0, cables: [], ropes: [], loose: .None, next_serial: 1, keyboard: 0, out: [], wants_mic: false, started: false, played: false
+        notice: "", mic: false, now: 0.0, began: -1.0, order: [], writing: .None, caret: 0, sheet: .None, cutter: .None, cutting: false, file_for: .None, wants_file: false, load: .None, piano: make_piano(), timers: [], drag: .Nothing, hover: .Nothing, x: 0.0, y: 0.0
+        wires: 0, log: "", wood: Picture.new(0, 0), pan: 0, pan_want: 0, desk_pan: 0, desk: Picture.new(0, 0), base: Picture.new(0, 0), base_old: true, drawn: -1, touched: true, paths: []
+        screen: Picture.new(0, 0), shown: Picture.new(0, 0), splash: Splash.new(1, 1)
+    }
+    for q in first_places() { let _ = a.add_box(q.kind, q.x, q.y) }
+    // The first NEO, the drone box, the Benjolin and the Tesla coil wait, so that the opening phrase is quiet.
+    for id in 0..a.nodes.len() { if a.nodes[id].kind == NEO || a.nodes[id].kind == DRONE || a.nodes[id].kind == BENJOLIN || a.nodes[id].kind == TESLA { a.press(id, .Switch) } }
+    for c in first_cables() { let _ = a.connect(c.from, c.to, c.port, c.color) }
+    a
+}
+
+/// Puts a new box on the desk and starts its patch.
+pub fn App.add_box(mut a: App, kind: u64, x: i64, y: i64) -> u64 {
+    let n = make_node(kind)
+    n.x = x
+    n.y = y
+    n.serial = a.next_serial
+    a.next_serial += 1
+    a.send("+$kind", n.serial.to_f64())
+    let id = a.nodes.len()
+    // Use the place of a box that is gone.
+    for i in 0..a.nodes.len() { if !a.order.contains(i) { id = i } }
+    if id == a.nodes.len() { a.nodes.push(move n) } else { a.nodes[id] = move n }
+    a.order.push(id)
+    if kind == NEO { send_formula(mut a.out, a.nodes[id]) }
+    a.send_node(id)
+    if kind == KEYS { a.keyboard = id }
+    a.base_old = true
+    id
+}
+
+/// Takes a box away, with its cables and its patch.
+pub fn App.remove_box(mut a: App, id: u64) {
+    a.stop_phrase()
+    a.release_all()
+    if a.writing == .Some(id) { a.writing = .None }
+    if a.file_for == .Some(id) { a.file_for = .None }
+    if a.cutter is .Some(c) { if c.node == id { a.cutter = .None } }
+    let i: u64 = 0
+    while i < a.cables.len() { if a.cables[i].from == id || a.cables[i].to == id { let _ = a.unplug(i) } else { i += 1 } }
+    a.order.retain { k => k != id }
+    // The cables fade out before the patch goes.
+    a.later(0.08, .Close(a.nodes[id].serial))
+    if a.keyboard == id { for k in a.order { if a.nodes[k].kind == KEYS { a.keyboard = k } } }
+    a.hover = .Nothing
+    a.base_old = true
+}
+
+// ---- sound ----
+
+priv fn App.send(mut a: App, name: str, value: f64) { a.out.push(Message { name: name.clone(), value: value.to_f32() }) }
+
+priv fn App.send_node(mut a: App, id: u64) {
+    for i in 0..a.nodes[id].knobs.len() { send_knob(mut a.out, a.nodes[id], i) }
+    if a.nodes[id].kind == NEO {
+        a.send("~b${a.nodes[id].serial}", if a.nodes[id].board.one_bit { 1.0 } else { 0.0 })
+        a.send("~o${a.nodes[id].serial}", if a.nodes[id].on { 1.0 } else { 0.0 })
+    }
+}
+
+priv fn App.send_cable(mut a: App, c: Cable, on: bool) { a.send("n${a.nodes[c.to].serial}-in${c.port + 1}", if on { a.nodes[c.from].serial.to_f64() } else { 0.0 }) }
+
+/// Silences or opens every amp.
+priv fn App.send_amps(mut a: App, on: bool) {
+    for id in a.order.clone() { if a.nodes[id].kind == AMP { if on { a.send_node(id) } else { a.send("n${a.nodes[id].serial}-level", 0.0) } } }
+}
+
+/// Leaves the first screen. The first time, both tapes record a slow phrase, so that there's something to hear.
+pub fn App.start(mut a: App) {
+    if a.started { return }
+    a.started = true
+    a.touched = true
+    a.send_amps(true)
+    if a.played { return }
+    a.played = true
+    for r in mut a.ropes { r.still = false }
+    let notes: [i64; 8] = [0, 7, 11, 14, 4, 12, 9, 2]
+    let from: [f64; 8] = [0.3, 1.0, 1.7, 2.6, 3.4, 4.5, 6.0, 7.5]
+    let long: [f64; 8] = [0.9, 0.9, 1.0, 1.1, 0.7, 1.2, 1.2, 1.5]
+    for i in 0..8 {
+        a.later(from[i], .Press(notes[i]))
+        a.later(from[i] + long[i], .Release(notes[i]))
+    }
+    a.record(2, true)
+    a.later(4.3, .Finish(2))
+    a.later(4.3, .Record(3))
+    a.later(9.7, .Finish(3))
+}
+
+/// Goes back to the first screen. The sound fades out, but the desk and the loops stay as they are.
+pub fn App.leave(mut a: App) {
+    if !a.started { return }
+    a.mouse_up()
+    a.stop_phrase()
+    a.release_all()
+    a.stop_recording()
+    a.send_amps(false)
+    a.started = false
+    a.sheet = .None
+    a.close_cutter()
+    a.writing = .None
+    a.hover = .Nothing
+    a.began = a.now
+    a.drawn = -1
+}
+
+priv fn App.later(mut a: App, wait: f64, cue: Cue) { a.timers.push(Timer { at: a.now + wait, cue }) }
+
+/// The player takes over from the opening phrase.
+priv fn App.stop_phrase(mut a: App) {
+    let before = a.timers.len()
+    a.timers.retain { t => t.cue is .Close(_) }
+    if a.timers.len() == before { return }
+    a.stop_recording()
+    a.release_all()
+}
+
+priv fn App.stop_recording(mut a: App) { for id in a.order.clone() { if a.nodes[id].record { a.record(id, false) } } }
+
+priv fn App.record(mut a: App, id: u64, on: bool) {
+    a.nodes[id].record = on
+    a.send("n${a.nodes[id].serial}-rec", if on { 1.0 } else { 0.0 })
+}
+
+priv fn App.has_keyboard(a: App) -> bool { a.order.contains(a.keyboard) && a.nodes[a.keyboard].kind == KEYS }
+
+/// Plays a note on the keyboard that was used last.
+priv fn App.note_on(mut a: App, note: i64) {
+    if !a.has_keyboard() { return }
+    let id = a.keyboard
+    if a.nodes[id].held[note.to_u64()] { return }
+    // The voice that has been free for longest, or else the oldest note.
+    let best: u64 = 0
+    for i in 1..VOICES {
+        let v = a.nodes[id].voices[i]
+        let b = a.nodes[id].voices[best]
+        if (v.note < 0) == (b.note < 0) { if v.since < b.since { best = i } } else if v.note < 0 { best = i }
+    }
+    let old = a.nodes[id].voices[best].note
+    if old >= 0 { a.nodes[id].held[old.to_u64()] = false }
+    a.nodes[id].voices[best] = Voice { note, since: a.now }
+    a.nodes[id].held[note.to_u64()] = true
+    let name = "n${a.nodes[id].serial}-k$best"
+    a.send("$name-pitch", 123.47 * std.f64.pow(2.0, (note + 1).to_f64() / 12.0))
+    a.send("$name-time", 45.0)
+    a.send("$name-gate", 1.0)
+}
+
+priv fn App.note_off(mut a: App, note: i64) { if a.has_keyboard() { a.let_go(a.keyboard, note) } }
+
+priv fn App.let_go(mut a: App, id: u64, note: i64) {
+    a.nodes[id].held[note.to_u64()] = false
+    for i in 0..VOICES {
+        if a.nodes[id].voices[i].note != note { continue }
+        a.nodes[id].voices[i] = Voice { note: -1, since: a.now }
+        let name = "n${a.nodes[id].serial}-k$i"
+        a.send("$name-time", fade_time(a.nodes[id].knobs[1].value) * 1000.0)
+        a.send("$name-gate", 0.0)
+    }
+}
+
+/// Lets go of every note, for when the window loses the keyboard.
+pub fn App.release_all(mut a: App) {
+    for id in a.order.clone() {
+        // A pedal that a key holds down.
+        if a.nodes[id].pressed is .Some(_) && a.drag != .Button(id) { a.lift(id) }
+        if a.nodes[id].kind != KEYS { continue }
+        for note in ZERO..17 { if a.nodes[id].held[note.to_u64()] { a.let_go(id, note) } }
+    }
+}
+
+/// Text that isn't a number counts as 0.
+priv fn number(text: str) -> f64 { std.num.parse_f64(text) catch { std.Malformed { .. } => 0.0 } }
+
+/// Takes text that the patch printed. Meters look like `m-7: 87.5`, in
+/// decibels, and `m-7-2: 87.5` for a mixer's second channel.
+pub fn App.read_log(mut a: App, text: [u8]) {
+    a.log.push(std.text.from_utf8_lossy(text.to_vec()))
+    loop {
+        let end = a.log.find("\n") catch { NotFound {} => return }
+        let line = a.log[0..end].clone()
+        let rest = a.log[end + 1..].clone()
+        a.log = move rest
+        if line.starts_with("m-") {
+            let tail = line[2..].clone()
+            let plain = tail.replace(":", "").replace("-", " ")
+            let words = plain.split(" ")
+            // A level below 1 dB can have a minus sign, so only the first words count.
+            let part = if words.len() == 3 { number(words[1]).to_u64() } else { 0 }
+            let serial = number(words[0]).to_u64()
+            let db = number(words[words.len() - 1])
+            let level = std.f64.clamp((db - 50.0) / 48.0, 0.0, 1.0)
+            for id in a.order {
+                if a.nodes[id].serial != serial { continue }
+                if part == 0 { a.nodes[id].level = level } else if part <= 4 { a.nodes[id].parts[part - 1] = level }
+            }
+        } else if line.starts_with("b-") {
+            // The present step of a Benjolin: `b-14: 0.428571`.
+            let words = line[2..].clone().split(": ")
+            if words.len() != 2 { continue }
+            let serial = number(words[0]).to_u64()
+            for id in a.order {
+                if a.nodes[id].serial != serial { continue }
+                if a.nodes[id].steps.len() >= 48 { a.nodes[id].steps = a.nodes[id].steps[24..].to_vec() }
+                a.nodes[id].steps.push(std.f64.clamp(number(words[1]), -1.0, 1.0))
+            }
+        } else if line.starts_with("l-") {
+            // A looper: `l-17: 2 31 0 3 42`, as `Looper.report` says.
+            let words = line[2..].clone().replace(":", "").split(" ")
+            if words.len() != 6 { continue }
+            let serial = number(words[0]).to_u64()
+            for id in a.order {
+                if a.nodes[id].serial != serial { continue }
+                a.nodes[id].reel = Reel { state: number(words[1]).to_u64(), place: number(words[2]) / 64.0, undone: number(words[3]) != 0.0, layers: number(words[4]).to_u64(), seconds: number(words[5]) / 10.0 }
+            }
+        } else if line.starts_with("g-") {
+            // The memory of a FOG: `g-15: 7Ahk`. The first sign is how loud it is, and each other one is a grain, or a group of pitches.
+            let words = line[2..].clone().split(": ")
+            if words.len() != 2 || words[1].is_empty() { continue }
+            let serial = number(words[0]).to_u64()
+            for id in a.order {
+                if a.nodes[id].serial != serial { continue }
+                if !a.nodes[id].hold && words[1].byte(0) != '-' {
+                    if a.nodes[id].steps.len() >= 122 { a.nodes[id].steps = a.nodes[id].steps[61..].to_vec() }
+                    a.nodes[id].steps.push(std.f64.clamp((words[1].byte(0).to_f64() - 48.0) / 15.0, 0.0, 1.0))
+                }
+                a.nodes[id].dots.clear()
+                for i in 1..words[1].len() { a.nodes[id].dots.push(std.f64.clamp((words[1].byte(i).to_f64() - 48.0) / 63.0, 0.0, 1.0)) }
+            }
+        } else if !line.is_empty() && !line.contains("no matching send") { a.notice = "PATCH: $line" }
+    }
+}
+
+/// The host's answer to `wants_mic`.
+pub fn App.set_mic(mut a: App, ready: bool) {
+    a.mic = ready
+    a.notice = if ready { "" } else { "LINE IN: MACOS REFUSED THE INPUT" }
+    for id in a.order.clone() {
+        if a.nodes[id].kind == LINE {
+            a.nodes[id].on = ready
+            a.send_node(id)
+        }
+    }
+}
+
+/// Lets go of a box's button. Some do something as long as they are held.
+priv fn App.lift(mut a: App, id: u64) {
+    if a.nodes[id].pressed is .Some(.Halt) { a.send("~x${a.nodes[id].serial}", 0.0) }
+    if a.nodes[id].pressed is .Some(.Seed) { a.send("~g${a.nodes[id].serial}", 0.0) }
+    if a.nodes[id].pressed is .Some(.Touch) { a.send("n${a.nodes[id].serial}-touch", 0.0) }
+    a.nodes[id].pressed = .None
+}
+
+priv fn App.press(mut a: App, id: u64, action: Action) {
+    match action {
+        .Switch => {
+            if a.nodes[id].kind == LINE && !a.mic {
+                a.wants_mic = true
+                return
+            }
+            a.nodes[id].on = !a.nodes[id].on
+            a.nodes[id].board.clock = 0.0
+            a.send_node(id)
+        }
+        .Next => {
+            let count = a.nodes[id].board.formulas.len()
+            a.nodes[id].board.which = (a.nodes[id].board.which + 1) % count
+            a.caret = 0
+            a.nodes[id].board.clock = 0.0
+            a.formula_changed(id)
+            a.send("~a${a.nodes[id].serial}", 1.0)
+        }
+        .Tap => {
+            let first = a.nodes[id].first_tap
+            // After two seconds without a tap, a new count begins.
+            if a.nodes[id].taps == 0 || a.now - a.nodes[id].last_tap > 2.1 {
+                a.nodes[id].taps = 1
+                a.nodes[id].first_tap = a.now
+            } else {
+                let ms = (a.now - first) * 1000.0 / a.nodes[id].taps.to_f64()
+                a.nodes[id].taps += 1
+                a.set_knob(id, 0, if a.nodes[id].kind == FOG { std.f64.min(ms / 1000.0 / fog_memory(a.nodes[id].rough), 1.0) } else { delay_knob(std.f64.max(ms, 20.0)) })
+            }
+            a.nodes[id].last_tap = a.now
+        }
+        .Mode => {
+            let old = a.nodes[id].mode
+            a.nodes[id].mode = (old + 1) % 4
+            // The spectral mode has a memory of its own, and it begins empty.
+            if old == SPECTRAL || a.nodes[id].mode == SPECTRAL { a.nodes[id].hold = false }
+            a.nodes[id].taps = 0
+            a.send_node(id)
+        }
+        .Rough => {
+            a.nodes[id].rough = !a.nodes[id].rough
+            a.nodes[id].hold = false
+            a.send_node(id)
+        }
+        .Stomp => a.send("~r${a.nodes[id].serial}", 1.0)
+        .Halt => a.send("~x${a.nodes[id].serial}", 1.0)
+        .Undo => a.send("~u${a.nodes[id].serial}", 1.0)
+        .Hold | .Loop | .Music | .Back => {
+            a.nodes[id].hold = !a.nodes[id].hold
+            a.send_node(id)
+        }
+        .Seed => {
+            a.send("~g${a.nodes[id].serial}", 1.0)
+            // The grains keep the time of the taps only until the memory is over. The knob keeps it for good.
+            if a.nodes[id].mode == DELAYED && !a.nodes[id].hold { a.press(id, .Tap) }
+        }
+        .Voice(which) => {
+            a.nodes[id].held[which] = !a.nodes[id].held[which]
+            send_knob(mut a.out, a.nodes[id], which)
+        }
+        .Touch => a.send("n${a.nodes[id].serial}-touch", 1.0)
+        .Lights => { a.nodes[id].board.show = (a.nodes[id].board.show + 1) % 3 }
+        .Bits => {
+            a.nodes[id].board.one_bit = !a.nodes[id].board.one_bit
+            a.send_node(id)
+        }
+        .Mute(channel) => {
+            a.nodes[id].mute[channel] = !a.nodes[id].mute[channel]
+            a.send_node(id)
+        }
+        .Play => {
+            a.nodes[id].on = true
+            a.send_node(id)
+        }
+        .Stop => {
+            a.nodes[id].on = false
+            a.record(id, false)
+            a.send_node(id)
+        }
+        .Record => {
+            a.stop_phrase()
+            let on = !a.nodes[id].record
+            a.record(id, on)
+            if on && !a.nodes[id].on { a.press(id, .Play) }
+        }
+        .Eject => {
+            if a.nodes[id].lid > 0.0 { return }
+            a.stop_phrase()
+            a.record(id, false)
+            a.nodes[id].next = []
+            a.nodes[id].sound = ""
+            a.nodes[id].lid = 0.001
+            a.send_node(id)
+        }
+    }
+}
+
+// ---- the formula editor ----
+
+/// Reads a formula again after it changed, and plays it if it is right.
+priv fn App.formula_changed(mut a: App, id: u64) {
+    let which = a.nodes[id].board.which
+    let r = read_formula(a.nodes[id].board.formulas[which])
+    if r.why.is_empty() {
+        a.nodes[id].board.program = r.program
+        send_formula(mut a.out, a.nodes[id])
+    }
+    a.nodes[id].board.why = r.why
+    a.nodes[id].board.at = r.at
+}
+
+/// The formula that the player writes at the moment, or nothing.
+pub fn App.written(a: App) -> str {
+    let .Some(id) = a.writing else { return "" }
+    a.nodes[id].board.formulas[a.nodes[id].board.which].clone()
+}
+
+/// Puts signs in at the caret. Answers false if they don't fit.
+priv fn App.insert(mut a: App, id: u64, signs: str) -> bool {
+    let which = a.nodes[id].board.which
+    let old = a.nodes[id].board.formulas[which].clone()
+    if old.len() + signs.len() > FORMULA_MOST {
+        a.notice = "THE FORMULA IS TOO LONG: $FORMULA_MOST SIGNS AT MOST"
+        return false
+    }
+    a.nodes[id].board.formulas[which] = "${old[0..a.caret]}$signs${old[a.caret..]}"
+    a.caret += signs.len()
+    a.formula_changed(id)
+    true
+}
+
+/// Takes the sign at a place away.
+priv fn App.erase(mut a: App, id: u64, at: u64) {
+    let which = a.nodes[id].board.which
+    let old = a.nodes[id].board.formulas[which].clone()
+    if at >= old.len() { return }
+    a.nodes[id].board.formulas[which] = "${old[0..at]}${old[at + 1..]}"
+    a.caret = at
+    a.formula_changed(id)
+}
+
+/// A key for the formula editor: a sign to write, or 1 left, 2 right, 3 up, 4 down, 5 start, 6 end, 8 backspace, 13 enter,
+/// 27 Esc and 127 delete. Answers false if the player isn't writing.
+pub fn App.type_sign(mut a: App, sign: u8) -> bool {
+    let .Some(id) = a.writing else { return false }
+    a.touched = true
+    a.notice = ""
+    let size = a.nodes[id].board.formulas[a.nodes[id].board.which].len()
+    match sign {
+        1 => { if a.caret > 0 { a.caret -= 1 } }
+        2 => { a.caret = std.num.min(a.caret + 1, size) }
+        3 => { a.caret = if a.caret >= COLUMNS { a.caret - COLUMNS } else { 0 } }
+        4 => { a.caret = std.num.min(a.caret + COLUMNS, size) }
+        5 => { a.caret = 0 }
+        6 => { a.caret = size }
+        BACKSPACE => { if a.caret > 0 { a.erase(id, a.caret - 1) } }
+        DELETE => a.erase(id, a.caret)
+        13 | ESCAPE => { a.writing = .None }
+        _ => { if sign >= 32 && sign < 127 { let _ = a.insert(id, std.text.from_utf8_lossy([sign])) } }
+    }
+    true
+}
+
+/// Writes text from the clipboard. Line ends count as spaces, and signs that the display doesn't know are left out.
+pub fn App.paste(mut a: App, text: [u8]) {
+    let .Some(id) = a.writing else { return }
+    a.touched = true
+    let kept: Vec<u8> = []
+    for c in text { if c >= 32 && c < 127 { kept.push(c) } else if c == 10 || c == 13 || c == 9 { kept.push(32) } }
+    let _ = a.insert(id, std.text.from_utf8_lossy(kept))
+}
+
+/// Moves the clock of a NEO, and lets its lights follow the sound.
+priv fn App.light_up(mut a: App, id: u64, dt: f64) {
+    if !a.started || !a.nodes[id].on {
+        a.nodes[id].board.lights = [0.0; 8]
+        return
+    }
+    a.nodes[id].board.clock += dt * clock_rate(a.nodes[id].knobs[0].value)
+    let one_bit = a.nodes[id].board.one_bit
+    let show = a.nodes[id].board.show
+    let hue = (a.nodes[id].board.which + 7).to_f64() / 8.0
+    let running = (a.nodes[id].board.clock / 1024.0).to_u64() % 8
+    a.nodes[id].board.hue = if show == 0 { 0.0 } else { hue }
+    for i in 0..8 {
+        let v = voltage(a.nodes[id], if show == 0 { i * 128 } else { 0 })
+        let want = match show {
+            0 => if one_bit { v * 0.6 } else { v }
+            1 => 0.12 + v * 0.88
+            _ => if i == running { 1.0 } else if (i + 1) % 8 == running { 0.4 } else { 0.0 }
+        }
+        // They follow softly, so that they don't flash.
+        a.nodes[id].board.lights[i] += (want - a.nodes[id].board.lights[i]) * std.f64.min(1.0, dt * 12.0)
+    }
+}
+
+/// The sound of a NEO at its present time and a bit later, from 0 to 1.
+priv fn voltage(n: Node, later: u64) -> f64 {
+    let low = n.board.program.run(low_bits(n.board.clock.to_i64() + later.to_i64()), round(n.knobs[1].value).to_i32()) & 255
+    if n.board.one_bit { if low != 0 { 1.0 } else { 0.0 } } else { low.to_f64() / 255.0 }
+}
+
+/// Moves time on: the opening phrase, the reels and the needle.
+pub fn App.step(mut a: App, now: f64) {
+    let dt = std.f64.clamp(now - a.now, 0.0, 0.1)
+    a.now = now
+    if a.began < 0.0 { a.began = now }
+    let i: u64 = 0
+    while i < a.timers.len() {
+        let t = a.timers[i]
+        if t.at > now {
+            i += 1
+            continue
+        }
+        let _ = a.timers.swap_remove(i) ?? t
+        match t.cue {
+            .Press(note) => a.note_on(note)
+            .Release(note) => a.note_off(note)
+            .Record(id) => a.record(id, true)
+            .Finish(id) => a.record(id, false)
+            .Close(serial) => a.send("-", serial.to_f64())
+        }
+    }
+    a.glide_desk()
+    a.swing(std.num.max(1, std.num.min(4, round(dt * 60.0))))
+    for id in a.order.clone() {
+        if a.nodes[id].kind == AMP { a.nodes[id].needle += (a.nodes[id].level - a.nodes[id].needle) * std.f64.min(1.0, dt * 14.0) }
+        if a.nodes[id].kind == NEO { a.light_up(id, dt) }
+        if !(a.nodes[id].model is .Walkman) { continue }
+        // The motor needs a moment to follow, as it does in the sound.
+        let n = a.nodes[id].knobs[0].value
+        let want = if a.nodes[id].on && a.started && a.nodes[id].lid == 0.0 { n } else { 0.0 }
+        a.nodes[id].turn += (want - a.nodes[id].turn) * std.f64.min(1.0, dt * 6.0)
+        a.nodes[id].spin += a.nodes[id].turn * dt * 3.2
+        let before = a.nodes[id].lid
+        if before == 0.0 { continue }
+        let lid = before + dt * 1.1
+        a.nodes[id].lid = if lid >= 1.0 { 0.0 } else { lid }
+        if before < 0.5 && lid >= 0.5 {
+            a.change_tape(id)
+        }
+        if lid >= 1.0 { a.send_node(id) }
+    }
+}
+
+// ---- sounds from files ----
+
+/// The lid is open and nothing can be heard: the new tape goes in.
+priv fn App.change_tape(mut a: App, id: u64) {
+    a.nodes[id].tape += 1
+    let serial = a.nodes[id].serial
+    let samples = std.mem.replace(mut a.nodes[id].next, [])
+    let empty = samples.is_empty()
+    let frames = if empty { empty_tape(a.nodes[id].kind) } else { samples.len() }
+    if empty && frames == a.nodes[id].frames {
+        a.send("n$serial-clear", 1.0)
+        return
+    }
+    // A loop of another length needs another patch. It has the same names, so everything finds it.
+    a.nodes[id].frames = frames
+    a.send("-", serial.to_f64())
+    a.send("#", frames.to_f64())
+    a.send("+${a.nodes[id].kind}", serial.to_f64())
+    a.send_node(id)
+    for i in 0..a.cables.len() { if a.cables[i].to == id { a.send_cable(a.cables[i], true) } }
+    a.load = if empty { .None } else { .Some(Load { serial, samples }) }
+}
+
+/// Opens the loop cutter for a tape, or asks for a file if there is none for it yet.
+priv fn App.open_cassette(mut a: App, id: u64) {
+    let same = if a.cutter is .Some(c) { c.node == id } else { false }
+    if same {
+        a.cutting = true
+        a.release_all()
+    } else {
+        a.file_for = .Some(id)
+        a.wants_file = true
+    }
+}
+
+/// The tape that a file dropped here is for: the one at this place, or else the first on the desk. Answers whether there is one.
+pub fn App.drop_file(mut a: App, x: f64, y: f64) -> bool {
+    if !a.started { return false }
+    let o = a.offset()
+    let px = x.to_i64() - o.x
+    let py = y.to_i64() - o.y
+    let chosen: Option<u64> = .None
+    for id in a.order {
+        let n: view Node = a.nodes[id]
+        if !(n.model is .Walkman) { continue }
+        if chosen is .None || (px >= n.x && py >= n.y && px < n.x + n.w && py < n.y + n.h) { chosen = .Some(id) }
+    }
+    // In the cutter, a new file is for the same tape.
+    if a.cutting { if a.cutter is .Some(c) { chosen = .Some(c.node) } }
+    if chosen is .None { a.notice = "PUT A TAPE ON THE DESK FIRST" }
+    a.file_for = chosen
+    a.touched = true
+    chosen is .Some(_)
+}
+
+/// The host read a file, as one channel at 44100 Hz. `path` is where it wrote the WAV.
+pub fn App.take_file(mut a: App, name: str, path: str, samples: [f32]) -> bool {
+    let .Some(id) = std.mem.take(mut a.file_for) else { return false }
+    a.touched = true
+    if samples.len().to_i64() < SHORTEST {
+        a.notice = "THIS FILE IS TOO SHORT FOR A LOOP"
+        return false
+    }
+    a.stop_phrase()
+    a.release_all()
+    a.notice = ""
+    a.writing = .None
+    a.sheet = .None
+    a.cutter = .Some(Cutter.new(id, name, path, samples.to_vec()))
+    a.cutting = true
+    true
+}
+
+/// Says why there is no sound from a file.
+pub fn App.refuse_file(mut a: App, why: str) {
+    a.file_for = .None
+    a.notice = why.clone()
+    a.touched = true
+}
+
+pub fn App.close_cutter(mut a: App) {
+    a.cutting = false
+    a.touched = true
+    if std.mem.take(mut a.cutter) is .Some(open) {
+        let c = open
+        c.playing = false
+        a.cutter = .Some(c)
+    }
+}
+
+/// Uses a button of the cutter.
+pub fn App.cut(mut a: App, tool: Tool) {
+    let .Some(open) = std.mem.take(mut a.cutter) else { return }
+    let c = open
+    a.touched = true
+    match tool {
+        .Play => {
+            c.playing = !c.playing
+            c.place = c.start
+        }
+        .Use => {
+            let id = c.node
+            a.stop_phrase()
+            a.record(id, false)
+            a.nodes[id].next = c.cut()
+            a.nodes[id].sound = c.name.clone()
+            a.nodes[id].on = true
+            a.nodes[id].lid = 0.001
+            a.send_node(id)
+            c.playing = false
+            a.cutting = false
+        }
+        .Open => {
+            c.playing = false
+            a.file_for = .Some(c.node)
+            a.wants_file = true
+        }
+        .Close => {
+            c.playing = false
+            a.cutting = false
+        }
+        _ => c.use_tool(tool)
+    }
+    a.cutter = .Some(c)
+}
+
+/// The mouse in the cutter: 0 is down, 1 is a move and 2 is up.
+priv fn App.cutter_mouse(mut a: App, what: u64) {
+    let x = a.x.to_i64() - a.centre().x
+    let y = a.y.to_i64() - a.centre().y
+    if what == 0 {
+        if tool_at(x, y) is .Some(tool) {
+            a.cut(tool)
+            return
+        }
+    }
+    let .Some(open) = std.mem.take(mut a.cutter) else { return }
+    let c = open
+    if what == 0 { c.press(x, y) } else if what == 1 { c.drag(x) } else { c.let_go() }
+    a.cutter = .Some(c)
+}
+
+/// Lets the cables fall and swing for a few 60ths of a second.
+priv fn App.swing(mut a: App, times: i64) {
+    for i in 0..a.cables.len() {
+        let from = a.output_end(i)
+        let to = a.input_end(a.cables[i])
+        for k in 0..times { if a.ropes[i].step(from, to) { a.base_old = true } }
+    }
+    if a.drag is .Wire { from, .. } {
+        let start = a.new_output_end(from)
+        let end = a.hand()
+        if std.mem.take(mut a.loose) is .Some(rope) {
+            let r = rope
+            for k in 0..times { let _ = r.step(start, end) }
+            a.loose = .Some(r)
+        }
+    }
+}
+
+// ---- mouse and keys ----
+
+priv fn App.offset(a: App) -> Spot { Spot { x: a.centre().x - a.pan, y: a.centre().y } }
+
+/// The same without the desk's own movement, for what covers the desk.
+priv fn App.centre(a: App) -> Spot { Spot { x: std.num.max(0, (a.screen.w - DESK_W) / 2), y: std.num.max(0, (a.screen.h - DESK_H) / 2) } }
+
+/// How far the desk can move to the left.
+priv fn App.hidden(a: App) -> i64 { std.num.max(0, a.centre().x + WORLD - a.screen.w) }
+
+/// Moves the desk at once.
+priv fn App.move_desk(mut a: App, to: i64) {
+    let pan = std.num.max(0, std.num.min(to, a.hidden()))
+    if pan == a.pan { return }
+    a.pan = pan
+    a.base_old = true
+    a.touched = true
+}
+
+/// Moves the desk by so many pixels, as two fingers on a trackpad do.
+pub fn App.scroll(mut a: App, by: f64) {
+    if !a.started || a.cutting || a.sheet is .Some(_) { return }
+    if a.hover is .Tool(_) | .Tray | .Shelf(_) {
+        a.roll_shelf(by / SLOT_W.to_f64())
+        return
+    }
+    a.pan_want = std.num.max(0, std.num.min(a.pan - round(by), a.hidden()))
+    a.move_desk(a.pan_want)
+}
+
+/// Shows other tools.
+priv fn App.move_shelf(mut a: App, by: i64) {
+    let most = KINDS - slots(a.screen.w)
+    a.shelf = std.num.clamp(a.shelf.to_i64() + by, 0, most.to_i64()).to_u64()
+    a.desk_pan = -1
+    a.touched = true
+}
+
+priv fn App.roll_shelf(mut a: App, turns: f64) {
+    a.roll += turns
+    let whole = a.roll.to_i64()
+    a.roll -= whole.to_f64()
+    if whole != 0 { a.move_shelf(0 - whole) }
+}
+
+/// The desk follows a box or a plug that is held at the edge, and glides to where a click sent it.
+priv fn App.glide_desk(mut a: App) {
+    if a.cutting || a.sheet is .Some(_) || !a.started { return }
+    if a.drag is .Body { .. } | .Wire { .. } {
+        let edge: f64 = 14.0
+        let by: i64 = if a.y.to_i64() - a.offset().y >= a.tray_top() { 0 } else if a.x < edge { -6 } else if a.x >= a.screen.w.to_f64() - edge { 6 } else { 0 }
+        a.pan_want = std.num.max(0, std.num.min(a.pan + by, a.hidden()))
+        if a.pan_want == a.pan { return }
+        a.move_desk(a.pan_want)
+        a.mouse_move(a.x, a.y, false)
+        return
+    }
+    let way = a.pan_want - a.pan
+    if way == 0 { return }
+    a.move_desk(if std.num.max(way, 0 - way) < 5 { a.pan_want } else { a.pan + way / 5 })
+}
+
+/// The top of the tool tray, in the boxes' coordinates.
+priv fn App.tray_top(a: App) -> i64 { a.screen.h - BAR - TRAY - a.offset().y }
+
+/// A cable's end in an input jack.
+priv fn App.input_end(a: App, c: Cable) -> End {
+    let n: view Node = a.nodes[c.to]
+    let s = n.inputs[c.port]
+    if n.model is .Walkman | .Mixer { End { x: n.x + s.x, y: n.y + s.y, dx: 0, dy: -1, reach: s.y + 7 } } else if n.model is .Amp { End { x: n.x + s.x, y: n.y + s.y, dx: 1, dy: 0, reach: n.w - s.x + 6 } } else { End { x: n.x + s.x, y: n.y + s.y, dx: -1, dy: 0, reach: s.x + 7 } }
+}
+
+/// A cable's end in an output jack. Plugs for outputs stack: each one goes into the back of the last.
+priv fn App.output_at(a: App, id: u64, below: i64) -> End {
+    let n: view Node = a.nodes[id]
+    let s = n.output ?? Spot { x: 0, y: 0 }
+    if n.model is .Drone | .Benjolin { return End { x: n.x + s.x, y: n.y + s.y, dx: -1, dy: 0, reach: s.x + 7 + below * 7 } }
+    if n.model is .Walkman { End { x: n.x + s.x, y: n.y + s.y, dx: 0, dy: -1, reach: s.y + 7 + below * 7 } } else { End { x: n.x + s.x, y: n.y + s.y, dx: 1, dy: 0, reach: n.w - s.x + 6 + below * 7 } }
+}
+
+priv fn App.output_end(a: App, which: u64) -> End {
+    let below: i64 = 0
+    for i in 0..which { if a.cables[i].from == a.cables[which].from { below += 1 } }
+    a.output_at(a.cables[which].from, below)
+}
+
+/// Where the next plug goes in an output.
+priv fn App.new_output_end(a: App, id: u64) -> End {
+    let below: i64 = 0
+    for c in a.cables { if c.from == id { below += 1 } }
+    a.output_at(id, below)
+}
+
+/// The plug in the player's hand.
+priv fn App.hand(a: App) -> End {
+    let o = a.offset()
+    End { x: a.x.to_i64() - o.x, y: a.y.to_i64() - o.y + 5, dx: 0, dy: 1, reach: 7 }
+}
+
+priv fn close(x: i64, y: i64, to_x: i64, to_y: i64, r: i64) -> bool { (x - to_x) * (x - to_x) + (y - to_y) * (y - to_y) <= r * r }
+
+priv fn App.find(a: App, x: i64, y: i64) -> Hit {
+    let edge = x + a.offset().x
+    if y + a.offset().y >= MORE_Y && y + a.offset().y < MORE_Y + 40 {
+        if edge < MORE && a.pan > 0 { return .More(false) }
+        if edge >= a.screen.w - MORE && a.pan < a.hidden() { return .More(true) }
+    }
+    for k in 0..a.order.len() {
+        let id = a.order[a.order.len() - 1 - k]
+        let n: view Node = a.nodes[id]
+        if n.output is .Some(s) { if close(x, y, n.x + s.x, n.y + s.y, 7) { return .Output(id) } }
+        for i in 0..n.inputs.len() { if close(x, y, n.x + n.inputs[i].x, n.y + n.inputs[i].y, 7) { return .Input { node: id, port: i } } }
+        let u = x - n.x
+        let v = y - n.y
+        if u < 0 || v < 0 || u >= n.w || v >= n.h { continue }
+        for i in 0..n.knobs.len() {
+            let q: view Knob = n.knobs[i]
+            let on = if q.travel == 0 { close(u, v, q.x, q.y, 8) } else { u >= q.x - 5 && u <= q.x + 5 && v >= q.y - 4 && v <= q.y + q.travel + 4 }
+            if on { return .Knob { node: id, which: i } }
+        }
+        for i in 0..n.buttons.len() {
+            let b = n.buttons[i]
+            if u >= b.x && v >= b.y && u < b.x + b.w && v < b.y + b.h { return .Button { node: id, which: i } }
+        }
+        if n.kind == NEO && u >= LCD_X && v >= LCD_Y && u < LCD_X + LCD_W && v < LCD_Y + LCD_H { return .Display(id) }
+        if n.model is .Walkman && u >= 11 && v >= 19 && u < 75 && v < 59 { return .Cassette(id) }
+        if n.kind == KEYS {
+            for i in 0..a.piano.len() {
+                let q: view PianoKey = a.piano[a.piano.len() - 1 - i]
+                if u >= q.x && u < q.x + q.w && v >= 35 && v < 35 + q.h { return .Piano { node: id, note: q.note } }
+            }
+        }
+        // Between the parts of a box that isn't a plain rectangle, the desk shows.
+        if a.stills[n.kind].picture.px[(v * n.w + u).to_u64()] == 0 { continue }
+        return .Body(id)
+    }
+    if y >= a.tray_top() {
+        let left = x + a.offset().x - slot_x(a.screen.w, 0)
+        let count = slots(a.screen.w)
+        if left < -24 && a.shelf > 0 { return .Shelf(false) }
+        if left >= count.to_i64() * SLOT_W && a.shelf + count < KINDS { return .Shelf(true) }
+        if left >= 0 && left < count.to_i64() * SLOT_W { return .Tool(a.shelf + (left / SLOT_W).to_u64()) }
+        return .Tray
+    }
+    for c in 0..a.paths.len() { for q in a.paths[c] { if close(x, y, q.x, q.y, 3) { return .Cable(c) } } }
+    .Nothing
+}
+
+/// Pulls a cable out at both ends, and answers how it lay.
+pub fn App.unplug(mut a: App, which: u64) -> Option<Rope> {
+    let c = a.cables[which]
+    let _ = a.cables.remove(which) ?? c
+    a.send_cable(c, false)
+    a.base_old = true
+    let rope: Option<Rope> = try a.ropes.remove(which)
+    rope
+}
+
+/// The cable in an input jack, if there is one.
+pub fn App.plugged(a: App, id: u64, port: u64) -> Option<u64> {
+    for i in 0..a.cables.len() { if a.cables[i].to == id && a.cables[i].port == port { return .Some(i) } }
+    .None
+}
+
+/// Connects an output to an input. An input has room for one plug, so another cable has to go.
+pub fn App.connect(mut a: App, from: u64, to: u64, port: u64, color: u64) -> bool {
+    if from == to { return false }
+    if a.plugged(to, port) is .Some(old) { let _ = a.unplug(old) }
+    let c = Cable { from, to, port, color }
+    let end = a.input_end(c)
+    let rope = std.mem.take(mut a.loose) ?? Rope.new(a.new_output_end(from), end)
+    a.cables.push(c)
+    a.ropes.push(move rope)
+    a.send_cable(c, true)
+    a.base_old = true
+    true
+}
+
+/// The input jack that a plug at this place would snap into.
+priv fn App.jack_near(a: App, x: i64, y: i64, from: u64) -> Option<Cable> {
+    let best: Option<Cable> = .None
+    let nearest: i64 = 15 * 15
+    for id in a.order {
+        if id == from { continue }
+        for port in 0..a.nodes[id].inputs.len() {
+            let dx = a.nodes[id].x + a.nodes[id].inputs[port].x - x
+            let dy = a.nodes[id].y + a.nodes[id].inputs[port].y - y
+            if dx * dx + dy * dy < nearest {
+                nearest = dx * dx + dy * dy
+                best = .Some(Cable { from, to: id, port, color: 0 })
+            }
+        }
+    }
+    best
+}
+
+/// Finds room for a box from the tray that was clicked and not dragged.
+priv fn App.place_freely(mut a: App, id: u64) {
+    let o = a.offset()
+    let w = a.nodes[id].w
+    let h = a.nodes[id].h
+    // First where the player looks, and then on the rest of the desk.
+    for whole in 0..2 {
+        let left = if whole == 0 { 0 - o.x } else { 0 - a.centre().x }
+        let right = if whole == 0 { a.screen.w - o.x } else { left + a.screen.w + a.hidden() }
+        let y = 14 - o.y
+        while y + h < a.tray_top() - 4 {
+            let x = left + 10
+            while x + w < right - 8 {
+                let free = true
+                for k in a.order {
+                    let m: view Node = a.nodes[k]
+                    if k != id && x < m.x + m.w + 10 && m.x < x + w + 10 && y < m.y + m.h + 8 && m.y < y + h + 8 { free = false }
+                }
+                if free {
+                    a.nodes[id].x = x
+                    a.nodes[id].y = y
+                    if whole == 1 { a.pan_want = std.num.max(0, std.num.min(x + w / 2 + a.centre().x - a.screen.w / 2, a.hidden())) }
+                    return
+                }
+                x += 6
+            }
+            y += 6
+        }
+    }
+    // The desk is full, so it goes on top.
+    a.nodes[id].x = 200 + a.pan + (a.nodes[id].serial % 7).to_i64() * 16
+    a.nodes[id].y = 40 + (a.nodes[id].serial % 7).to_i64() * 12
+}
+
+priv fn App.set_knob(mut a: App, id: u64, which: u64, value: f64) {
+    a.touched = true
+    let low = a.nodes[id].knobs[which].min
+    let high = a.nodes[id].knobs[which].max
+    a.nodes[id].knobs[which].value = std.f64.clamp(value, low, high)
+    send_knob(mut a.out, a.nodes[id], which)
+}
+
+/// Opens the schematic of the box or tool under the mouse, or closes it.
+pub fn App.toggle_sheet(mut a: App) {
+    a.touched = true
+    if a.cutting { return }
+    if a.sheet is .Some(_) {
+        a.sheet = .None
+        return
+    }
+    if !a.started || !(a.drag is .Nothing) { return }
+    let o = a.offset()
+    let at = a.find(a.x.to_i64() - o.x, a.y.to_i64() - o.y)
+    let sheet: Option<Sheet> = match at {
+        .Tool(kind) => .Some(Sheet.new(kind, .None))
+        .Knob { node, .. } | .Button { node, .. } | .Input { node, .. } | .Piano { node, .. } => .Some(Sheet.new(a.nodes[node].kind, .Some(node), a.nodes[node].serial, a.nodes[node].frames))
+        .Output(id) | .Body(id) | .Display(id) | .Cassette(id) => .Some(Sheet.new(a.nodes[id].kind, .Some(id), a.nodes[id].serial, a.nodes[id].frames))
+        _ => .None
+    }
+    a.writing = .None
+    a.notice = ""
+    a.sheet = move sheet
+}
+
+/// A click while a schematic is open.
+priv fn App.click_sheet(mut a: App) {
+    let o = a.centre()
+    let x = a.x.to_i64() - o.x
+    let y = a.y.to_i64() - o.y
+    let .Some(s) = std.mem.take(mut a.sheet) else { return }
+    if closes(x, y) { return }
+    let sheet = s
+    if sheet.step_at(x, y) is .Some(i) { sheet.choose(i) }
+    a.sheet = .Some(sheet)
+}
+
+/// The mouse button went down at a pixel of the picture.
+pub fn App.mouse_down(mut a: App, x: f64, y: f64, twice: bool) {
+    a.mouse_move(x, y, false)
+    if !a.started {
+        a.start()
+        return
+    }
+    if a.cutting {
+        a.cutter_mouse(0)
+        return
+    }
+    if a.sheet is .Some(_) {
+        a.click_sheet()
+        return
+    }
+    let o = a.offset()
+    let px = x.to_i64() - o.x
+    let py = y.to_i64() - o.y
+    a.notice = ""
+    let at = a.find(px, py)
+    // The knobs and buttons of the same box don't end the writing.
+    if a.writing is .Some(id) {
+        let stays = match at {
+            .Knob { node, .. } | .Button { node, .. } => node == id
+            _ => false
+        }
+        if !stays { a.writing = .None }
+    }
+    match at {
+        .Nothing => { a.drag = .Desk { x, pan: a.pan } }
+        .More(right) => { a.pan_want = if right { a.hidden() } else { 0 } }
+        .Shelf(right) => a.move_shelf(if right { 4 } else { -4 })
+        .Cassette(id) => { a.drag = .Cassette { node: id, x: px, y: py } }
+        .Display(id) => {
+            a.release_all()
+            let first = if a.writing == .Some(id) { first_line(a.caret) } else { 0 }
+            let column = std.num.max(0, std.num.min(COLUMNS.to_i64() - 1, (px - a.nodes[id].x - LCD_X - 1) / 6)).to_u64()
+            let line = std.num.max(0, std.num.min(LINES.to_i64() - 1, (py - a.nodes[id].y - LCD_Y - 11) / 9)).to_u64()
+            a.caret = std.num.min((first + line) * COLUMNS + column, a.nodes[id].board.formulas[a.nodes[id].board.which].len())
+            a.writing = .Some(id)
+        }
+        .Knob { node, which } => {
+            if twice {
+                let start = a.nodes[node].knobs[which].start
+                a.set_knob(node, which, start)
+            }
+            a.drag = .Knob { node, which, y, value: a.nodes[node].knobs[which].value }
+        }
+        .Button { node, which } => {
+            let action = a.nodes[node].buttons[which].action
+            a.nodes[node].pressed = .Some(action)
+            a.drag = .Button(node)
+            a.press(node, action)
+        }
+        .Output(id) => {
+            a.drag = .Wire { from: id, color: a.wires % 5 }
+            a.loose = .Some(Rope.new(a.new_output_end(id), a.hand()))
+            a.wires += 1
+        }
+        .Input { node, port } => {
+            // Pulls the plug out. The cable stays in the hand.
+            if a.plugged(node, port) is .Some(i) {
+                let c = a.cables[i]
+                a.loose = a.unplug(i)
+                a.drag = .Wire { from: c.from, color: c.color }
+            }
+        }
+        .Piano { node, note } => {
+            a.stop_phrase()
+            a.keyboard = node
+            a.note_on(note)
+            a.drag = .Piano(note)
+        }
+        .Tool(kind) => {
+            if a.order.len() >= MOST {
+                a.notice = "THE DESK IS FULL: PUT A BOX AWAY FIRST"
+                return
+            }
+            let size = make_node(kind)
+            let id = a.add_box(kind, px - size.w / 2, py - size.h / 2)
+            a.drag = .Body { node: id, dx: size.w / 2, dy: size.h / 2, fresh: true }
+        }
+        .Tray => {}
+        .Body(id) => {
+            a.drag = .Body { node: id, dx: px - a.nodes[id].x, dy: py - a.nodes[id].y, fresh: false }
+            a.raise(id)
+        }
+        .Cable(i) => { let _ = a.unplug(i) }
+    }
+}
+
+/// Puts a box on top of the others.
+priv fn App.raise(mut a: App, id: u64) {
+    let kept: Vec<u64> = []
+    for k in a.order { if k != id { kept.push(k) } }
+    kept.push(id)
+    a.order = move kept
+    a.base_old = true
+}
+
+/// `fine` makes knobs turn five times slower.
+pub fn App.mouse_move(mut a: App, x: f64, y: f64, fine: bool) {
+    a.x = x
+    a.y = y
+    a.touched = true
+    if a.cutting {
+        a.cutter_mouse(1)
+        return
+    }
+    let o = a.offset()
+    let px = x.to_i64() - o.x
+    let py = y.to_i64() - o.y
+    if a.drag is .Cassette { node, x: from_x, y: from_y } {
+        if close(px, py, from_x, from_y, 3) { return }
+        a.drag = .Body { node, dx: from_x - a.nodes[node].x, dy: from_y - a.nodes[node].y, fresh: false }
+        a.raise(node)
+    }
+    match a.drag {
+        .Nothing => { a.hover = a.find(px, py) }
+        .Desk { x: start, pan } => {
+            a.move_desk(pan + round(start - x))
+            a.pan_want = a.pan
+        }
+        .Knob { node, which, y: start, value } => {
+            let span = a.nodes[node].knobs[which].max - a.nodes[node].knobs[which].min
+            let travel = a.nodes[node].knobs[which].travel
+            // A fader stays under the mouse.
+            let reach = (if travel > 0 { travel.to_f64() } else { 80.0 }) * (if fine { 5.0 } else { 1.0 })
+            a.set_knob(node, which, value + (start - y) / reach * span)
+        }
+        .Body { node, dx, dy, fresh } => {
+            a.nodes[node].x = std.num.max(0 - o.x, std.num.min(a.screen.w - o.x - a.nodes[node].w, px - dx))
+            a.nodes[node].y = std.num.max(0 - o.y, std.num.min(a.screen.h - o.y - BAR - 20, py - dy))
+            if fresh && py < a.tray_top() { a.drag = .Body { node, dx, dy, fresh: false } }
+            a.base_old = true
+        }
+        .Piano(old) => {
+            if a.find(px, py) is .Piano { note, .. } {
+                if note != old {
+                    a.note_off(old)
+                    a.note_on(note)
+                    a.drag = .Piano(note)
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn App.mouse_up(mut a: App) {
+    a.touched = true
+    if a.cutting {
+        a.cutter_mouse(2)
+        return
+    }
+    match a.drag {
+        .Wire { from, color } => {
+            let o = a.offset()
+            let px = a.x.to_i64() - o.x
+            let py = a.y.to_i64() - o.y
+            if a.jack_near(px, py, from) is .Some(c) { let _ = a.connect(from, c.to, c.port, color) }
+            a.loose = .None
+        }
+        .Body { node, fresh, .. } => {
+            let over = a.y.to_i64() - a.offset().y >= a.tray_top()
+            if over && fresh { a.place_freely(node) } else if over { a.remove_box(node) }
+            if !over { a.nodes[node].y = std.num.min(a.nodes[node].y, a.tray_top() - a.nodes[node].h - 2) }
+            a.base_old = true
+        }
+        .Button(id) => a.lift(id)
+        .Cassette { node, .. } => {
+            a.drag = .Nothing
+            a.open_cassette(node)
+        }
+        .Piano(note) => a.note_off(note)
+        _ => {}
+    }
+    a.drag = .Nothing
+}
+
+/// `turns` is how far the wheel moved, up is positive.
+pub fn App.wheel(mut a: App, x: f64, y: f64, turns: f64) {
+    if a.cutting {
+        if std.mem.take(mut a.cutter) is .Some(open) {
+            let c = open
+            c.zoom(x.to_i64() - a.centre().x, std.f64.pow(0.94, turns))
+            a.cutter = .Some(c)
+            a.touched = true
+        }
+        return
+    }
+    if a.sheet is .Some(_) { return }
+    let o = a.offset()
+    let at = a.find(x.to_i64() - o.x, y.to_i64() - o.y)
+    if at is .Tool(_) | .Tray | .Shelf(_) {
+        a.roll_shelf(turns)
+        return
+    }
+    if at is .Knob { node, which } {
+        let k: view Knob = a.nodes[node].knobs[which]
+        let value = k.value + turns * (k.max - k.min) / 60.0
+        a.set_knob(node, which, value)
+    }
+}
+
+/// `letter` is the key's capital letter. Answers whether the key means anything.
+pub fn App.key(mut a: App, letter: u8, down: bool) -> bool {
+    a.touched = true
+    if !a.started {
+        let go = letter == ' ' || letter == 13
+        if go && down { a.start() }
+        return go || letter == ESCAPE
+    }
+    if a.cutting {
+        if down {
+            match letter {
+                ' ' => a.cut(.Play)
+                13 => a.cut(.Use)
+                ESCAPE => a.close_cutter()
+                _ => {}
+            }
+        }
+        return true
+    }
+    if letter == 'I' {
+        if down { a.toggle_sheet() }
+        return true
+    }
+    if letter == ESCAPE {
+        if down { if a.sheet is .Some(_) { a.sheet = .None } else { a.leave() } }
+        return true
+    }
+    if letter == BACKSPACE || letter == DELETE {
+        if down && a.sheet is .None && a.drag is .Nothing && a.hover is .Body(id) | .Cassette(id) { a.remove_box(id) }
+        return true
+    }
+    // Three keys work the topmost looper, so that the mouse can play something meanwhile.
+    if letter >= '1' && letter <= '3' {
+        let action: Action = if letter == '1' { .Stomp } else if letter == '2' { .Halt } else { .Undo }
+        for k in 0..a.order.len() {
+            let id = a.order[a.order.len() - 1 - k]
+            if a.nodes[id].kind != LOOPER { continue }
+            if down {
+                a.nodes[id].pressed = .Some(action)
+                a.press(id, action)
+            } else { a.lift(id) }
+            return true
+        }
+        return false
+    }
+    for i in 0..a.piano.len() {
+        if a.piano[i].letter.is_empty() || a.piano[i].letter.byte(0) != letter { continue }
+        let note = a.piano[i].note
+        if down {
+            a.stop_phrase()
+            a.note_on(note)
+        } else { a.note_off(note) }
+        return true
+    }
+    false
+}
+
+/// 0 is an arrow, 1 an open hand, 2 a closed hand, 3 a pointing finger and 4 is for text.
+pub fn App.cursor(a: App) -> u32 {
+    if !a.started { return 3 }
+    if a.cutting { return if tool_at(a.x.to_i64() - a.centre().x, a.y.to_i64() - a.centre().y) is .Some(_) { 3 } else { 0 } }
+    if a.sheet is .Some(s) {
+        let x = a.x.to_i64() - a.centre().x
+        let y = a.y.to_i64() - a.centre().y
+        return if closes(x, y) || s.step_at(x, y) is .Some(_) { 3 } else { 0 }
+    }
+    if a.drag is .Nothing && a.hover is .Display(_) { return 4 }
+    if a.drag is .Nothing { return if a.hover is .Nothing | .Tray { 0 } else if a.hover is .Body(_) | .Tool(_) { 1 } else { 3 } }
+    if a.drag is .Piano(_) | .Button(_) | .Cassette { .. } { 3 } else { 2 }
+}
+
+// ---- pictures ----
+
+priv fn App.hint(a: App) -> str {
+    if a.file_for is .Some(_) { return "READING THE FILE, AND MAKING A WAV OF IT" }
+    if a.cutting { if a.cutter is .Some(c) { return c.tip(a.x.to_i64() - a.centre().x, a.y.to_i64() - a.centre().y) } }
+    if a.sheet is .Some(s) {
+        let x = a.x.to_i64() - a.centre().x
+        let y = a.y.to_i64() - a.centre().y
+        if s.item_at(x, y) is .Some(i) { return explain(s.items[i]) }
+        return "CLICK A STEP TO SEE ITS PURE DATA OBJECTS, AND POINT AT ONE.  I OR ESC: BACK"
+    }
+    if !a.notice.is_empty() { return a.notice.clone() }
+    if a.drag is .Wire { .. } { return "DROP IT ON AN IN JACK" }
+    if a.drag is .Body { fresh, .. } { if !fresh && a.y.to_i64() - a.offset().y >= a.tray_top() { return "LET GO TO PUT IT AWAY" } }
+    let at: Hit = if a.drag is .Knob { node, which, .. } { .Knob { node, which } } else { a.hover }
+    if a.writing is .Some(_) && !(at is .Knob { .. } | .Button { .. }) { return "T: TIME   P: RIGHT KNOB   + - * / % & | ^ ~ << >> < > == ? : ( )   ENTER: DONE" }
+    match at {
+        .Display(_) => "CLICK TO WRITE A FORMULA"
+        .Cassette(id) => "${a.nodes[id].title}  CLICK THE CASSETTE FOR A SOUND FILE, OR DROP ONE: M4A, MP3, WAV"
+        .More(_) => "THE DESK GOES ON HERE: CLICK, OR DRAG THE EMPTY DESK"
+        .Nothing => "DRAG CABLES FROM OUT TO IN.  I OVER A BOX: HOW IT WORKS.  ESC: FIRST SCREEN"
+        .Knob { node, which } => "${a.nodes[node].title}  ${a.nodes[node].knobs[which].label}  ${show_knob(a.nodes[node], which)}"
+        .Button { node, which } => {
+            let word = match a.nodes[node].buttons[which].action {
+                .Record => "RECORD OVER THE LOOP"
+                .Play => "PLAY"
+                .Stop => "STOP"
+                .Eject => "EJECT: NEW EMPTY TAPE"
+                .Mute(_) => "MUTE THIS CHANNEL"
+                .Voice(i) => if a.nodes[node].held[i] { "OSCILLATOR ${i + 1} OFF" } else { "OSCILLATOR ${i + 1} ON" }
+                .Touch => if a.nodes[node].kind == TESLA { "HOLD FOR BIG WILD SPARKS" } else { "HOLD YOUR FINGER ON THE COPPER" }
+                .Stomp => match a.nodes[node].reel.state {
+                    EMPTY => "RECORD A LOOP. KEY 1"
+                    RECORDING => "END THE LOOP HERE, AND PLAY IT. KEY 1"
+                    PLAYING => "ADD A LAYER ON TOP. KEY 1"
+                    LAYERING => "JUST PLAY. KEY 1"
+                    _ => "PLAY FROM THE START. KEY 1"
+                }
+                .Halt => if a.nodes[node].reel.state == EMPTY { "STOP. NOTHING IS RECORDED YET" } else { "STOP. HOLD IT FOR A SECOND TO CLEAR THE LOOP. KEY 2" }
+                .Undo => if a.nodes[node].reel.undone { "BRING THE LAST LAYER BACK. KEY 3" } else { "TAKE THE LAST LAYER AWAY. KEY 3" }
+                .Back => if a.nodes[node].hold { "FORWARDS" } else { "BACKWARDS" }
+                .Music => if a.nodes[node].hold { "SPARKS FOLLOW THE IN JACK. CLICK FOR THE RATE KNOB" } else { "SPARKS FOLLOW THE RATE KNOB. CLICK FOR THE IN JACK" }
+                .Loop => if a.nodes[node].hold { "LET NEW STEPS IN" } else { "LOOP: REPEAT THE LAST EIGHT STEPS" }
+                .Tap => "TAP IN TIME TO SET THE DELAY"
+                .Seed => if a.nodes[node].mode == STRETCH { "JUMP TO THE NEWEST SOUND" } else if a.nodes[node].mode == DELAYED { if a.nodes[node].hold { "START THE LOOP AGAIN" } else { "TAP IN TIME TO SET THE DELAY" } } else if a.nodes[node].mode == SPECTRAL { "HOLD TO BREAK UP THE SOUND" } else { "START ONE GRAIN" }
+                .Mode => "MODE ${mode_name(a.nodes[node].mode)}. NEXT: ${mode_name((a.nodes[node].mode + 1) % 4)}"
+                .Rough => if a.nodes[node].rough { "8 BIT, 4 SECONDS. CLICK FOR 16 BIT, 1 SECOND" } else { "16 BIT, 1 SECOND. CLICK FOR 8 BIT, 4 SECONDS" }
+                .Hold => if a.nodes[node].kind == FOG { if a.nodes[node].hold { "RECORD AGAIN" } else { "FREEZE THE MEMORY" } } else if a.nodes[node].hold { "LET GO OF THE SOUND" } else { "HOLD: REPEAT FOR EVER" }
+                .Next => "NEXT FORMULA"
+                .Lights => "NEXT LIGHT SHOW"
+                .Bits => if a.nodes[node].board.one_bit { "1 BIT SOUND" } else { "8 BIT SOUND" }
+                .Switch => if a.nodes[node].on { "SWITCH OFF" } else { "SWITCH ON" }
+            }
+            "${a.nodes[node].title}  $word"
+        }
+        .Input { node, port } => "${a.nodes[node].title}  IN ${port + 1}: ${if a.plugged(node, port) is .Some(_) { "PULL THE PLUG OUT" } else { "ROOM FOR ONE CABLE" }}"
+        .Output(id) => "${a.nodes[id].title}  OUT: DRAG A NEW CABLE"
+        .Piano { .. } => "PLAY WITH A S D F, OR THE MOUSE"
+        .Body(id) => "${a.nodes[id].title}  DRAG TO MOVE, OR BACK TO THE TOOLS.  I: HOW IT WORKS"
+        .Tool(kind) => "${make_node(kind).title}  CLICK, OR DRAG IT TO THE DESK.  I: HOW IT WORKS"
+        .Shelf(_) => "MORE TOOLS: CLICK, OR TURN THE WHEEL"
+        .Tray => "TOOLS: DROP A BOX HERE TO PUT IT AWAY"
+        .Cable(_) => "CLICK TO UNPLUG"
+    }
+}
+
+priv fn App.draw_plugs(mut p: Picture, a: App, id: u64) {
+    // The topmost of stacked plugs is drawn first, so that each one sits on the next.
+    for k in 0..a.cables.len() {
+        let i = a.cables.len() - 1 - k
+        let c = a.cables[i]
+        if c.from == id { draw_plug(mut p, a.output_end(i), c.color) }
+        if c.to == id { draw_plug(mut p, a.input_end(c), c.color) }
+    }
+}
+
+/// Draws everything that stands still. Only needed after something moved.
+priv fn App.draw_base(mut a: App) {
+    let o = a.offset()
+    let p = std.mem.replace(mut a.base, Picture.new(0, 0))
+    p.copy_all(a.desk)
+    p.move_to(o.x, o.y)
+    for id in a.order { draw_shadow(mut p, a.nodes[id]) }
+    a.paths.clear()
+    for i in 0..a.cables.len() {
+        let c = a.cables[i]
+        let points = a.ropes[i].points()
+        draw_cable(mut p, points, c.color)
+        a.paths.push(move points)
+    }
+    for id in a.order {
+        p.stamp(a.stills[a.nodes[id].kind], a.nodes[id].x, a.nodes[id].y)
+        App.draw_plugs(mut p, a, id)
+    }
+    p.move_to(0, 0)
+    a.base = move p
+    a.base_old = false
+}
+
+/// Whether a box lies on one that comes before it.
+priv fn App.covers(a: App, place: u64) -> bool {
+    let n: view Node = a.nodes[a.order[place]]
+    for k in 0..place {
+        let m: view Node = a.nodes[a.order[k]]
+        if n.x < m.x + m.w && m.x < n.x + n.w && n.y < m.y + m.h && m.y < n.y + n.h { return true }
+    }
+    false
+}
+
+/// Draws the frame for the present time. Answers false if it looks the same as the last one.
+pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
+    let step = ((a.now - a.began) * 30.0).to_i64()
+    if step == a.drawn && !a.touched && a.shown.w == w && a.shown.h == h { return false }
+    a.drawn = step
+    a.touched = false
+    if a.screen.w != w || a.screen.h != h {
+        a.screen = Picture.new(w, h)
+        a.shown = Picture.new(w, h)
+        a.base = Picture.new(w, h)
+        a.base_old = true
+    }
+    let p = std.mem.replace(mut a.screen, Picture.new(0, 0))
+    if !a.started {
+        if a.splash.still.w != w || a.splash.still.h != h { a.splash = Splash.new(w, h) }
+        a.splash.draw(mut p, step)
+        if step > GROWN { draw_start(mut p, step) }
+    } else if a.cutting {
+        a.screen.w = w
+        a.screen.h = h
+        let o = a.centre()
+        if std.mem.take(mut a.cutter) is .Some(open) {
+            let c = open
+            c.draw(mut p, o.x, o.y, a.x.to_i64() - o.x, a.y.to_i64() - o.y)
+            a.cutter = .Some(c)
+        }
+        draw_bar(mut p, a.hint())
+    } else if std.mem.take(mut a.sheet) is .Some(open) {
+        let s = open
+        a.screen.w = w
+        a.screen.h = h
+        let o = a.centre()
+        let x = a.x.to_i64() - o.x
+        let y = a.y.to_i64() - o.y
+        if s.box is .Some(id) { s.draw(mut p, a.nodes[id], o.x, o.y, x, y, step) } else {
+            let sample = make_node(s.sample.kind)
+            s.draw(mut p, sample, o.x, o.y, x, y, step)
+        }
+        a.sheet = .Some(s)
+        draw_bar(mut p, a.hint())
+    } else {
+        // The window may have grown.
+        a.screen.w = w
+        a.screen.h = h
+        a.pan = std.num.min(a.pan, a.hidden())
+        a.pan_want = std.num.min(a.pan_want, a.hidden())
+        let wide = w + a.hidden()
+        if a.wood.w != wide || a.wood.h != h { a.wood = draw_desk(wide, h) }
+        if a.desk.w != w || a.desk.h != h || a.desk_pan != a.pan {
+            a.shelf = std.num.min(a.shelf, KINDS - slots(w))
+            a.desk = draw_view(a.wood, w, a.pan, a.shelf)
+            a.desk_pan = a.pan
+            a.base_old = true
+        }
+        // The next visit to the first screen grows a new one.
+        if a.splash.still.w > 1 { a.splash = Splash.new(1, 1) }
+        a.screen.w = w
+        a.screen.h = h
+        if a.base_old { a.draw_base() }
+        let o = a.offset()
+        p.copy_all(a.base)
+        p.move_to(o.x, o.y)
+        for place in 0..a.order.len() {
+            let id = a.order[place]
+            let lit = spark_force(a.nodes[id]) > 0.03
+            if lit { draw_light(mut p, a.nodes[id]) }
+            if lit || a.covers(place) {
+                p.stamp(a.stills[a.nodes[id].kind], a.nodes[id].x, a.nodes[id].y)
+                App.draw_plugs(mut p, a, id)
+            }
+            draw_moving(mut p, a.nodes[id], step)
+            if a.nodes[id].kind == KEYS { draw_piano(mut p, a.nodes[id], a.piano) }
+            if a.nodes[id].kind == NEO {
+                let wave: [f64; 60] = [0.0; 60]
+                if a.nodes[id].on { for i in 0..60 { wave[i] = voltage(a.nodes[id], i * 4) } }
+                draw_display(mut p, a.nodes[id], if a.writing == .Some(id) { .Some(a.caret) } else { .None }, wave, step)
+            }
+            for c in a.cables {
+                if c.from != id { continue }
+                draw_glow(mut p, a.output_at(id, 0), a.nodes[id].level)
+                break
+            }
+        }
+        if a.drag is .Wire { from, color } {
+            let end = a.hand()
+            let near = a.jack_near(end.x, end.y - 5, from)
+            for id in a.order {
+                for port in 0..a.nodes[id].inputs.len() {
+                    if id == from { continue }
+                    let chosen = if near is .Some(c) { c.to == id && c.port == port } else { false }
+                    if !chosen && a.plugged(id, port) is .Some(_) { continue }
+                    draw_target(mut p, a.nodes[id].x + a.nodes[id].inputs[port].x, a.nodes[id].y + a.nodes[id].inputs[port].y, chosen)
+                }
+            }
+            if a.loose is .Some(r) { draw_cable(mut p, r.points(), color) }
+            draw_plug(mut p, a.new_output_end(from), color)
+            draw_plug(mut p, end, color)
+            draw_tip(mut p, end)
+        }
+        p.move_to(0, 0)
+        if a.pan > 0 { draw_more(mut p, 0, MORE_Y, a.hover == .More(false)) }
+        if a.pan < a.hidden() { draw_more(mut p, p.w - MORE, MORE_Y, a.hover == .More(true)) }
+        draw_bar(mut p, a.hint())
+    }
+    let same = p.px.view_of() == a.shown.px.view_of()
+    a.screen = std.mem.replace(mut a.shown, move p)
+    !same
+}
+
+/// The newest frame.
+pub fn App.frame(a: App) -> view Picture { a.shown }

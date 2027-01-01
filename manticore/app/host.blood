@@ -1,0 +1,351 @@
+/// The entry points for the window and the audio device. `mtc_*` calls with the program's handle come from the main thread only.
+namespace manticore
+
+/// Does something with the program behind a handle, or answers `other` if there is none.
+@inline
+priv fn with_app<R>(handle: u64, move other: R, run: (mut App) -> R) -> R {
+    let taken = std.hot.try_box_take<App>(handle)
+    let .Some(a) = move taken else { return other }
+    let answer = run(mut a)
+    let _ = std.hot.try_box_put<App>(handle, move a)
+    answer
+}
+
+@export("mtc_new")
+pub fn host_new() -> u64 { std.hot.try_box_new_shared<App>(App.new()).ok() ?? 0 }
+
+@export("mtc_free")
+pub fn host_free(handle: u64) -> bool { std.hot.try_box_drop<App>(handle) }
+
+/// Moves time on, in seconds.
+@export("mtc_step")
+pub fn host_step(handle: u64, now: f64) { with_app(handle, (), { mut a => a.step(now) }) }
+
+/// Draws a frame into `out`, whose rows are `stride` pixels apart. Answers false, and leaves `out` alone, if nothing changed.
+@export("mtc_draw")
+pub fn host_draw(handle: u64, w: u32, h: u32, stride: u64, mut out: [u32]) -> bool {
+    let width = w.to_u64()
+    if stride < width || out.len() < stride * h.to_u64() { return false }
+    with_app(handle, false, { mut a =>
+        if !a.draw(w.to_i64(), h.to_i64()) { return false }
+        let p = a.frame()
+        for y in 0..h.to_u64() { let _ = std.slice.copy_from(mut out[y * stride..y * stride + width], p.px[y * width..(y + 1) * width]) }
+        true
+    })
+}
+
+/// 0 is mouse down, 1 is a second click, 2 is a move, 3 is a move with Shift, 4 is mouse up and 5 opens or closes a schematic.
+@export("mtc_mouse")
+pub fn host_mouse(handle: u64, kind: u32, x: f64, y: f64) {
+    with_app(handle, (), { mut a =>
+        match kind {
+            0 => a.mouse_down(x, y, false)
+            1 => a.mouse_down(x, y, true)
+            2 => a.mouse_move(x, y, false)
+            3 => a.mouse_move(x, y, true)
+            5 => {
+                a.mouse_move(x, y, false)
+                a.toggle_sheet()
+            }
+            _ => a.mouse_up()
+        }
+    })
+}
+
+@export("mtc_wheel")
+pub fn host_wheel(handle: u64, x: f64, y: f64, turns: f64) { with_app(handle, (), { mut a => a.wheel(x, y, turns) }) }
+
+/// Moves the desk sideways by so many pixels.
+@export("mtc_scroll")
+pub fn host_scroll(handle: u64, by: f64) { with_app(handle, (), { mut a => a.scroll(by) }) }
+
+@export("mtc_key")
+pub fn host_key(handle: u64, letter: u8, down: bool) -> bool { with_app(handle, false, { mut a => a.key(letter, down) }) }
+
+/// A sign for the formula editor. Answers false if the player isn't writing, and then the key is for `mtc_key`.
+@export("mtc_type")
+pub fn host_type(handle: u64, sign: u8) -> bool { with_app(handle, false, { mut a => a.type_sign(sign) }) }
+
+@export("mtc_paste")
+pub fn host_paste(handle: u64, text: [u8]) { with_app(handle, (), { mut a => a.paste(text) }) }
+
+/// Copies the formula that the player writes, and answers its size, or 0 if there is none.
+@export("mtc_copy")
+pub fn host_copy(handle: u64, mut out: [u8]) -> u64 {
+    with_app(handle, 0, { mut a =>
+        let text = a.written()
+        let count = std.num.min(text.len(), out.len())
+        for i in 0..count { out[i] = text.byte(i) }
+        count
+    })
+}
+
+/// True once when the player wants to choose a sound file.
+@export("mtc_wants_file")
+pub fn host_wants_file(handle: u64) -> bool { with_app(handle, false, { mut a => std.mem.replace(mut a.wants_file, false) }) }
+
+/// A file is dropped at a pixel. Answers whether a tape waits for it now.
+@export("mtc_drop_file")
+pub fn host_drop_file(handle: u64, x: f64, y: f64) -> bool { with_app(handle, false, { mut a => a.drop_file(x, y) }) }
+
+/// The sound of a file, as one channel at 44100 Hz, with the place of the WAV that was made of it.
+@export("mtc_take_file")
+pub fn host_take_file(handle: u64, name: [u8], path: [u8], samples: [f32]) -> bool {
+    with_app(handle, false, { mut a => a.take_file(std.text.from_utf8_lossy(name.to_vec()), std.text.from_utf8_lossy(path.to_vec()), samples) })
+}
+
+@export("mtc_refuse_file")
+pub fn host_refuse_file(handle: u64, why: [u8]) { with_app(handle, (), { mut a => a.refuse_file(std.text.from_utf8_lossy(why.to_vec())) }) }
+
+/// Whether the loop cutter plays, and the first and last sample of its loop.
+@export("mtc_preview")
+pub fn host_preview(handle: u64, mut range: [u64]) -> bool {
+    with_app(handle, false, { mut a =>
+        let .Some(c) = a.cutter else { return false }
+        if range.len() < 2 { return false }
+        range[0] = c.start.to_u64()
+        range[1] = c.end.to_u64()
+        c.playing && a.cutting
+    })
+}
+
+/// Tells the loop cutter which sample can be heard now.
+@export("mtc_preview_at")
+pub fn host_preview_at(handle: u64, at: u64) {
+    with_app(handle, (), { mut a =>
+        if std.mem.take(mut a.cutter) is .Some(open) {
+            let c = open
+            c.place = at.to_i64()
+            a.cutter = .Some(c)
+        }
+    })
+}
+
+/// The size of a loop that waits for the sound engine, or 0.
+@export("mtc_load_size")
+pub fn host_load_size(handle: u64) -> u64 { with_app(handle, 0, { mut a => if a.load is .Some(l) { l.samples.len() } else { 0 } }) }
+
+/// Takes the waiting loop, and answers the number of its box.
+@export("mtc_take_load")
+pub fn host_take_load(handle: u64, mut out: [f32]) -> u64 {
+    with_app(handle, 0, { mut a =>
+        let .Some(l) = std.mem.take(mut a.load) else { return 0 }
+        if out.len() < l.samples.len() { return 0 }
+        let _ = std.slice.copy_from(mut out[0..l.samples.len()], l.samples)
+        l.serial
+    })
+}
+
+@export("mtc_release_all")
+pub fn host_release_all(handle: u64) { with_app(handle, (), { mut a => a.release_all() }) }
+
+@export("mtc_cursor")
+pub fn host_cursor(handle: u64) -> u32 { with_app(handle, 0, { mut a => a.cursor() }) }
+
+/// True once after the player switched the line input on for the first time.
+@export("mtc_wants_mic")
+pub fn host_wants_mic(handle: u64) -> bool { with_app(handle, false, { mut a => std.mem.replace(mut a.wants_mic, false) }) }
+
+@export("mtc_set_mic")
+pub fn host_set_mic(handle: u64, ready: bool) { with_app(handle, (), { mut a => a.set_mic(ready) }) }
+
+/// Fetches the oldest number for the sound engine. Answers the size of its name, or 0 if there is none.
+@export("mtc_next_message")
+pub fn host_next_message(handle: u64, mut name: [u8], mut value: [f32]) -> u64 {
+    with_app(handle, 0, { mut a =>
+        if a.out.is_empty() || value.is_empty() { return 0 }
+        let m = a.out.remove(0) catch { NotFound {} => return 0 }
+        let count = std.num.min(m.name.len(), name.len())
+        for i in 0..count { name[i] = m.name.byte(i) }
+        value[0] = m.value
+        count
+    })
+}
+
+@export("mtc_read_log")
+pub fn host_read_log(handle: u64, text: [u8]) { with_app(handle, (), { mut a => a.read_log(text) }) }
+
+// The sound engine has a handle of its own, and only the audio thread uses it once it plays.
+
+/// Pure Data's inputs: the microphone, and one for each NEO, FOG and looper. The last two have an output too, after the two
+/// for the speakers. All of these are there twice: first for the sum of left and right, then for how they differ.
+pub const CHIPS: u64 = 24
+priv const INS: u64 = 1 + CHIPS * 2
+priv const OUTS: u64 = 2 + CHIPS * 2
+
+/// Pure Data, the patch of each box by its serial number, and the chips of the NEOs.
+pub struct Sound {
+    pub engine: pd.Engine
+    pub patches: Map<u64, u64>
+    priv chips: Vec<Chip>
+    priv fogs: Vec<Fog>
+    priv loopers: Vec<Looper>
+    /// Loopers of boxes that are gone. Giving back their memory would take too long here, so the next ones use it.
+    priv spare: Vec<Looper>
+    priv air: Air
+    priv inputs: Vec<f32>
+    priv outputs: Vec<f32>
+    /// Both signals of a cable for a block, interleaved, on its way to a FOG or a looper and back.
+    priv line: Vec<f32>
+    /// The length of the next tape, or 0 for an empty one.
+    priv frames: u64
+    /// Blocks since the start, and when the last loop began to arrive.
+    priv blocks: u64
+    priv began: u64
+}
+
+pub fn Sound.new(sample_rate: f32) -> Sound {
+    let s = Sound { engine: pd.Engine.new(INS, OUTS, sample_rate), patches: Map.new(), chips: [], fogs: [], loopers: [], spare: [], air: Air.new(sample_rate.to_f64()), inputs: Vec.filled(INS * pd.BLOCK, 0.0), outputs: Vec.filled(OUTS * pd.BLOCK, 0.0), line: Vec.filled(pd.BLOCK * 2, 0.0), frames: 0, blocks: 0, began: 0 }
+    for i in 0..CHIPS { s.chips.push(Chip.new(0)) }
+    let _ = s.engine.open_text(silence_patch())
+    s.engine.set_dsp(true)
+    s
+}
+
+/// The number that a name ends with.
+priv fn digits(name: [u8], from: u64) -> u64 {
+    let n: u64 = 0
+    for k in from..name.len() { n = n * 10 + (name[k] - '0').to_u64() }
+    n
+}
+
+/// The chip of a box, or with 0, a free one.
+priv fn Sound.chip(s: Sound, serial: u64) -> Option<u64> {
+    for i in 0..CHIPS { if s.chips[i].serial == serial { return .Some(i) } }
+    .None
+}
+
+priv fn Sound.looper(s: Sound, serial: u64) -> Option<u64> {
+    for i in 0..s.loopers.len() { if s.loopers[i].serial == serial { return .Some(i) } }
+    .None
+}
+
+priv fn Sound.fog(s: Sound, serial: u64) -> Option<u64> {
+    for i in 0..s.fogs.len() { if s.fogs[i].serial == serial { return .Some(i) } }
+    .None
+}
+
+/// Computes 64 frames of stereo. `mic` is one channel.
+pub fn Sound.tick(mut s: Sound, mic: [f32], mut out: [f32]) {
+    for i in 0..pd.BLOCK { s.inputs[i * INS] = mic[i] }
+    for i in 0..CHIPS { if s.chips[i].serial != 0 { s.chips[i].play(mut s.inputs, i + 1, INS, s.engine.sample_rate.to_f64()) } }
+    // A FOG hears what its patch sent during the last block.
+    for k in 0..s.fogs.len() {
+        let place = s.fogs[k].place
+        for i in 0..pd.BLOCK { for k in 0..2 { s.line[i * 2 + k] = s.outputs[i * OUTS + 2 + place + k * CHIPS] } }
+        s.fogs[k].play(s.air, mut s.line)
+        for i in 0..pd.BLOCK { for k in 0..2 { s.inputs[i * INS + 1 + place + k * CHIPS] = s.line[i * 2 + k] } }
+        if s.fogs[k].report() is .Some(text) { s.engine.log.push(text) }
+    }
+    for k in 0..s.loopers.len() {
+        let place = s.loopers[k].place
+        for i in 0..pd.BLOCK { for k in 0..2 { s.line[i * 2 + k] = s.outputs[i * OUTS + 2 + place + k * CHIPS] } }
+        s.loopers[k].play(mut s.line)
+        for i in 0..pd.BLOCK { for k in 0..2 { s.inputs[i * INS + 1 + place + k * CHIPS] = s.line[i * 2 + k] } }
+        if s.loopers[k].report() is .Some(text) { s.engine.log.push(text) }
+    }
+    s.engine.tick(s.inputs, mut s.outputs)
+    for i in 0..pd.BLOCK { for side in 0..2 { out[i * 2 + side] = s.outputs[i * OUTS + side] } }
+    s.blocks += 1
+}
+
+/// How many blocks a new tape has to run before a loop goes on it. Its volume controls start at 0 and need 40 ms to open,
+/// and a loop that is there earlier would keep that as a hole.
+pub const SETTLE: u64 = 40
+
+/// Puts a piece of a loop of `size` samples on the tape of a box. Pieces come in order. Each has to be
+/// longer than the sound that is computed before the next one, or the tape comes round first. Answers false if the tape isn't there.
+pub fn Sound.fill(mut s: Sound, serial: u64, size: u64, at: u64, samples: [f32]) -> bool {
+    if at == 0 { s.began = s.blocks }
+    // The tape moves on while the pieces arrive.
+    let age = size - at + (s.blocks - s.began) * pd.BLOCK
+    s.engine.fill_delay(std.bytes.of_str("tape-n$serial"), age, samples)
+}
+
+/// Passes on a number from the program. `+3` opens a patch of kind 3 with the number as its serial, and `-` closes one.
+/// `=`, `.` and `!` bring a formula for the box with that serial, and `~r7` is the setting `r` of the chip or the grains of box 7.
+pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
+    if name.len() == 0 { return false }
+    let serial = value.to_u64()
+    if name[0] == '#' {
+        s.frames = value.to_u64()
+        return true
+    }
+    if name[0] == '+' && name.len() > 1 {
+        let kind = digits(name, 1)
+        let channel: u64 = 1
+        if kind == NEO || kind == FOG || kind == LOOPER {
+            let .Some(free) = s.chip(0) else { return false }
+            channel = free + 2
+            // For a FOG or a looper, the chip only keeps the place. It is never switched on.
+            s.chips[free] = Chip.new(serial)
+            if kind == FOG { s.fogs.push(Fog.new(serial, free)) }
+            if kind == LOOPER {
+                let l = s.spare.pop() ?? Looper.new(s.engine.sample_rate.to_u64())
+                l.reuse(serial, free)
+                s.loopers.push(move l)
+            }
+        }
+        if !s.engine.open_text(build_patch(kind, serial, channel, s.frames)) { return false }
+        s.frames = 0
+        s.patches.insert(serial, s.engine.open[s.engine.open.len() - 1])
+        return true
+    }
+    if name[0] == '-' {
+        let .Some(patch) = s.patches.remove(serial) else { return false }
+        s.engine.close_patch(patch)
+        if s.chip(serial) is .Some(i) { s.chips[i] = Chip.new(0) }
+        if s.fog(serial) is .Some(i) { let _ = s.fogs.swap_remove(i) ?? Fog.new(0, 0) }
+        if s.looper(serial) is .Some(i) { s.spare.push(s.loopers.swap_remove(i) ?? Looper.new(0)) }
+        return true
+    }
+    if name[0] == '=' || name[0] == '.' || name[0] == '!' {
+        let .Some(i) = s.chip(serial) else { return false }
+        s.chips[i].take_text(name)
+        return true
+    }
+    if name[0] == '~' && name.len() > 2 {
+        if s.fog(digits(name, 2)) is .Some(i) { return s.fogs[i].set(name[1], value) }
+        if s.looper(digits(name, 2)) is .Some(i) { return s.loopers[i].set(name[1], value) }
+        let .Some(i) = s.chip(digits(name, 2)) else { return false }
+        return s.chips[i].set(name[1], value)
+    }
+    s.engine.send_number(name, value)
+}
+
+@inline
+priv fn with_sound<R>(handle: u64, move other: R, run: (mut Sound) -> R) -> R {
+    let taken = std.hot.try_box_take<Sound>(handle)
+    let .Some(s) = move taken else { return other }
+    let answer = run(mut s)
+    let _ = std.hot.try_box_put<Sound>(handle, move s)
+    answer
+}
+
+/// Starts Pure Data for one input channel and two outputs. 0 means it failed.
+@export("mtc_sound_new")
+pub fn host_sound_new(sample_rate: f32) -> u64 {
+    if !(sample_rate >= 1.0) { return 0 }
+    std.hot.try_box_new_shared<Sound>(Sound.new(sample_rate)).ok() ?? 0
+}
+
+@export("mtc_sound_set")
+pub fn host_sound_set(sound: u64, name: [u8], value: f32) -> bool { with_sound(sound, false, { mut s => s.take(name, value) }) }
+
+/// Puts a piece of a loop on a tape, as `Sound.fill` says.
+@export("mtc_sound_fill")
+pub fn host_sound_fill(sound: u64, serial: u64, size: u64, at: u64, samples: [f32]) -> bool { with_sound(sound, false, { mut s => s.fill(serial, size, at, samples) }) }
+
+/// Computes 64 frames.
+@export("mtc_sound_tick")
+pub fn host_sound_tick(sound: u64, sound_in: [f32], mut sound_out: [f32]) -> bool {
+    if sound_in.len() < pd.BLOCK || sound_out.len() < pd.BLOCK * 2 { return false }
+    with_sound(sound, false, { mut s =>
+        s.tick(sound_in, mut sound_out)
+        true
+    })
+}
+
+/// Moves text that the patch printed into `out`, for `mtc_read_log`.
+@export("mtc_sound_log")
+pub fn host_sound_log(sound: u64, mut out: [u8]) -> u64 { with_sound(sound, 0, { mut s => s.engine.take_log(mut out) }) }

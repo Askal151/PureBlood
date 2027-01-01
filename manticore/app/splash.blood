@@ -1,0 +1,279 @@
+/// The first screen: a dithered moon, and the name grown from roots, like the logo of a metal band.
+namespace manticore
+
+priv const NIGHT: u32 = 0xff0e0e0e
+priv const BONE: u32 = 0xffece8e1
+priv const ASH: u32 = 0xff8d8983
+priv const SOOT: u32 = 0xff4a4744
+priv const BLOOD: u32 = 0xffd61f3a
+priv const DRIED: u32 = 0xff7d1224
+priv const LETTER_W: i64 = 38
+priv const LETTER_H: i64 = 58
+/// Frames until all roots have grown.
+pub const GROWN: i64 = 54
+
+/// The picture without the name, and the name as one birthday for each pixel.
+pub struct Splash {
+    pub still: Picture
+    /// The frame in which a pixel appears, or 0 for none.
+    pub born: Vec<i64>
+    pub colors: Vec<u32>
+    priv seed: u64
+    /// The grown name is in `still` too.
+    priv baked: bool
+}
+
+@overflow(wrap)
+priv fn Splash.random(mut s: Splash) -> f64 {
+    s.seed = (s.seed * 1103515245 + 12345) & 0x7fff_ffff
+    (s.seed >> 8).to_f64() / 8388608.0
+}
+
+/// Strokes on a grid of ten by ten: two digits are a point, `|` starts a new stroke.
+priv fn strokes(letter: u8) -> str {
+    match letter {
+        'P' => "20 29|20 60 82 84 65 25"
+        'U' => "10 17 39 69 87 80"
+        'R' => "20 29|20 60 82 84 65 25|45 89"
+        'E' => "20 29|20 80|24 64|29 89"
+        'B' => "20 29|20 60 82 63 24|24 64 86 88 69 29"
+        'L' => "20 29|29 89"
+        'O' => "50 21 14 16 28 59 78 86 84 71 50"
+        _ => "20 29|20 60 83 86 69 29"
+    }
+}
+
+/// Marks a round spot as grown. `both` also marks its mirror image.
+priv fn Splash.spot(mut s: Splash, x: f64, y: f64, r: f64, when: f64, color: u32, both: bool) {
+    let w = s.still.w
+    let reach = std.f64.ceil(r).to_i64()
+    for j in 0..reach * 2 + 1 {
+        for i in 0..reach * 2 + 1 {
+            let px = round(x) + i - reach
+            let py = round(y) + j - reach
+            if std.f64.hypot(px.to_f64() - x, py.to_f64() - y) > r + 0.3 { continue }
+            for side in ZERO..(if both { 2 } else { 1 }) {
+                let at = if side == 0 { px } else { w - 1 - px }
+                if at < 0 || at >= w || py < 0 || py >= s.still.h { continue }
+                let n = (py * w + at).to_u64()
+                if s.born[n] == 0 || color == BONE {
+                    s.born[n] = 1 + when.to_i64()
+                    s.colors[n] = color
+                }
+            }
+        }
+    }
+}
+
+/// A root wanders, gets thinner and splits.
+priv fn Splash.root(mut s: Splash, x: f64, y: f64, angle: f64, thick: f64, long: f64, when: f64, depth: u64) {
+    let px = x
+    let py = y
+    let a = angle
+    let bend = (s.random() - 0.5) * 0.09
+    for i in 0..long.to_i64() {
+        let left = 1.0 - i.to_f64() / long
+        let r = thick * left
+        let day = std.f64.min(when + i.to_f64() * 0.45, GROWN.to_f64() - 2.0)
+        s.spot(px, py, r, day, if r > 0.7 { BLOOD } else { DRIED }, true)
+        a += bend + (s.random() - 0.5) * 0.42
+        // It pulls back to where it was going, so that it doesn't curl up.
+        a += (angle - a) * 0.06
+        px += std.f64.cos(a)
+        py += std.f64.sin(a)
+        if depth > 0 && i > 3 && s.random() < 0.085 {
+            let side = if s.random() < 0.5 { -1.0 } else { 1.0 }
+            s.root(px, py, a + side * (0.5 + s.random() * 0.5), r * 0.8, long * left * (0.4 + s.random() * 0.35), day, depth - 1)
+        }
+    }
+}
+
+/// A pointed end of a letter. It bends a little.
+priv fn Splash.thorn(mut s: Splash, x: f64, y: f64, angle: f64, thick: f64, long: f64) {
+    let px = x
+    let py = y
+    let a = angle
+    let bend = (s.random() - 0.5) * 0.12
+    for i in 0..long.to_i64() {
+        s.spot(px, py, thick * std.f64.pow(1.0 - i.to_f64() / long, 0.8), i.to_f64() * 0.5, BONE, false)
+        a += bend + (s.random() - 0.5) * 0.16
+        px += std.f64.cos(a)
+        py += std.f64.sin(a)
+    }
+}
+
+/// Draws one letter's strokes, and grows roots from the left half of the name for both sides.
+priv fn Splash.letter(mut s: Splash, letter: u8, x: i64, y: i64, grow: bool) {
+    let path = strokes(letter)
+    let last: Option<Spot> = .None
+    let first = true
+    let left = x.to_f64()
+    let top = y.to_f64()
+    let i: u64 = 0
+    while i < path.len() {
+        if path.byte(i) == '|' {
+            last = .None
+            i += 1
+            continue
+        }
+        if path.byte(i) == ' ' {
+            i += 1
+            continue
+        }
+        let to = Spot { x: (path.byte(i) - '0').to_i64() * LETTER_W / 9, y: (path.byte(i + 1) - '0').to_i64() * LETTER_H / 9 }
+        i += 2
+        if last is .Some(from) {
+            let dx = (to.x - from.x).to_f64()
+            let dy = (to.y - from.y).to_f64()
+            let n = std.f64.max(std.f64.abs(dx), std.f64.abs(dy))
+            // Open ends run out into long points.
+            let along = std.f64.atan2(dy, dx)
+            if i >= path.len() || path.byte(i) == '|' { s.thorn(left + to.x.to_f64(), top + to.y.to_f64(), along + (s.random() - 0.5) * 0.5, 3.2, 9.0 + s.random() * 8.0) }
+            if first { s.thorn(left + from.x.to_f64(), top + from.y.to_f64(), along + std.f64.PI + (s.random() - 0.5) * 0.5, 3.2, 9.0 + s.random() * 8.0) }
+            first = false
+            for k in 0..n.to_i64() + 1 {
+                let t = k.to_f64() / n
+                let knot = std.f64.sin(t * 9.0 + left) * 0.5 + s.random() * 0.9
+                let px = left + from.x.to_f64() + dx * t
+                let py = top + from.y.to_f64() + dy * t
+                // Upright strokes are heavy, and level ones are thin like blades.
+                let heavy = (if std.f64.abs(dy) > std.f64.abs(dx) { 2.3 } else { 1.0 }) + std.f64.sin(t * std.f64.PI) * 1.3
+                if s.random() < 0.12 {
+                    let side = if s.random() < 0.5 { -1.0 } else { 1.0 }
+                    s.thorn(px, py, along + side * (0.5 + s.random() * 0.6), 2.2, 6.0 + s.random() * 6.0)
+                }
+                s.spot(px + std.f64.sin(t * 5.0 + top) * 0.7, py, heavy + knot, 0.0, BONE, false)
+                if grow && s.random() < 0.13 {
+                    let outer = if py < top + LETTER_H.to_f64() * 0.5 { -1.0 } else { 1.0 }
+                    let lean = std.f64.HALF_PI * outer + (s.random() - 0.5) * 1.9
+                    s.root(px, py, lean, 1.3 + s.random() * 0.9, 12.0 + s.random() * 26.0, 6.0, 2)
+                }
+            }
+        } else { first = true }
+        last = .Some(to)
+    }
+}
+
+priv fn Splash.moon(mut s: Splash, cx: i64, cy: i64, r: i64) {
+    let size = r.to_f64()
+    // Craters as x, y and size, each in hundredths of the moon.
+    let craters: [f64; 27] = [
+        -30.0, -26.0, 17.0, 34.0, -30.0, 7.0, 10.0, -62.0, 8.0, -62.0, -8.0, 7.0, -48.0, -58.0, 6.0, 46.0, 4.0, 9.0, 4.0, -8.0, 5.0, 26.0, -70.0, 5.0, 66.0, -24.0, 6.0
+    ]
+    for j in 0..r * 2 + 1 {
+        for i in 0..r * 2 + 1 {
+            let u = (i - r).to_f64() / size
+            let v = (j - r).to_f64() / size
+            let d = u * u + v * v
+            if d > 1.0 { continue }
+            // A ball lit from the upper left, with darker seas.
+            let light = 0.30 - u * 0.48 - v * 0.42 + std.f64.sqrt(1.0 - d) * 0.28
+            light -= std.f64.max(0.0, std.f64.sin(u * 5.0 + 1.0) * std.f64.cos(v * 4.3 - 0.6) - 0.25) * 0.42
+            light += (grit(i, j) - 0.5) * 0.16
+            for c in 0..9 {
+                let dx = u - craters[c * 3] / 100.0
+                let dy = v - craters[c * 3 + 1] / 100.0
+                let near = std.f64.hypot(dx, dy) / (craters[c * 3 + 2] / 100.0)
+                if near < 0.75 { light += (dx + dy) / (craters[c * 3 + 2] / 100.0) * 0.45 - 0.22 } else if near < 1.0 { light += 0.42 } else if c == 0 && near < 1.7 { light += (1.7 - near) * 0.5 }
+            }
+            s.still.dither_even(cx - r + i, cy - r + j, 1, 1, SOOT, light * 2.2)
+            s.still.dither_even(cx - r + i, cy - r + j, 1, 1, ASH, light * 1.5 - 0.35)
+            s.still.dither_even(cx - r + i, cy - r + j, 1, 1, BONE, light * 1.35 - 0.62)
+        }
+    }
+}
+
+pub fn Splash.new(w: i64, h: i64) -> Splash {
+    let count = (w * h).to_u64()
+    let s = Splash { still: Picture.new(w, h), born: Vec.filled(count, 0), colors: Vec.filled(count, 0), seed: 77, baked: false }
+    s.still.box(0, 0, w, h, NIGHT)
+    let cx = w / 2
+    let top = std.num.max(0, h / 2 - 173)
+    for k in ZERO..150 {
+        let x = (grit(k, 31) * w.to_f64()).to_i64()
+        let y = (grit(k, 32) * h.to_f64()).to_i64()
+        s.still.dot(x, y, if k % 4 == 0 { ASH } else { SOOT })
+        if k % 9 == 0 { s.still.dot(x + 1, y + 1, BONE) }
+    }
+    s.moon(cx, top + 104, 92)
+    // The mark on the largest crater, and two notes.
+    let ax = cx - 28
+    let ay = top + 80
+    for a in 0..80 {
+        let t = a.to_f64() * std.f64.TAU / 80.0
+        s.still.box(round(ax.to_f64() + std.f64.cos(t) * 13.0), round(ay.to_f64() + std.f64.sin(t) * 13.0), 2, 2, BLOOD)
+    }
+    for k in 0..4 {
+        let across: i64 = if k == 0 { -18 } else if k == 1 { 12 } else { 0 }
+        let along: i64 = if k == 2 { -18 } else if k == 3 { 12 } else { 0 }
+        s.still.box(ax + across, ay + along, if k < 2 { 8 } else { 2 }, if k < 2 { 2 } else { 8 }, BLOOD)
+    }
+    s.still.disc(ax, ay, 2, BLOOD)
+    s.still.stroke((ax - 10).to_f64(), (ay - 10).to_f64(), (ax - 34).to_f64(), (ay - 34).to_f64(), BLOOD)
+    s.still.box(cx - 130, ay - 34, 69, 1, BLOOD)
+    s.still.text("MANTICORE", cx - 206, ay - 38, BLOOD, 2)
+    s.still.disc(cx + 42, top + 108, 2, BONE)
+    s.still.stroke((cx + 42).to_f64(), (top + 108).to_f64(), (cx + 70).to_f64(), (top + 80).to_f64(), ASH)
+    s.still.box(cx + 70, top + 80, 50, 1, ASH)
+    s.still.text("TAPE LOOPS", cx + 126, top + 76, ASH, 2)
+
+    // The name.
+    let name = "PUREBLOOD"
+    let left = cx - 9 * (LETTER_W + 5) / 2 + 2
+    let y = top + 176
+    for i in 0..name.len() { s.letter(name.byte(i), left + i.to_i64() * (LETTER_W + 5), y, i < 5) }
+    // Long arms to both sides, and one root down the middle.
+    let arms: [f64; 5] = [2.75, 2.95, 3.14, 3.4, 3.62]
+    for i in 0..5 { s.root((left + 9).to_f64(), y.to_f64() + 6.0 + i.to_f64() * 11.0, arms[i], 2.6, 62.0 + s.random() * 30.0, 4.0, 3) }
+    s.root(cx.to_f64(), y.to_f64() + 52.0, 1.5, 2.4, 30.0, 8.0, 2)
+
+    let line = "PD WRITTEN IN BLOOD LANGUAGE"
+    s.still.text(line, cx - text_width(line), top + 286, ASH, 2)
+    let at = cx - text_width(line) + 2 * 4 * 14
+    s.still.text("BLOOD", at, top + 286, BLOOD, 2)
+    s
+}
+
+/// Draws the first screen at a frame of its own animation.
+pub fn Splash.draw(mut s: Splash, mut p: Picture, step: i64) {
+    p.copy_all(s.still)
+    if s.baked { return }
+    let w = p.w
+    let day = step + 1
+    // A black edge first, so that the name stands out against the moon.
+    for y in 1..p.h - 1 {
+        for x in 1..w - 1 {
+            let n = (y * w + x).to_u64()
+            let born = s.born[n]
+            if born == 0 || born > day { continue }
+            p.box(x - 1, y - 1, 3, 3, NIGHT)
+        }
+    }
+    for y in 1..p.h - 1 {
+        for x in 1..w - 1 {
+            let n = (y * w + x).to_u64()
+            let born = s.born[n]
+            if born == 0 || born > day { continue }
+            let color = s.colors[n]
+            // Letters are lit from the upper left and stand in blood.
+            if color == BONE {
+                let edge = s.colors[n - 1] != BONE || s.colors[n - w.to_u64()] != BONE
+                let dark = s.colors[n + 1] != BONE || s.colors[n + w.to_u64()] != BONE
+                if !edge && dark { color = ASH }
+            }
+            p.dot(x, y, color)
+        }
+    }
+    if step >= GROWN {
+        s.still.copy_all(p)
+        s.baked = true
+    }
+}
+
+pub fn draw_start(mut p: Picture, step: i64) {
+    if step % 30 >= 20 { return }
+    let x = p.w / 2 - 57
+    let y = std.num.max(0, p.h / 2 - 173) + 312
+    for i in ZERO..3 { p.box(x + i, y + i, 1, 5 - i * 2, BLOOD) }
+    p.text("CLICK, OR PRESS SPACE, TO START", x + 7, y, BONE)
+}

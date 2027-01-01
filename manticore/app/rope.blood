@@ -1,0 +1,143 @@
+/// How a cable moves: a chain of beads that falls, swings and comes to rest between two plugs.
+namespace manticore
+
+priv const BEADS: u64 = 18
+/// Beads at each end that stay straight behind the plug.
+priv const STIFF: u64 = 2
+
+@derive(Copy)
+priv struct Bead { priv x: f64, priv y: f64, priv old_x: f64, priv old_y: f64 }
+
+pub struct Rope {
+    priv beads: Vec<Bead>
+    /// The cable's own length. It gives a little when boxes are pulled apart.
+    priv long: f64
+    priv from: End
+    priv to: End
+    priv calm: u64
+    /// It has come to rest, so its picture can be kept.
+    pub still: bool
+}
+
+/// A cable that hangs between two plugs and is already at rest.
+pub fn Rope.new(from: End, to: End) -> Rope {
+    let r = Rope { beads: [], long: 0.0, from, to, calm: 0, still: false }
+    let x0 = (from.x + from.dx * from.reach).to_f64()
+    let y0 = (from.y + from.dy * from.reach).to_f64()
+    let x1 = (to.x + to.dx * to.reach).to_f64()
+    let y1 = (to.y + to.dy * to.reach).to_f64()
+    // It starts as a smooth curve out of both plugs. A straight line would curl up.
+    let push = 6.0 + std.f64.hypot(x1 - x0, y1 - y0) * 0.35
+    for i in 0..BEADS {
+        let t = i.to_f64() / (BEADS - 1).to_f64()
+        let x = curve_at(x0, x0 + from.dx.to_f64() * push, x1 + to.dx.to_f64() * push, x1, t)
+        let y = curve_at(y0, y0 + from.dy.to_f64() * push, y1 + to.dy.to_f64() * push, y1, t)
+        r.beads.push(Bead { x, y, old_x: x, old_y: y })
+    }
+    for i in 0..150 { let _ = r.step(from, to) }
+    r
+}
+
+priv fn curve_at(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 {
+    let u = 1.0 - t
+    u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+}
+
+priv fn Rope.pin(mut r: Rope, i: u64, e: End, out: f64) {
+    let x = e.x.to_f64() + e.dx.to_f64() * (e.reach.to_f64() + out)
+    let y = e.y.to_f64() + e.dy.to_f64() * (e.reach.to_f64() + out)
+    r.beads[i] = Bead { x, y, old_x: x, old_y: y }
+}
+
+/// Moves on by a 60th of a second. Answers whether anything moved.
+pub fn Rope.step(mut r: Rope, from: End, to: End) -> bool {
+    let pulled = !same_end(from, r.from) || !same_end(to, r.to)
+    if r.still && !pulled { return false }
+    r.from = from
+    r.to = to
+    if pulled {
+        r.still = false
+        r.calm = 0
+    }
+    let far = std.f64.hypot((to.x + to.dx * to.reach - from.x - from.dx * from.reach).to_f64(), (to.y + to.dy * to.reach - from.y - from.dy * from.reach).to_f64())
+    // A short cable has less to spare, or it would curl up.
+    let spare = std.f64.min(26.0, 3.0 + far * 0.3)
+    r.long = std.f64.clamp(if r.long == 0.0 { far * 1.1 + spare } else { r.long }, far * 1.06 + spare, far * 1.1 + spare + 50.0)
+    let piece = r.long / (BEADS - 1).to_f64()
+    let last = BEADS - 1
+    let most = 0.0
+    for i in STIFF..BEADS - STIFF {
+        let b = r.beads[i]
+        let vx = (b.x - b.old_x) * 0.93
+        let vy = (b.y - b.old_y) * 0.93
+        r.beads[i] = Bead { x: b.x + vx, y: b.y + vy + 0.32, old_x: b.x, old_y: b.y }
+    }
+    for i in 0..STIFF {
+        r.pin(i, from, i.to_f64() * piece)
+        r.pin(last - i, to, i.to_f64() * piece)
+    }
+    for round in 0..40 {
+        for i in STIFF - 1..BEADS - STIFF {
+            let a = r.beads[i]
+            let b = r.beads[i + 1]
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            let d = std.f64.max(std.f64.hypot(dx, dy), 0.001)
+            let pull = (d - piece) / d
+            // The straight beads at the ends don't give way.
+            let left = if i < STIFF { 0.0 } else if i + 1 >= BEADS - STIFF { 1.0 } else { 0.5 }
+            r.beads[i].x += dx * pull * left
+            r.beads[i].y += dy * pull * left
+            r.beads[i + 1].x -= dx * pull * (1.0 - left)
+            r.beads[i + 1].y -= dy * pull * (1.0 - left)
+        }
+        // Rubber doesn't fold: beads that are two apart keep their distance.
+        for i in 0..BEADS - 2 {
+            let a = r.beads[i]
+            let b = r.beads[i + 2]
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            let d = std.f64.max(std.f64.hypot(dx, dy), 0.001)
+            let push = (piece * 1.93 - d) / d * 0.35
+            if push <= 0.0 { continue }
+            if i >= STIFF {
+                r.beads[i].x -= dx * push
+                r.beads[i].y -= dy * push
+            }
+            if i + 2 < BEADS - STIFF {
+                r.beads[i + 2].x += dx * push
+                r.beads[i + 2].y += dy * push
+            }
+        }
+    }
+    for b in r.beads { most = std.f64.max(most, std.f64.abs(b.x - b.old_x) + std.f64.abs(b.y - b.old_y)) }
+    r.calm = if most < 0.06 { r.calm + 1 } else { 0 }
+    if r.calm > 10 { r.still = true }
+    true
+}
+
+priv fn same_end(a: End, b: End) -> bool { a.x == b.x && a.y == b.y && a.dx == b.dx && a.dy == b.dy && a.reach == b.reach }
+
+/// Every pixel along the cable, as a smooth curve through the beads.
+pub fn Rope.points(r: Rope) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    for i in 0..BEADS - 1 {
+        let a = r.beads[if i == 0 { 0 } else { i - 1 }]
+        let b = r.beads[i]
+        let c = r.beads[i + 1]
+        let d = r.beads[std.num.min(i + 2, BEADS - 1)]
+        let n = std.f64.max(std.f64.ceil(std.f64.hypot(c.x - b.x, c.y - b.y) * 1.2), 1.0)
+        for k in 0..n.to_u64() {
+            let t = k.to_f64() / n
+            let spot = Spot { x: round(bend(a.x, b.x, c.x, d.x, t)), y: round(bend(a.y, b.y, c.y, d.y, t)) }
+            if out.len() > 0 { if out[out.len() - 1].x == spot.x && out[out.len() - 1].y == spot.y { continue } }
+            out.push(spot)
+        }
+    }
+    out
+}
+
+/// Catmull and Rom's curve from `b` to `c`.
+priv fn bend(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 {
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}

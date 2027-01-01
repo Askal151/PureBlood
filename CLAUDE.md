@@ -1,0 +1,83 @@
+# Porting C and C++ audio code to Blood
+
+| Folder | What it is |
+|---|---|
+| `pd-blood/` | Pure Data's engine in Blood. `engine/` is the port, `clib/` its C interface, `parity/` compares it with libpd |
+| `manticore/` | The macOS app. `app/` is all Blood, `mac/host.m` only opens the window, files and audio devices |
+| `blood/`, `libpd/` | Upstream checkouts, for reading. Don't change them |
+| `amulet/`, `pd-blood-spike/` | Early attempts. Nothing uses them |
+
+`workspace.blood` joins the packages. Git has `pd-blood/`, `manticore/` and the files beside them. `.gitignore` leaves out the other folders, the toolchain and everything that is built.
+
+## Commands
+
+```sh
+R=$(git rev-parse --show-toplevel)
+export PATH=$R/.toolchain/bin:$PATH BLOOD_CC=$R/.toolchain/clang/bin/clang
+```
+
+| Where | After a change, run |
+|---|---|
+| `manticore/` | `blood test .`, `blood lint .` and `./build.sh`, at the same time |
+| `manticore/`, sound or drawing | also `build/Manticore.app/Contents/MacOS/Manticore --bench`, and `--run 12` for real audio |
+| `pd-blood/` | `blood test .`, `blood lint .`, then `sh parity/run.sh` and `REOPEN=1 sh parity/run.sh` |
+| FOG's reference numbers | `sh manticore/parity/grains.sh <checkout of pichenettes/eurorack with stmlib>` |
+
+`--shot` and `--sheet` in `mac/host.m` save a picture without opening a window. Look at one after every drawing change.
+
+## How to port something
+
+1. **Check the licence.** Keep the original's notice beside ours (`LICENSE-CLOUDS.txt`), and have `build.sh` copy it into the app.
+2. **Read all of the original first**: the caller, the block size, the buffer sizes, what is reset and when. Most mistakes were in that frame, not in the formulas.
+3. **Make the original run alone.** Write a small program like `parity/grains.cc`: fixed random seed, made-up input, all knobs redrawn now and then, every mode and quality, zeroed memory. Print a checksum every 500 blocks, and the loudest sample to see that it isn't silent.
+4. **Port in the original's order of operations**, one file for each processor. Don't simplify floating-point formulas yet.
+5. **Compare checksums in a Blood test.** All must be equal, not close. If one differs, print samples on both sides and find the first one that differs; it names the stage that is wrong.
+6. **Only then connect it**: sample rate, knobs, panel, schematic, hints, tests through the real app.
+7. **Say exactly what was compared.** "The core gives the same samples" is not "it sounds the same as the module". Name the modes, channels and qualities that are missing, and what differs around the core (rate conversion, limiter, knob curves, mono or stereo).
+
+## Traps in the original code
+
+- **Compile it with `-ffp-contract=off`** and without `-ffast-math`. Otherwise clang joins multiply and add, and the last bits differ from Blood.
+- **Upstream can be broken.** In eurorack, `clouds/dsp/window.h` lost `done_ = false` in 2023, and the stretch mode is silent since then. Silence or nonsense from the reference: read the file's history. Mend a copy, never the checkout, and write down why.
+- **Undefined behaviour**: a 32-bit shift by 32, signed overflow, memory that is never set, reads past the end of an array. Find out what the original hardware does, and do that on purpose.
+- **Integer conversions**: float to int cuts toward zero, and a wide value put in `int16_t` or `uint16_t` drops bits without a word. Write each one out.
+- **Shared random numbers**: the order of the calls is part of the result, also between left and right.
+- **Precision**: a C literal without `f` makes the whole expression `double`. Use `f64` there, and turn back to `f32` where C does.
+- **Tables**: look for the formula in the original's Python scripts, and check every entry. Some tables are rounded to ten digits before they become `f32`, and single entries can be odd.
+- **Fast paths** may scale a little differently from the slow ones (32767 against 32768). Port both.
+
+## Traps in Blood
+
+- Keywords can't be names: `match` and `loop` needed other field names.
+- Top-level names are shared by the whole namespace, `priv` or not: two files can't both have `priv const SEAM`. A test's name counts too: `test "free"` clashes with `fn free`.
+- A plain `priv fn` is visible in sibling files of the package. A `priv fn Type.method` is not, and neither are the methods of a `priv struct`: for use in another file, both the type and the method must be `pub`. The error is "no method" or "no trait impl providing `new`".
+- Arithmetic is checked. Code that relies on wrapping needs `@overflow(wrap)`, and so do the small `@inline` helpers that it calls.
+- Ranges count in `u64`. Use `ZERO..n` for `i64`. Negative offsets need `i64` until the moment of indexing.
+- An element of a `Vec` that is a struct is copied out: change the copy and put it back, or change `v[i].field` directly.
+- `let` is mutable. There are no named arguments. `$$` writes `$`.
+- `std.num` has `min`, `max` and `clamp` for integers, `std.f32` and `std.f64` for floats. The logarithm is `ln`. Counting bits is `x.popcount()`.
+- Lists of floats need a type on the first number, or on the variable.
+- Errors come in layers: names first, then types. Fix all of one layer before running again.
+- Look a name up in `blood/std` or with `blood show --docs` before guessing. `blood/skills/blood/SKILL.md` is the language guide.
+
+## Rules for sound
+
+- A block is 64 frames, 1.45 ms. Measure the slowest block as well as the average: a transform does all its work in one block out of many.
+- Make memory when a box is added or its mode changes, not in every block.
+- Never let NaN or infinity into a memory that feeds back.
+- Knobs glide to their value, or they click.
+- Every cable carries two signals, `out-N` and `side-N`. A new box must send both, or the log fills up with "no matching send".
+
+## A new box in Manticore touches
+
+`rig.blood` (kind, knobs, buttons, messages, `show_knob`), `art.blood` (still and moving picture, tray icon, label), `patch.blood` (patch and schematic steps), `schematic.blood` (explanations), `app.blood` (buttons and hints), `host.blood` (only if Blood makes the sound), and tests for each.
+
+The tool tray scrolls: its arrows and the wheel change `App.shelf`, so more kinds need no other change there.
+
+In tests, `click` uses places on the desk as if it hadn't moved. A box at the far right between y 150 and 190 lies under the tab at the window's edge, which takes the click. Move the box to a free place first.
+
+A device should look like the thing itself, standing on the desk, not like a picture of it on a panel. A box may have any shape: leave pixels at 0 and the desk shows there and takes the clicks. Such a box needs its own shape in `draw_shadow`.
+
+Sound that leaves Pure Data for Blood and comes back is one block late each way. What a player adds to a loop has to be written where the loop was when it was heard (`LATE` in `looper.blood`).
+
+Freeing much memory on the audio thread is as slow as asking for it. The host keeps loopers of removed boxes for the next ones.

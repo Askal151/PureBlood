@@ -1,0 +1,213 @@
+/// A picture in memory, and the few ways to draw on it. Pixels are `0xAARRGGBB`; 0 is see-through.
+namespace manticore
+
+/// Starts a range of signed numbers.
+priv const ZERO: i64 = 0
+
+pub struct Picture {
+    pub w: i64
+    pub h: i64
+    pub px: Vec<u32>
+    /// Added to every position.
+    pub dx: i64
+    pub dy: i64
+    /// Drawing stays inside this rectangle.
+    pub left: i64
+    pub top: i64
+    pub right: i64
+    pub bottom: i64
+}
+
+pub fn Picture.new(w: i64, h: i64) -> Picture {
+    Picture { w, h, px: Vec.filled((w * h).to_u64(), 0), dx: 0, dy: 0, left: 0, top: 0, right: w, bottom: h }
+}
+
+pub fn Picture.move_to(mut p: Picture, dx: i64, dy: i64) {
+    p.dx = dx
+    p.dy = dy
+}
+
+/// Limits drawing to a rectangle, given like any other position.
+pub fn Picture.clip(mut p: Picture, x: i64, y: i64, w: i64, h: i64) {
+    p.left = std.num.max(0, x + p.dx)
+    p.top = std.num.max(0, y + p.dy)
+    p.right = std.num.min(p.w, x + p.dx + w)
+    p.bottom = std.num.min(p.h, y + p.dy + h)
+}
+
+pub fn Picture.unclip(mut p: Picture) {
+    p.left = 0
+    p.top = 0
+    p.right = p.w
+    p.bottom = p.h
+}
+
+pub fn Picture.box(mut p: Picture, x: i64, y: i64, w: i64, h: i64, color: u32) {
+    let from = std.num.max(p.left, x + p.dx)
+    let to = std.num.min(p.right, x + p.dx + w)
+    if from >= to { return }
+    let count = (to - from).to_u64()
+    for row in std.num.max(p.top, y + p.dy)..std.num.min(p.bottom, y + p.dy + h) {
+        let start = (row * p.w + from).to_u64()
+        for i in start..start + count { p.px[i] = color }
+    }
+}
+
+pub fn Picture.dot(mut p: Picture, x: i64, y: i64, color: u32) {
+    let px = x + p.dx
+    let py = y + p.dy
+    if px >= p.left && px < p.right && py >= p.top && py < p.bottom { p.px[(py * p.w + px).to_u64()] = color }
+}
+
+/// A box without its corner pixels.
+pub fn Picture.soft(mut p: Picture, x: i64, y: i64, w: i64, h: i64, color: u32) {
+    p.box(x + 1, y, w - 2, h, color)
+    p.box(x, y + 1, w, h - 2, color)
+}
+
+priv const BAYER: [f64; 16] = [0.5, 8.5, 2.5, 10.5, 12.5, 4.5, 14.5, 6.5, 3.5, 11.5, 1.5, 9.5, 15.5, 7.5, 13.5, 5.5]
+
+/// Mixes a colour in with an ordered dot pattern. `level` gets a position in the box and answers 0 to 1.
+pub fn Picture.dither(mut p: Picture, x: i64, y: i64, w: i64, h: i64, color: u32, level: (f64, f64) -> f64) {
+    for j in 0..h {
+        for i in 0..w {
+            if level(i.to_f64(), j.to_f64()) * 16.0 > BAYER[(((y + j) & 3) * 4 + ((x + i) & 3)).to_u64()] { p.dot(x + i, y + j, color) }
+        }
+    }
+}
+
+pub fn Picture.dither_even(mut p: Picture, x: i64, y: i64, w: i64, h: i64, color: u32, level: f64) {
+    p.dither(x, y, w, h, color, { _, _ => level })
+}
+
+pub fn Picture.disc(mut p: Picture, x: i64, y: i64, r: i64, color: u32) {
+    let size = (r.to_f64() + 0.4) * (r.to_f64() + 0.4)
+    for row in 0..r * 2 + 1 {
+        let j = row - r
+        let half = std.f64.sqrt(size - (j * j).to_f64()).to_i64()
+        p.box(x - half, y + j, half * 2 + 1, 1, color)
+    }
+}
+
+pub fn round(x: f64) -> i64 { std.f64.floor(x + 0.5).to_i64() }
+
+pub fn Picture.stroke(mut p: Picture, x0: f64, y0: f64, x1: f64, y1: f64, color: u32) {
+    let n = std.f64.max(std.f64.max(std.f64.abs(x1 - x0), std.f64.abs(y1 - y0)), 1.0)
+    for i in 0..n.to_i64() + 1 {
+        let t = i.to_f64() / n
+        p.dot(round(x0 + (x1 - x0) * t), round(y0 + (y1 - y0) * t), color)
+    }
+}
+
+/// Five rows of three pixels, one digit for each row.
+priv fn glyph(byte: u8) -> u32 {
+    match if byte >= 'a' && byte <= 'z' { byte - 32 } else { byte } {
+        'A' => 0x25755, 'B' => 0x65656, 'C' => 0x34443, 'D' => 0x65556, 'E' => 0x74647, 'F' => 0x74644, 'G' => 0x34553
+        'H' => 0x55755, 'I' => 0x72227, 'J' => 0x11152, 'K' => 0x55655, 'L' => 0x44447, 'M' => 0x57755, 'N' => 0x65555
+        'O' => 0x25552, 'P' => 0x65644, 'Q' => 0x25563, 'R' => 0x65655, 'S' => 0x34216, 'T' => 0x72222, 'U' => 0x55557
+        'V' => 0x55552, 'W' => 0x55775, 'X' => 0x55255, 'Y' => 0x55222, 'Z' => 0x71247
+        '0' => 0x75557, '1' => 0x26227, '2' => 0x71747, '3' => 0x71317, '4' => 0x55711, '5' => 0x74717, '6' => 0x74757
+        '7' => 0x71122, '8' => 0x75757, '9' => 0x75717
+        '-' => 0x00700, '.' => 0x00002, '/' => 0x11244, '+' => 0x02720, ':' => 0x02020, '%' => 0x51245, ',' => 0x00024
+        '&' => 0x25253, '|' => 0x22222, '^' => 0x25000, '~' => 0x03600, '*' => 0x05250, '(' => 0x12221, ')' => 0x42224
+        '<' => 0x12421, '>' => 0x42124, '=' => 0x07070, '!' => 0x22202, '?' => 0x61202, '_' => 0x00007, '$' => 0x36236
+        _ => 0
+    }
+}
+
+pub fn text_width(s: str) -> i64 { s.len().to_i64() * 4 - 1 }
+
+/// Draws letters, digits and signs. Small letters look like capitals.
+pub fn Picture.text(mut p: Picture, s: str, x: i64, y: i64, color: u32, size: i64 = 1) {
+    for n in 0..s.len() {
+        let rows = glyph(s.byte(n))
+        for bit in ZERO..15 {
+            let row = bit / 3
+            let column = bit % 3
+            let shift = (4 - row) * 4 + 2 - column
+            if (rows >> shift.to_u32()) & 1 == 1 { p.box(x + (n.to_i64() * 4 + column) * size, y + row * size, size, size, color) }
+        }
+    }
+}
+
+/// Seven rows of five pixels, two digits for each row: what a formula needs, in a size that is easy to read. Other signs answer 0.
+priv fn large_glyph(byte: u8) -> u64 {
+    match byte {
+        '0' => 0x0e11131519110e, '1' => 0x040c040404040e, '2' => 0x0e11010204081f, '3' => 0x1f02040201110e, '4' => 0x02060a121f0202
+        '5' => 0x1f101e0101110e, '6' => 0x0608101e11110e, '7' => 0x1f010204080808, '8' => 0x0e11110e11110e, '9' => 0x0e11110f01020c
+        't' => 0x08081c08080906, 'p' => 0x00001e111e1010, 'x' => 0x0000110a040a11, 'a' => 0x00000e010f110f, 'b' => 0x1010161911111e
+        'c' => 0x00000e1010110e, 'd' => 0x01010d1311110f, 'e' => 0x00000e111f100e, 'f' => 0x0609081c080808, '+' => 0x0004041f040400
+        '-' => 0x0000001f000000, '*' => 0x0004150e150400, '/' => 0x00010204081000, '%' => 0x18190204081303, '&' => 0x0c12140815120d
+        '|' => 0x04040404040404, '^' => 0x040a1100000000, '~' => 0x00000815020000, '<' => 0x02040810080402, '>' => 0x08040201020408
+        '=' => 0x00001f001f0000, '!' => 0x04040404000004, '?' => 0x0e110102040004, '(' => 0x02040808080402, ')' => 0x08040202020408
+        ':' => 0x000c0c000c0c00, '.' => 0x00000000000c0c
+        _ => 0
+    }
+}
+
+/// Draws one sign of a formula, five pixels wide and seven high.
+pub fn Picture.sign(mut p: Picture, s: str, x: i64, y: i64, color: u32) {
+    let byte = s.byte(0)
+    let rows = large_glyph(if byte == 'T' || byte == 'P' || byte == 'X' { byte + 32 } else { byte })
+    if rows == 0 { p.text(s, x + 1, y + 1, color) }
+    for row in ZERO..7 {
+        for column in ZERO..5 { if (rows >> ((6 - row) * 8 + 4 - column).to_u64()) & 1 == 1 { p.dot(x + column, y + row, color) } }
+    }
+}
+
+pub fn Picture.centered(mut p: Picture, s: str, x: i64, y: i64, color: u32) { p.text(s, x - text_width(s) / 2, y, color) }
+
+/// A picture made once and copied many times. It knows which part of each row isn't see-through.
+pub struct Stamp {
+    pub picture: Picture
+    pub from: Vec<i64>
+    pub to: Vec<i64>
+    /// Whether a row has see-through places between those two.
+    pub holes: Vec<bool>
+}
+
+pub fn Stamp.new(move picture: Picture) -> Stamp {
+    let from: Vec<i64> = []
+    let to: Vec<i64> = []
+    let holes: Vec<bool> = []
+    for y in 0..picture.h {
+        let count: i64 = 0
+        let first = picture.w
+        let last = 0
+        for x in 0..picture.w {
+            if picture.px[(y * picture.w + x).to_u64()] != 0 {
+                first = std.num.min(first, x)
+                last = x + 1
+                count += 1
+            }
+        }
+        holes.push(last - first > count)
+        from.push(first)
+        to.push(last)
+    }
+    Stamp { picture, from, to, holes }
+}
+
+/// Copies a stamp here.
+pub fn Picture.stamp(mut p: Picture, s: Stamp, x: i64, y: i64) {
+    let left = x + p.dx
+    let top = y + p.dy
+    for row in std.num.max(0, p.top - top)..std.num.min(s.picture.h, p.bottom - top) {
+        let from = std.num.max(s.from[row.to_u64()], p.left - left)
+        let to = std.num.min(s.to[row.to_u64()], p.right - left)
+        if from >= to { continue }
+        let count = (to - from).to_u64()
+        let source = (row * s.picture.w + from).to_u64()
+        let target = ((top + row) * p.w + left + from).to_u64()
+        if s.holes[row.to_u64()] {
+            for i in 0..count { if s.picture.px[source + i] != 0 { p.px[target + i] = s.picture.px[source + i] } }
+            continue
+        }
+        let _ = std.slice.copy_from(mut p.px.items.slice_mut(target, target + count), s.picture.px[source..source + count])
+    }
+}
+
+/// Copies a picture of the same size.
+pub fn Picture.copy_all(mut p: Picture, from: Picture) {
+    let _ = std.slice.copy_from(mut p.px.items.slice_mut(0, p.px.len()), from.px.view_of())
+}

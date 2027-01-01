@@ -1,0 +1,656 @@
+/// The boxes on the desk: where their knobs, buttons and jacks are, and what each one sends to the patch.
+namespace manticore
+
+// The kinds of boxes, in the order of the tool tray.
+pub const KEYS: u64 = 0
+pub const LINE: u64 = 1
+pub const TAPE_A: u64 = 2
+pub const TAPE_B: u64 = 3
+pub const MIXER: u64 = 4
+pub const WARM: u64 = 5
+pub const ECHO: u64 = 6
+pub const HALO: u64 = 7
+pub const AMP: u64 = 8
+/// The 8BitMixtape NEO, a pocket synthesizer that plays formulas.
+pub const NEO: u64 = 9
+/// A digital delay with a tap button and a hold button.
+pub const DELAY: u64 = 10
+/// A home-made drone box with six oscillators.
+pub const DRONE: u64 = 11
+/// After the Benjolin by Rob Hordijk.
+pub const BENJOLIN: u64 = 12
+/// A cloud of grains, after Clouds by Emilie Gillet.
+pub const FOG: u64 = 13
+/// A small Tesla coil that plays notes with sparks.
+pub const TESLA: u64 = 14
+/// A looper with two pedals.
+pub const LOOPER: u64 = 15
+pub const KINDS: u64 = 16
+
+@derive(Copy, Eq)
+pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper }
+
+/// A rotary knob, or a fader if `travel` isn't 0. A fader's place is the top of its slot.
+pub struct Knob {
+    pub label: str
+    pub x: i64
+    pub y: i64
+    pub value: f64
+    pub start: f64
+    pub min: f64
+    pub max: f64
+    /// How many pixels a fader moves.
+    pub travel: i64
+}
+
+@derive(Copy, Eq)
+pub enum Action {
+    Record, Play, Stop, Eject, Switch
+    /// Silences one mixer channel.
+    Mute(u64)
+    /// The NEO's next formula, its next light show, and its 1-bit sound.
+    Next, Lights, Bits
+    /// The delay's: sets the time by tapping, and repeats what is in it for ever.
+    Tap, Hold
+    /// The drone box's: switches one oscillator, and the copper plate that plays while it is held.
+    Voice(u64), Touch
+    /// The Tesla coil's: sparks follow the input instead of the knob.
+    Music
+    /// The looper's: its left and its right pedal, the last layer, and the direction.
+    Stomp, Halt, Undo, Back
+    /// The Benjolin's: lets the register go round without new bits.
+    Loop
+    /// The FOG's: starts one grain or what its mode has instead, the next mode, and 8 bits or 16.
+    Seed, Mode, Rough
+}
+
+@derive(Copy)
+pub struct Button {
+    pub action: Action
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+}
+
+@derive(Copy, Eq)
+pub struct Spot { pub x: i64, pub y: i64 }
+
+pub struct Node {
+    pub kind: u64
+    /// The box's number in the sound engine.
+    pub serial: u64
+    pub title: str
+    pub model: Model
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+    pub knobs: Vec<Knob>
+    pub buttons: Vec<Button>
+    pub inputs: Vec<Spot>
+    pub output: Option<Spot>
+    /// Switched on, or for a Walkman: playing.
+    pub on: bool
+    pub record: bool
+    pub pressed: Option<Action>
+    /// The angle and the speed of the reels.
+    pub spin: f64
+    pub turn: f64
+    /// 0 when shut. It goes to 1 while the cassette is changed.
+    pub lid: f64
+    /// How many cassettes were in it before this one.
+    pub tape: u64
+    /// Loudness from the sound engine, 0 to 1, and the needle that follows it.
+    pub level: f64
+    pub needle: f64
+    /// Loudness of each mixer channel, and which are silenced.
+    pub parts: [f64; 4]
+    pub mute: [bool; 4]
+    /// Which oscillators of a drone box are on, or which notes of a keyboard are down, and what its voices play.
+    pub held: Vec<bool>
+    pub voices: Vec<Voice>
+    pub board: Board
+    /// Whether a delay holds its sound, a FOG is frozen, a Benjolin repeats its steps, a Tesla coil follows its input, or a looper goes backwards.
+    pub hold: bool
+    /// How a FOG plays its memory: `GRAIN`, `STRETCH`, `DELAYED` or `SPECTRAL`. Rough is 8 bits and half the samples.
+    pub mode: u64
+    pub rough: bool
+    /// How often the tap button was pressed in time, and when first and last.
+    pub taps: u64
+    pub first_tap: f64
+    pub last_tap: f64
+    /// The name of the sound on a tape, if it came from a file, and how many samples the loop has.
+    pub sound: str
+    pub frames: u64
+    /// A loop that goes on the tape as soon as the lid is open.
+    pub next: Vec<f32>
+    /// The last steps of a Benjolin, from -1 to 1, or how loud the sound in a FOG's memory is, from 0 to 1.
+    pub steps: Vec<f64>
+    /// How far back each grain of a FOG is, or how loud its pitches are, from 0 to 1.
+    pub dots: Vec<f64>
+    pub reel: Reel
+}
+
+/// What a looper does, as its sound says: a state like `PLAYING`, the place from 0 to 1, whether the last layer is undone,
+/// how many layers there are, and the length in seconds.
+@derive(Copy)
+pub struct Reel { pub state: u64, pub place: f64, pub undone: bool, pub layers: u64, pub seconds: f64 }
+
+/// What only a NEO has.
+pub struct Board {
+    /// Its memory. Each place keeps what the player writes there.
+    pub formulas: Vec<str>
+    pub which: u64
+    /// The formula that plays. While the text is wrong, this is the last one that was right.
+    pub program: Program
+    /// What is wrong with the text, if anything, and where.
+    pub why: str
+    pub at: u64
+    pub one_bit: bool
+    pub show: u64
+    /// The time `t`, counted here too, for the lights and the wave.
+    pub clock: f64
+    /// The brightness and the colour of each light.
+    pub lights: [f64; 8]
+    pub hue: f64
+}
+
+/// `note` is -1 when the voice is free. `since` is when it last changed.
+@derive(Copy)
+pub struct Voice { pub note: i64, pub since: f64 }
+
+/// A cable from the output of one box to an input of another. An input takes only one.
+@derive(Copy)
+pub struct Cable { pub from: u64, pub to: u64, pub port: u64, pub color: u64 }
+
+priv fn knob(label: str, x: i64, y: i64, value: f64, min: f64 = 0.0, max: f64 = 1.0) -> Knob {
+    Knob { label: label.clone(), x, y, value, start: value, min, max, travel: 0 }
+}
+
+priv fn fader(label: str, x: i64, y: i64, value: f64) -> Knob { Knob { label: label.clone(), x, y, value, start: value, min: 0.0, max: 1.0, travel: 34 } }
+
+priv fn node(kind: u64, title: str, model: Model, w: i64, h: i64, move knobs: Vec<Knob>) -> Node {
+    Node {
+        kind, serial: 0, title: title.clone(), model, x: 0, y: 0, w, h, knobs, buttons: [], inputs: [], output: .None, on: true, record: false, pressed: .None
+        spin: 0.0, turn: 0.0, lid: 0.0, tape: 0, level: 0.0, needle: 0.0, parts: [0.0; 4], mute: [false; 4], held: [], voices: []
+        board: Board { formulas: [], which: 0, program: read_formula("").program, why: "", at: 0, one_bit: false, show: 0, clock: 0.0, lights: [0.0; 8], hue: 0.0 }
+        hold: false, mode: GRAIN, rough: false, taps: 0, first_tap: 0.0, last_tap: 0.0, sound: "", frames: empty_tape(kind), next: [], steps: [], dots: [], reel: Reel { state: EMPTY, place: 0.0, undone: false, layers: 0, seconds: 0.0 }
+    }
+}
+
+priv fn walkman(kind: u64, title: str, speed: f64) -> Node {
+    let n = node(kind, title, .Walkman, 86, 122, [knob("SPEED", 14, 94, speed, -1.0, 2.0), knob("WOW", 33, 94, 0.3), knob("AGE", 52, 94, 0.12), knob("LEVEL", 71, 94, 0.8)])
+    let actions: [Action; 4] = [.Record, .Play, .Stop, .Eject]
+    for i in 0..4 { n.buttons.push(Button { action: actions[i], x: 8 + i.to_i64() * 18, y: 66, w: 16, h: 10 }) }
+    n.inputs.push(Spot { x: 16, y: 6 })
+    n.output = .Some(Spot { x: 70, y: 6 })
+    n
+}
+
+priv fn pedal(kind: u64, title: str, move knobs: Vec<Knob>) -> Node {
+    let n = node(kind, title, .Pedal, 62, 94, move knobs)
+    n.buttons.push(Button { action: .Switch, x: 20, y: 66, w: 22, h: 20 })
+    n.inputs.push(Spot { x: 4, y: 50 })
+    n.output = .Some(Spot { x: 57, y: 50 })
+    n
+}
+
+/// Where the parts of an oscillator of the drone box are.
+pub fn drone_x(i: u64) -> i64 { 24 + i.to_i64() * 24 }
+
+/// Where the parts of a mixer channel are.
+pub fn channel_x(i: u64) -> i64 { 16 + i.to_i64() * 25 }
+
+/// A new box of one kind, with its knobs where the factory left them.
+pub fn make_node(kind: u64) -> Node {
+    match kind {
+        KEYS => {
+            let n = node(kind, "KEYS", .Keys, 162, 84, [knob("TONE", 66, 16, 0.45), knob("FADE", 92, 16, 0.5), knob("LEVEL", 118, 16, 0.7)])
+            n.output = .Some(Spot { x: 155, y: 12 })
+            n.held = Vec.filled(17, false)
+            n.voices = Vec.filled(VOICES, Voice { note: -1, since: 0.0 })
+            n
+        }
+        LINE => {
+            let n = node(kind, "LINE IN", .Line, 58, 60, [knob("GAIN", 16, 38, 0.5)])
+            n.on = false
+            n.buttons.push(Button { action: .Switch, x: 30, y: 40, w: 16, h: 10 })
+            n.output = .Some(Spot { x: 52, y: 30 })
+            n
+        }
+        TAPE_A => walkman(kind, "MANTICORE TL-2", 1.0)
+        TAPE_B => walkman(kind, "MANTICORE SPORT", 0.5)
+        MIXER => {
+            let n = node(kind, "MIXER", .Mixer, 138, 104, [])
+            for i in 0..4 {
+                n.knobs.push(knob("TONE ${i + 1}", channel_x(i), 28, 1.0))
+                n.knobs.push(fader("LEVEL ${i + 1}", channel_x(i), 57, 0.7))
+                n.buttons.push(Button { action: .Mute(i), x: channel_x(i) - 7, y: 41, w: 14, h: 8 })
+                n.inputs.push(Spot { x: channel_x(i), y: 7 })
+            }
+            n.knobs.push(fader("MASTER", 119, 57, 0.7))
+            n.output = .Some(Spot { x: 131, y: 30 })
+            n
+        }
+        WARM => pedal(kind, "WARM", [knob("HEAT", 13, 18, 0.35), knob("TONE", 31, 18, 0.55), knob("VOL", 49, 18, 0.7)])
+        ECHO => pedal(kind, "ECHO", [knob("TIME", 13, 18, 0.45), knob("FEED", 31, 18, 0.55), knob("MIX", 49, 18, 0.45)])
+        NEO => {
+            let n = node(kind, "8BITMIXTAPE NEO", .Neo, 168, 138, [knob("SPEED", 34, 45, 0.5), knob("P", 134, 45, 12.0, 0.0, 31.0), knob("LEVEL", 92, 125, 0.4)])
+            n.buttons.push(Button { action: .Next, x: 8, y: 119, w: 12, h: 12 })
+            n.buttons.push(Button { action: .Bits, x: 45, y: 120, w: 24, h: 10 })
+            n.buttons.push(Button { action: .Switch, x: 119, y: 120, w: 16, h: 10 })
+            n.buttons.push(Button { action: .Lights, x: 148, y: 119, w: 12, h: 12 })
+            n.output = .Some(Spot { x: 161, y: 45 })
+            n.board.formulas = factory_formulas()
+            n.board.program = read_formula(n.board.formulas[0]).program
+            n
+        }
+        DELAY => {
+            let n = node(kind, "DELAY", .Delay, 96, 98, [knob("TIME", 15, 50, delay_knob(375.0)), knob("FEED", 37, 50, 0.4), knob("TONE", 59, 50, 0.7), knob("MIX", 81, 50, 0.3)])
+            n.buttons.push(Button { action: .Tap, x: 9, y: 72, w: 22, h: 14 })
+            n.buttons.push(Button { action: .Hold, x: 36, y: 72, w: 26, h: 14 })
+            n.buttons.push(Button { action: .Switch, x: 69, y: 74, w: 16, h: 10 })
+            n.inputs.push(Spot { x: 5, y: 27 })
+            n.output = .Some(Spot { x: 90, y: 27 })
+            n
+        }
+        BENJOLIN => {
+            let n = node(kind, "BENJOLIN", .Benjolin, 160, 130, [])
+            let names: [str; 6] = ["PITCH", "RUN", "CROSS", "PITCH", "RUN", "CROSS"]
+            let values: [f64; 6] = [wild_knob(70.0), 0.5, 0.0, wild_knob(9.0), 0.3, 0.0]
+            for i in 0..6 { n.knobs.push(knob(names[i], 21 + i.to_i64() * 22 + (if i > 2 { 6 } else { 0 }), 28, values[i])) }
+            let more: [str; 5] = ["CUT", "PEAK", "SWEEP", "RUN", "VOL"]
+            let start: [f64; 5] = [0.5, 0.45, 0.25, 0.5, 0.5]
+            for i in 0..5 { n.knobs.push(knob(more[i], 21 + i.to_i64() * 22 + (if i == 4 { 28 } else { 0 }), 68, start[i])) }
+            n.buttons.push(Button { action: .Loop, x: 97, y: 97, w: 16, h: 10 })
+            n.buttons.push(Button { action: .Switch, x: 130, y: 97, w: 16, h: 10 })
+            n.output = .Some(Spot { x: 5, y: 48 })
+            n
+        }
+        FOG => {
+            let n = node(kind, "FOG", .Fog, 150, 108, [])
+            let names: [str; 5] = ["PLACE", "SIZE", "PITCH", "DENSITY", "TEXTURE"]
+            let values: [f64; 5] = [0.25, 0.5, 0.5, 0.8, 0.6]
+            let places: [i64; 5] = [17, 44, 71, 99, 130]
+            for i in 0..5 { n.knobs.push(knob(names[i], places[i], 58, values[i])) }
+            let more: [str; 4] = ["FEED", "ROOM", "MIX", "WIDE"]
+            let start: [f64; 4] = [0.25, 0.3, 0.6, 0.7]
+            for i in 0..4 { n.knobs.push(knob(more[i], 15 + i.to_i64() * 21, 86, start[i])) }
+            n.buttons.push(Button { action: .Hold, x: 91, y: 82, w: 28, h: 14 })
+            n.buttons.push(Button { action: .Seed, x: 122, y: 82, w: 24, h: 14 })
+            n.buttons.push(Button { action: .Switch, x: 120, y: 4, w: 16, h: 10 })
+            n.buttons.push(Button { action: .Mode, x: 28, y: 3, w: 40, h: 11 })
+            n.buttons.push(Button { action: .Rough, x: 72, y: 3, w: 32, h: 11 })
+            n.inputs.push(Spot { x: 5, y: 31 })
+            n.output = .Some(Spot { x: 144, y: 31 })
+            n
+        }
+        LOOPER => {
+            let n = node(kind, "LOOPER", .Looper, 150, 128, [knob("LOOP", 21, 24, 0.8), knob("FADE", 46, 24, 0.0), knob("SPEED", 105, 24, 0.5)])
+            n.buttons.push(Button { action: .Stomp, x: 6, y: 62, w: 66, h: 60 })
+            n.buttons.push(Button { action: .Halt, x: 78, y: 62, w: 66, h: 60 })
+            n.buttons.push(Button { action: .Undo, x: 96, y: 43, w: 20, h: 12 })
+            n.buttons.push(Button { action: .Back, x: 120, y: 43, w: 16, h: 12 })
+            n.inputs.push(Spot { x: 5, y: 42 })
+            n.output = .Some(Spot { x: 144, y: 30 })
+            n
+        }
+        TESLA => {
+            let n = node(kind, "TESLA COIL", .Tesla, 120, 172, [])
+            let names: [str; 5] = ["RATE", "POWER", "WILD", "RING", "VOL"]
+            let values: [f64; 5] = [0.37, 0.5, 0.25, 0.6, 0.5]
+            for i in 0..5 { n.knobs.push(knob(names[i], 16 + i.to_i64() * 22, 122, values[i])) }
+            n.buttons.push(Button { action: .Touch, x: 15, y: 145, w: 28, h: 15 })
+            n.buttons.push(Button { action: .Music, x: 48, y: 147, w: 28, h: 13 })
+            n.buttons.push(Button { action: .Switch, x: 90, y: 149, w: 16, h: 10 })
+            n.inputs.push(Spot { x: 5, y: 153 })
+            n.output = .Some(Spot { x: 114, y: 153 })
+            n
+        }
+        DRONE => {
+            let n = node(kind, "DRONE BOX", .Drone, 160, 124, [])
+            let hz: [f64; 6] = [55.0, 55.4, 82.9, 110.8, 27.6, 164.0]
+            for i in 0..6 {
+                n.knobs.push(knob("PITCH ${i + 1}", drone_x(i), 27, pitch_knob(hz[i])))
+                n.buttons.push(Button { action: .Voice(i), x: drone_x(i) - 5, y: 41, w: 11, h: 17 })
+            }
+            let names: [str; 7] = ["SAG", "CROSS", "CUT", "SWEEP", "RATE", "DIRT", "VOL"]
+            let values: [f64; 7] = [0.1, 0.0, 0.5, 0.35, 0.2, 0.3, 0.5]
+            for i in 0..7 { n.knobs.push(knob(names[i], 14 + i.to_i64() * 22, 72, values[i])) }
+            n.held = [true, true, true, false, true, false]
+            n.buttons.push(Button { action: .Touch, x: 10, y: 95, w: 66, h: 19 })
+            n.buttons.push(Button { action: .Switch, x: 134, y: 100, w: 16, h: 10 })
+            n.output = .Some(Spot { x: 5, y: 48 })
+            n
+        }
+        HALO => pedal(kind, "HALO", [knob("SIZE", 22, 18, 0.75), knob("MIX", 40, 18, 0.5)])
+        _ => {
+            let n = node(kind, "AMP", .Amp, 116, 104, [knob("WIDTH", 36, 90, 0.6), knob("MASTER", 79, 90, 0.6)])
+            n.inputs.push(Spot { x: 105, y: 92 })
+            n.inputs.push(Spot { x: 105, y: 68 })
+            n
+        }
+    }
+}
+
+@derive(Copy)
+pub struct Place { pub kind: u64, pub x: i64, pub y: i64 }
+
+/// The boxes that are on the desk at the start, by kind and place. The cables below count in this order.
+pub fn first_places() -> [Place; 17] {
+    [
+        Place { kind: KEYS, x: 10, y: 238 }, Place { kind: LINE, x: 238, y: 12 }, Place { kind: TAPE_A, x: 10, y: 88 }
+        Place { kind: TAPE_B, x: 110, y: 40 }, Place { kind: WARM, x: 234, y: 84 }, Place { kind: MIXER, x: 194, y: 225 }
+        Place { kind: ECHO, x: 360, y: 212 }, Place { kind: HALO, x: 444, y: 232 }, Place { kind: AMP, x: 494, y: 34 }
+        Place { kind: NEO, x: 306, y: 48 }, Place { kind: DELAY, x: 518, y: 196 }, Place { kind: DRONE, x: 850, y: 158 }
+        Place { kind: MIXER, x: 650, y: 196 }, Place { kind: BENJOLIN, x: 850, y: 14 }, Place { kind: FOG, x: 642, y: 34 }
+        Place { kind: TESLA, x: 1046, y: 18 }, Place { kind: LOOPER, x: 1046, y: 196 }
+    ]
+}
+
+pub fn first_cables() -> [Cable; 16] {
+    [
+        Cable { from: 0, to: 2, port: 0, color: 0 }, Cable { from: 0, to: 3, port: 0, color: 1 }, Cable { from: 2, to: 4, port: 0, color: 2 }
+        Cable { from: 4, to: 5, port: 0, color: 0 }, Cable { from: 3, to: 5, port: 1, color: 3 }, Cable { from: 5, to: 6, port: 0, color: 1 }
+        Cable { from: 6, to: 7, port: 0, color: 2 }, Cable { from: 7, to: 10, port: 0, color: 4 }, Cable { from: 10, to: 8, port: 0, color: 3 }
+        Cable { from: 9, to: 5, port: 2, color: 4 }, Cable { from: 11, to: 12, port: 1, color: 0 }
+        Cable { from: 13, to: 12, port: 0, color: 3 }, Cable { from: 12, to: 14, port: 0, color: 2 }
+        Cable { from: 14, to: 8, port: 1, color: 1 }, Cable { from: 15, to: 16, port: 0, color: 4 }
+        Cable { from: 16, to: 12, port: 2, color: 2 }
+    ]
+}
+
+/// One number for one receiver in the patch.
+pub struct Message { pub name: str, pub value: f32 }
+
+/// From `low` to `high`, with equal steps sounding equal.
+priv fn curve(low: f64, high: f64, v: f64) -> f64 { low * std.f64.pow(high / low, v) }
+
+/// How many times `t` steps in a second.
+pub fn clock_rate(v: f64) -> f64 { curve(2000.0, 32000.0, v) }
+
+/// The time between two repeats of the delay, in milliseconds.
+pub fn delay_time(v: f64) -> f64 { curve(20.0, 2000.0, v) }
+
+/// Where the time knob of the delay has to be for so many milliseconds.
+pub fn delay_knob(ms: f64) -> f64 { std.f64.clamp(std.f64.ln(ms / 20.0) / std.f64.ln(100.0), 0.0, 1.0) }
+
+/// The pitch of a FOG's grains, in semitones. As on the original, the knob moves slowly near the pitches that are used most.
+pub fn grain_pitch(v: f64) -> f64 {
+    let notches: [f64; 16] = [-24.0, -12.0, -7.0, -4.0, -3.0, -1.0, -0.1, 0.0, 0.0, 0.1, 1.0, 3.0, 4.0, 7.0, 12.0, 24.0]
+    let x = std.f64.clamp(v, 0.0, 1.0) * 15.0
+    let i = std.num.min(x.to_u64(), 14)
+    let t = x - i.to_f64()
+    let bend = 0.8 * (0.5 - 0.5 * std.f64.cos(t * std.f64.PI)) + 0.2 * t
+    notches[i] + (notches[i + 1] - notches[i]) * bend
+}
+
+/// The pitch of an oscillator of the Benjolin, and where its knob has to be for a pitch.
+pub fn wild_pitch(v: f64) -> f64 { curve(0.1, 6000.0, v) }
+
+pub fn wild_knob(hz: f64) -> f64 { std.f64.clamp(std.f64.ln(hz / 0.1) / std.f64.ln(60000.0), 0.0, 1.0) }
+
+/// A pitch as a note, where 69 is 440 Hz and 12 more is an octave.
+priv fn note_of(hz: f64) -> f64 { 69.0 + 12.0 * std.f64.ln(hz / 440.0) / std.f64.ln(2.0) }
+
+/// The pitch of an oscillator of the drone box, and where its knob has to be for a pitch.
+pub fn drone_pitch(v: f64) -> f64 { curve(20.0, 1600.0, v) }
+
+pub fn pitch_knob(hz: f64) -> f64 { std.f64.clamp(std.f64.ln(hz / 20.0) / std.f64.ln(80.0), 0.0, 1.0) }
+
+/// How long a note fades, in seconds.
+pub fn fade_time(v: f64) -> f64 { curve(0.15, 6.0, v) }
+
+priv fn put(mut out: Vec<Message>, name: str, key: str, value: f64) { out.push(Message { name: "$name-$key", value: value.to_f32() }) }
+
+/// What a knob sends at its present value.
+pub fn send_knob(mut out: Vec<Message>, n: Node, which: u64) {
+    let v = n.knobs[which].value
+    let name = "n${n.serial}"
+    let id = n.kind
+    match n.model {
+        .Keys => match which {
+            0 => put(mut out, name, "tone", curve(250.0, 6000.0, v))
+            2 => put(mut out, name, "level", v * 0.45)
+            _ => {}
+        }
+        .Line => put(mut out, name, "level", if n.on { v * 2.0 } else { 0.0 })
+        .Walkman => match which {
+            0 => put(mut out, name, "speed", if n.on { v } else { 0.0 })
+            1 => put(mut out, name, "wow", v * v * 5.0)
+            2 => {
+                put(mut out, name, "keep", 1.0 - 0.12 * v * v)
+                put(mut out, name, "dull", 9000.0 - 6500.0 * v)
+                put(mut out, name, "hiss", if n.on { 0.05 * v * v } else { 0.0 })
+            }
+            _ => put(mut out, name, "level", if n.on && n.lid == 0.0 { v } else { 0.0 })
+        }
+        .Pedal => {
+            if id == WARM {
+                match which {
+                    0 => put(mut out, name, "drive", if n.on { curve(1.0, 14.0, v) } else { 1.0 })
+                    1 => put(mut out, name, "tone", if n.on { curve(500.0, 7000.0, v) } else { 9000.0 })
+                    _ => put(mut out, name, "level", v * 1.2)
+                }
+            } else if id == ECHO {
+                match which {
+                    0 => put(mut out, name, "time", curve(60.0, 1200.0, v))
+                    1 => put(mut out, name, "again", v * 1.05)
+                    _ => put(mut out, name, "mix", if n.on { v } else { 0.0 })
+                }
+            } else if which == 0 { put(mut out, name, "size", 0.6 + 0.395 * v) } else { put(mut out, name, "mix", if n.on { v * 0.8 } else { 0.0 }) }
+        }
+        .Mixer => {
+            let i = which / 2
+            if which == 8 { put(mut out, name, "level", v * 1.4) } else if which % 2 == 0 { put(mut out, name, "tone${i + 1}", curve(200.0, 16000.0, v)) } else { put(mut out, name, "level${i + 1}", if n.mute[i] { 0.0 } else { v * 1.4 }) }
+        }
+        .Neo => match which {
+            0 => out.push(Message { name: "~r${n.serial}", value: clock_rate(v).to_f32() })
+            1 => out.push(Message { name: "~p${n.serial}", value: round(v).to_f32() })
+            _ => put(mut out, name, "level", if n.on { v } else { 0.0 })
+        }
+        .Fog => {
+            let letters: [str; 9] = ["p", "s", "n", "d", "t", "f", "v", "w", "q"]
+            // The mix knob has a little way at both ends where only one sound is left.
+            let value = if which == 2 { grain_pitch(v) } else if which == 7 { std.f64.clamp(v * 1.05 - 0.025, 0.0, 1.0) } else { v }
+            out.push(Message { name: "~${letters[which]}${n.serial}", value: value.to_f32() })
+            if which == 7 {
+                out.push(Message { name: "~m${n.serial}", value: (n.mode + (if n.rough { 4 } else { 0 })).to_f32() })
+                out.push(Message { name: "~z${n.serial}", value: if n.hold { 1.0 } else { 0.0 } })
+                put(mut out, name, "on", if n.on { 1.0 } else { 0.0 })
+                put(mut out, name, "off", if n.on { 0.0 } else { 1.0 })
+            }
+        }
+        .Benjolin => match which {
+            0 => {
+                put(mut out, name, "a", note_of(wild_pitch(v)))
+                put(mut out, name, "chaos", if n.hold { 0.0 } else { 1.0 })
+                put(mut out, name, "loop", if n.hold { 1.0 } else { 0.0 })
+            }
+            1 => put(mut out, name, "a-run", v * 48.0)
+            2 => put(mut out, name, "a-cross", v * v * 60.0)
+            3 => put(mut out, name, "b", note_of(wild_pitch(v)))
+            4 => put(mut out, name, "b-run", v * 48.0)
+            5 => put(mut out, name, "b-cross", v * v * 60.0)
+            6 => put(mut out, name, "cut", note_of(curve(40.0, 8000.0, v)))
+            7 => put(mut out, name, "peak", curve(0.7, 40.0, v))
+            8 => put(mut out, name, "sweep", v * 48.0)
+            9 => put(mut out, name, "cut-run", v * 48.0)
+            _ => {
+                put(mut out, name, "level", if n.on { v * 0.7 } else { 0.0 })
+                put(mut out, name, "show", if n.on { 1.0 } else { 0.0 })
+            }
+        }
+        .Looper => match which {
+            0 => put(mut out, name, "level", v * 1.25)
+            1 => out.push(Message { name: "~k${n.serial}", value: (1.0 - v).to_f32() })
+            _ => {
+                out.push(Message { name: "~s${n.serial}", value: loop_speed(v).to_f32() })
+                out.push(Message { name: "~b${n.serial}", value: if n.hold { 1.0 } else { 0.0 } })
+            }
+        }
+        .Tesla => match which {
+            0 => {
+                put(mut out, name, "rate", spark_rate(v))
+                put(mut out, name, "self", if n.hold { 0.0 } else { 1.0 })
+                put(mut out, name, "music", if n.hold { 1.0 } else { 0.0 })
+            }
+            // How much is left of a spark after one sample.
+            1 => put(mut out, name, "power", std.f64.exp(-1.0 / (44.1 * curve(0.08, 3.0, v))))
+            2 => put(mut out, name, "wild", v)
+            3 => put(mut out, name, "ring", spark_ring(v))
+            _ => put(mut out, name, "level", if n.on { v } else { 0.0 })
+        }
+        .Drone => match which {
+            // The dying battery: lower, and less steady.
+            6 => {
+                put(mut out, name, "sag", if n.on { 1.0 - 0.6 * v } else { 0.05 })
+                put(mut out, name, "drift", if n.on { v * v * 30.0 } else { 0.0 })
+            }
+            7 => put(mut out, name, "cross", v * v * 3.0)
+            8 => put(mut out, name, "cut", 1.0 - std.f64.exp(0.0 - 2.0 * std.f64.PI * curve(80.0, 12000.0, v) / 44100.0))
+            9 => put(mut out, name, "sweep", v * 0.95)
+            10 => put(mut out, name, "rate", curve(0.05, 20.0, v))
+            11 => put(mut out, name, "drive", curve(0.6, 25.0, v))
+            12 => put(mut out, name, "level", if n.on { v * 0.6 } else { 0.0 })
+            _ => {
+                put(mut out, name, "p${which + 1}", drone_pitch(v))
+                put(mut out, name, "g${which + 1}", if n.held[which] { 0.5 } else { 0.0 })
+            }
+        }
+        .Delay => match which {
+            // A whole number of samples, so that held sound doesn't lose its treble.
+            0 => put(mut out, name, "time", round(delay_time(v) * 44.1).to_f64() / 44.1)
+            1 => {
+                put(mut out, name, "again", if n.hold { 0.0 } else { v * 0.95 })
+                put(mut out, name, "hold", if n.hold { 1.0 } else { 0.0 })
+                put(mut out, name, "rec", if n.hold { 0.0 } else { 1.0 })
+            }
+            2 => put(mut out, name, "tone", curve(400.0, 16000.0, v))
+            _ => put(mut out, name, "mix", if n.on { v } else { 0.0 })
+        }
+        .Amp => if which == 0 { put(mut out, name, "width", v * 0.8) } else { put(mut out, name, "level", v) }
+    }
+}
+
+/// How fast a looper's loop goes round. The knob has wide places for half, normal, one and a half and double speed.
+pub fn loop_speed(v: f64) -> f64 {
+    let notches: [f64; 10] = [0.25, 0.35, 0.5, 0.5, 1.0, 1.0, 1.5, 1.5, 2.0, 2.0]
+    let x = std.f64.clamp(v, 0.0, 1.0) * 9.0
+    let i = std.num.min(x.to_u64(), 8)
+    notches[i] + (notches[i + 1] - notches[i]) * (x - i.to_f64())
+}
+
+/// How many sparks the Tesla coil makes in a second, and the pitch at which its parts ring.
+priv fn spark_rate(v: f64) -> f64 { curve(20.0, 2000.0, v) }
+
+priv fn spark_ring(v: f64) -> f64 { curve(300.0, 9000.0, v) }
+
+/// Sends the formula in pieces that fit in a message's name.
+pub fn send_formula(mut out: Vec<Message>, n: Node) {
+    let text: view str = n.board.formulas[n.board.which]
+    let serial = n.serial.to_f32()
+    out.push(Message { name: "=", value: serial })
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.num.min(at + 20, text.len())
+        out.push(Message { name: ".${text[at..end]}", value: serial })
+        at = end
+    }
+    out.push(Message { name: "!", value: serial })
+}
+
+/// A number with a few digits after the point.
+priv fn decimal(x: f64, digits: u64) -> str {
+    let scale: i64 = if digits == 2 { 100 } else { 10 }
+    let n = round(std.f64.abs(x) * scale.to_f64())
+    let rest = n % scale
+    let zero = if digits == 2 && rest < 10 { "0" } else { "" }
+    "${n / scale}.$zero$rest"
+}
+
+/// How many seconds of sound a FOG remembers.
+pub fn fog_memory(rough: bool) -> f64 { if rough { 4.088 } else { 1.022 } }
+
+pub fn mode_name(mode: u64) -> str { if mode == STRETCH { "STRETCH" } else if mode == DELAYED { "DELAY" } else if mode == SPECTRAL { "SPECTRAL" } else { "GRAINS" } }
+
+/// What the button beside FREEZE is called.
+pub fn seed_name(mode: u64) -> str { if mode == STRETCH { "JUMP" } else if mode == DELAYED { "TAP" } else if mode == SPECTRAL { "BREAK" } else { "SEED" } }
+
+/// The first five knobs of a FOG mean something else in each mode.
+priv fn show_fog(n: Node, which: u64) -> str {
+    let v = n.knobs[which].value
+    let part = "${round(v * 100.0)}%"
+    // Rough sound has half the samples, so everything takes twice as long.
+    let slow = if n.rough { 2.0 } else { 1.0 }
+    if n.mode == SPECTRAL {
+        return match which {
+            0 => "BETWEEN TWO MEMORIES $part"
+            1 => if std.f64.abs(v - 0.5) < 0.02 { "ALL PITCHES IN PLACE" } else { "WARP $part" }
+            3 => "NEW SOUND $part"
+            _ => if v < 0.48 { "COARSE ${round(100.0 - v * 208.0)}%" } else if v < 0.52 { "CLEAN" } else { "WEAK PITCHES UP ${round((v - 0.52) * 208.0)}%" }
+        }
+    }
+    if which == 3 && n.mode != GRAIN { return "BLUR $part" }
+    if which == 4 && n.mode != GRAIN { return if std.f64.abs(v - 0.5) < 0.02 { "OPEN" } else if v < 0.5 { "LESS TREBLE ${round(100.0 - v * 200.0)}%" } else { "LESS BASS ${round(v * 200.0 - 100.0)}%" } }
+    if which == 0 { return "${decimal(v * fog_memory(n.rough), 2)} S ${if n.mode == DELAYED && !n.hold { "LATE" } else { "BACK" }}" }
+    if which == 1 && n.mode == DELAYED { return if n.hold { "LOOP OF ${decimal((0.01 + 0.99 * v * v * v) * fog_memory(n.rough), 2)} S" } else { "PITCH PIECES $part" } }
+    if which == 1 { return "${round(slow * (if n.mode == STRETCH { curve(4.0, 128.0, v) } else { curve(32.0, 512.0, v) }))} MS" }
+    if which == 3 {
+        let much = std.num.min(round(std.f64.max(0.0, std.f64.abs(v - 0.5) - 0.03) * 213.0), 100)
+        return if much == 0 { "NONE" } else if v < 0.5 { "EVEN $much%" } else { "RANDOM $much%" }
+    }
+    part
+}
+
+/// A knob's value, as the bar at the bottom shows it.
+pub fn show_knob(n: Node, which: u64) -> str {
+    let id = n.kind
+    let v = n.knobs[which].value
+    if id == NEO && which == 1 { return "${round(v)}" }
+    if id == BENJOLIN && which % 3 == 0 && which < 7 {
+        let hz = if which == 6 { curve(40.0, 8000.0, v) } else { wild_pitch(v) }
+        return if hz < 10.0 { "${decimal(hz, 2)} HZ" } else { "${round(hz)} HZ" }
+    }
+    if id == FOG && which == 2 { return "${if v > 0.51 { "+" } else if v < 0.49 { "-" } else { "" }}${decimal(grain_pitch(v), 1)} KEYS" }
+    if id == FOG && which < 5 { return show_fog(n, which) }
+    if id == FOG && which == 8 && n.mode != GRAIN { return "ONLY FOR GRAINS" }
+    if id == DRONE && which < 6 { return "${decimal(drone_pitch(v), 1)} HZ" }
+    if id == DRONE && which == 10 { return "${decimal(curve(0.05, 20.0, v), 2)} HZ" }
+    if id == DELAY && which == 0 { return "${round(delay_time(v))} MS" }
+    if id == LOOPER && which == 0 { return "${round(v * 125.0)}%" }
+    if id == LOOPER && which == 1 { return if v < 0.005 { "OLD LAYERS STAY" } else { "OLD LAYERS ${round(v * 100.0)}% QUIETER EACH TIME ROUND" } }
+    if id == LOOPER && which == 2 { return "${if n.hold { "REVERSE " } else { "" }}${decimal(loop_speed(v), 2)}X" }
+    if id == TESLA && which == 0 && n.hold { return "NOT USED" }
+    let hz = if id == TESLA && which == 0 { spark_rate(v) } else if id == TESLA && which == 3 { spark_ring(v) } else if id == DRONE && which == 8 { curve(80.0, 12000.0, v) } else if id == DELAY && which == 2 { curve(400.0, 16000.0, v) } else if id == NEO && which == 0 { clock_rate(v) } else if id == KEYS && which == 0 { curve(250.0, 6000.0, v) } else if id == WARM && which == 1 { curve(500.0, 7000.0, v) } else if id == MIXER && which < 8 && which % 2 == 0 { curve(200.0, 16000.0, v) } else { 0.0 }
+    if hz >= 1000.0 { return "${decimal(hz / 1000.0, 1)} KHZ" }
+    if hz > 0.0 { return "${round(hz)} HZ" }
+    if n.model is .Walkman && which == 0 { return "${if v < 0.0 { "REVERSE " } else { "" }}${decimal(v, 2)}X" }
+    if id == KEYS && which == 1 { return "${decimal(fade_time(v), 1)} S" }
+    if id == ECHO && which == 0 { return "${round(curve(60.0, 1200.0, v))} MS" }
+    "${round(v * 100.0)}%"
+}
+
+/// A key of the small piano, and the computer key that plays it.
+pub struct PianoKey {
+    pub note: i64
+    pub letter: str
+    pub black: bool
+    pub x: i64
+    pub w: i64
+    pub h: i64
+}
+
+/// White keys first, so that the black ones are drawn on top.
+pub fn make_piano() -> Vec<PianoKey> {
+    let out: Vec<PianoKey> = []
+    let white: [i64; 10] = [0, 2, 4, 5, 7, 9, 11, 12, 14, 16]
+    let letters: [str; 10] = ["A", "S", "D", "F", "G", "H", "J", "K", "L", ""]
+    for i in 0..10 { out.push(PianoKey { note: white[i], letter: letters[i].clone(), black: false, x: 4 + i.to_i64() * 31 / 2, w: 14, h: 45 }) }
+    let black: [i64; 7] = [1, 3, 6, 8, 10, 13, 15]
+    let after: [i64; 7] = [0, 1, 3, 4, 5, 7, 8]
+    let more: [str; 7] = ["W", "E", "T", "Y", "U", "O", "P"]
+    for i in 0..7 { out.push(PianoKey { note: black[i], letter: more[i].clone(), black: true, x: (after[i] + 1) * 31 / 2 - 1, w: 8, h: 27 }) }
+    out
+}

@@ -1,0 +1,11 @@
+# Built files
+build/
+target/
+.DS_Store
+
+# The toolchain, upstream checkouts and early attempts
+/.toolchain/
+/blood/
+/libpd/
+/amulet/
+/pd-blood-spike/

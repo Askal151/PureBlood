@@ -1,0 +1,5 @@
+/// Pure Data's engine, ported from C (Pd 0.56-5, see LICENSE-PD.txt). It has no editor and no audio driver: the host asks for blocks of samples.
+Package {
+    name: "pd"
+    caps: [.Fs]
+}

@@ -1,0 +1,169 @@
+namespace manticore
+
+/// A looper between a player and a loudspeaker, as in Pure Data: what is played now arrives in the next block.
+priv struct Stage1 { l: Looper, late: Vec<f32>, time: u64 }
+
+priv fn on_stage() -> Stage1 { Stage1 { l: Looper.new(44100), late: Vec.filled(128, 0.0), time: 0 } }
+
+/// Plays for some blocks, and answers what the looper plays, left only.
+priv fn run(mut s: Stage1, blocks: u64, player: (u64) -> f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for _ in 0..blocks {
+        let line = s.late.clone()
+        s.l.play(mut line)
+        for i in 0..64 {
+            out.push(line[i * 2])
+            let x = player(s.time)
+            s.late[i * 2] = x
+            s.late[i * 2 + 1] = 0.0 - x
+            s.time += 1
+        }
+    }
+    out
+}
+
+priv fn press(mut s: Stage1, which: u8) { assert s.l.set(which, 1.0) }
+
+priv fn quiet(_: u64) -> f32 { 0.0 }
+
+/// A steady tone that fits 40 times into 64 blocks.
+priv fn tone(t: u64) -> f32 { (std.f64.sin(t.to_f64() * std.f64.PI * 2.0 * 40.0 / 4096.0) * 0.5).to_f32() }
+
+priv fn loudest(x: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for v in x { most = std.f32.max(most, std.f32.abs(v)) }
+    most
+}
+
+test "a loop comes back sample by sample, without a seam" {
+    let s = on_stage()
+    press(mut s, 'r')
+    let _ = run(mut s, 64, tone)
+    assert s.l.state == RECORDING && s.l.length == 4096
+    press(mut s, 'r')
+    let _ = run(mut s, 64, tone)
+    assert s.l.state == PLAYING && s.l.length == 4097
+    let heard = run(mut s, 300, quiet)
+    // One block of the recording is a sample longer than the tone, so the tone moves by a sample each time round.
+    let wrong: f32 = 0.0
+    for i in 1..heard.len() { wrong = std.f32.max(wrong, std.f32.abs(heard[i] - heard[i - 1])) }
+    assert loudest(heard) > 0.49 && loudest(heard) < 0.51
+    // The tone itself never moves by more than this.
+    assert wrong < 0.0325
+}
+
+test "a layer lands where it was played, and UNDO takes it away and brings it back" {
+    let s = on_stage()
+    press(mut s, 'r')
+    let _ = run(mut s, 64, { t: u64 => if t == 1000 { 0.5f32 } else { 0.0f32 } })
+    press(mut s, 'r')
+    let _ = run(mut s, 1, quiet)
+    let size = s.l.length
+    assert size == 4097
+    // Plays a click exactly when the first one is heard.
+    press(mut s, 'r')
+    let _ = run(mut s, 10, quiet)
+    let began = s.time
+    let first = run(mut s, 70, quiet)
+    let at: u64 = 0
+    for i in 0..first.len() { if first[i] > 0.4 { at = i } }
+    let next = began + at + size
+    let _ = run(mut s, 70, { t: u64 => if t == next { 0.25f32 } else { 0.0f32 } })
+    press(mut s, 'r')
+    let both = run(mut s, 130, quiet)
+    assert std.f32.abs(loudest(both) - 0.75) < 0.001 && s.l.layers() == 2
+    let places: u64 = 0
+    for x in both { if std.f32.abs(x) > 0.01 { places += 1 } }
+    assert places <= 3
+    press(mut s, 'u')
+    let _ = run(mut s, 10, quiet)
+    assert std.f32.abs(loudest(run(mut s, 130, quiet)) - 0.5) < 0.001 && s.l.layers() == 1
+    press(mut s, 'u')
+    let _ = run(mut s, 10, quiet)
+    assert std.f32.abs(loudest(run(mut s, 130, quiet)) - 0.75) < 0.001
+    // A new layer on top of an undone one doesn't bring it back.
+    press(mut s, 'u')
+    let _ = run(mut s, 10, quiet)
+    press(mut s, 'r')
+    let _ = run(mut s, 30, quiet)
+    press(mut s, 'r')
+    let _ = run(mut s, 10, quiet)
+    assert std.f32.abs(loudest(run(mut s, 130, quiet)) - 0.5) < 0.001
+}
+
+test "FADE lets old layers go, and the speed and direction change what comes back" {
+    let s = on_stage()
+    press(mut s, 'r')
+    let _ = run(mut s, 64, tone)
+    press(mut s, 'r')
+    let _ = run(mut s, 2, tone)
+    assert s.l.set('k', 0.5)
+    press(mut s, 'r')
+    // Three times round leaves an eighth.
+    let _ = run(mut s, 200, quiet)
+    press(mut s, 'r')
+    let _ = run(mut s, 10, quiet)
+    let left = loudest(run(mut s, 64, quiet))
+    assert left > 0.05 && left < 0.08
+    // Count the waves in the same time at three speeds.
+    let t = on_stage()
+    press(mut t, 'r')
+    let _ = run(mut t, 64, tone)
+    press(mut t, 'r')
+    let _ = run(mut t, 10, tone)
+    let waves: Vec<u64> = []
+    for speed in [1.0f32, 2.0, 0.5] {
+        assert t.l.set('s', speed)
+        let _ = run(mut t, 400, quiet)
+        let x = run(mut t, 256, quiet)
+        let count: u64 = 0
+        for i in 1..x.len() { if x[i - 1] < 0.0 && x[i] >= 0.0 { count += 1 } }
+        waves.push(count)
+    }
+    assert waves[0] >= 158 && waves[0] <= 161 && waves[1] >= 316 && waves[1] <= 322 && waves[2] >= 79 && waves[2] <= 81
+    // Layers at any speed and backwards stay as loud as they were played.
+    for speed in [2.0f32, 0.5, 0.35] {
+        for back in [0.0f32, 1.0] {
+            let u = on_stage()
+            press(mut u, 'r')
+            let _ = run(mut u, 64, quiet)
+            press(mut u, 'r')
+            assert u.l.set('s', speed) && u.l.set('b', back)
+            let _ = run(mut u, 400, quiet)
+            press(mut u, 'r')
+            // Slow enough that it doesn't fight with itself: just once round.
+            let _ = run(mut u, (64.0 / speed).to_u64(), { _ => 0.25f32 })
+            press(mut u, 'r')
+            let _ = run(mut u, 10, quiet)
+            let x = run(mut u, 300, quiet)
+            assert loudest(x) > 0.24 && loudest(x) < 0.51
+        }
+    }
+}
+
+test "STOP is silent, holding it clears the loop, and a loop can't be too short or too long" {
+    let s = on_stage()
+    press(mut s, 'r')
+    press(mut s, 'r')
+    let _ = run(mut s, 10, tone)
+    assert s.l.state == RECORDING
+    let _ = run(mut s, 40, tone)
+    assert s.l.state == PLAYING && s.l.length == 2048
+    press(mut s, 'x')
+    let _ = run(mut s, 10, quiet)
+    assert loudest(run(mut s, 100, quiet)) == 0.0 && s.l.state == STOPPED
+    assert s.l.set('x', 0.0)
+    press(mut s, 'r')
+    let _ = run(mut s, 10, quiet)
+    assert loudest(run(mut s, 100, quiet)) > 0.4
+    press(mut s, 'x')
+    let _ = run(mut s, 680, quiet)
+    assert s.l.state == STOPPED
+    let _ = run(mut s, 20, quiet)
+    assert s.l.state == EMPTY && s.l.length == 0
+    // And again from the start, with the memory of the last one.
+    press(mut s, 'r')
+    let _ = run(mut s, 64, quiet)
+    press(mut s, 'r')
+    assert loudest(run(mut s, 200, quiet)) == 0.0
+}

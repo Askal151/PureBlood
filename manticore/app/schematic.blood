@@ -1,0 +1,489 @@
+/// The schematic of a box: its steps, drawn from the patch that makes its sound, and the Pure Data objects of one step.
+namespace manticore
+
+priv const PAPER0: u32 = 0xff14080c
+priv const PAPER1: u32 = 0xff2a0c14
+priv const BLOCK_W: i64 = 88
+priv const BLOCK_H: i64 = 36
+priv const COLUMN: i64 = 104
+priv const ROW: i64 = 48
+/// Where the steps end and the objects of the chosen step begin.
+priv const DETAIL: i64 = 176
+priv const PARTS: i64 = 212
+priv const SHEET_H: i64 = 384
+
+/// Something in the lower half: an object, a message, or a sign that names another step.
+pub struct Item {
+    pub text: str
+    pub message: bool
+    pub sign: bool
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    priv level: i64
+    priv want: f64
+}
+
+/// A way from one step to another. `memory` goes through a delay line, not through a wire.
+pub struct Way { pub from: u64, pub to: u64, pub memory: bool, pub places: Vec<Spot> }
+
+pub struct Sheet {
+    /// The box on the desk, or nothing if it is a tool from the tray.
+    pub box: Option<u64>
+    pub sample: Node
+    pub patch: Patch
+    pub chosen: u64
+    pub items: Vec<Item>
+    priv links: Vec<Wire>
+    pub ways: Vec<Way>
+    /// The knobs that each step uses.
+    pub knobs: Vec<Vec<u64>>
+    priv columns: i64
+    priv rows: i64
+    /// Everything that stands still.
+    priv paper: Picture
+}
+
+pub fn Sheet.new(kind: u64, box: Option<u64>, serial: u64 = 1, frames: u64 = 0) -> Sheet {
+    let sample = make_node(kind)
+    sample.serial = serial
+    let patch = make_patch(kind, serial, 2, frames)
+    let s = Sheet { box, sample, patch, chosen: 0, items: [], links: [], ways: [], knobs: [], columns: 0, rows: 0, paper: Picture.new(0, 0) }
+    for q in s.patch.stages {
+        s.columns = std.num.max(s.columns, q.column + 1)
+        s.rows = std.num.max(s.rows, q.row + 1)
+    }
+    s.find_knobs()
+    s.find_ways()
+    s.choose(0)
+    s
+}
+
+/// A knob belongs to the steps that receive what it sends.
+priv fn Sheet.find_knobs(mut s: Sheet) {
+    for i in 0..s.patch.stages.len() {
+        let found = s.patch.stages[i].knobs.clone()
+        for which in 0..s.sample.knobs.len() {
+            let sends: Vec<Message> = []
+            send_knob(mut sends, s.sample, which)
+            let here = false
+            for part in s.patch.parts {
+                if part.stage != i || part.copy { continue }
+                for m in sends { if !by_switch(m.name) && part.text == "r ${m.name}" { here = true } }
+            }
+            if here && !found.contains(which) { found.push(which) }
+        }
+        s.knobs.push(move found)
+    }
+}
+
+/// Whether a message comes from a switch, and is only sent along with a knob.
+priv fn by_switch(name: str) -> bool {
+    let ends: [str; 7] = ["-rec", "-hold", "-chaos", "-loop", "-show", "-on", "-off"]
+    for end in ends { if name.ends_with(end) { return true } }
+    false
+}
+
+/// The memory that an object writes or reads, or nothing: a delay line, or a signal that a box sends to itself.
+priv fn line_name(text: str, writes: bool) -> str {
+    let words = text.split(" ")
+    if words.len() < 2 { return "" }
+    if (writes && (words[0] == "delwrite~" || words[0] == "send~")) || (!writes && (words[0] == "delread~" || words[0] == "delread4~" || words[0] == "receive~")) { words[1].clone() } else { "" }
+}
+
+/// Wires, and for delay lines, the way from the writer to each reader.
+priv fn Sheet.all_links(s: Sheet) -> Vec<(Wire, bool)> {
+    let out: Vec<(Wire, bool)> = []
+    // What native work hands back to an earlier part comes a bit later, like out of a memory.
+    for l in s.patch.links { out.push((l, s.patch.parts[l.from].native && l.from > l.to)) }
+    for i in 0..s.patch.parts.len() {
+        let name = line_name(s.patch.parts[i].text, true)
+        if name.is_empty() { continue }
+        for k in 0..s.patch.parts.len() { if line_name(s.patch.parts[k].text, false) == name { out.push((Wire { from: i, to: k, inlet: 0, outlet: 0 }, true)) } }
+    }
+    out
+}
+
+priv fn Sheet.find_ways(mut s: Sheet) {
+    for (l, memory) in s.all_links() {
+        let from = s.patch.parts[l.from].stage
+        let to = s.patch.parts[l.to].stage
+        if from == to { continue }
+        let known = false
+        for w in s.ways { if w.from == from && w.to == to { known = true } }
+        if known { continue }
+        let places = s.route(from, to, s.ways.len().to_i64() % 3)
+        s.ways.push(Way { from, to, memory, places })
+    }
+}
+
+/// The upper left corner of a step.
+pub fn Sheet.corner(s: Sheet, which: u64) -> Spot {
+    let q: view Stage = s.patch.stages[which]
+    Spot { x: (DESK_W - s.columns * COLUMN + COLUMN - BLOCK_W) / 2 + q.column * COLUMN, y: 34 + (3 - s.rows) * ROW / 2 + q.row * ROW }
+}
+
+/// The corners of a line from one step to another that goes round the steps between them.
+priv fn Sheet.route(s: Sheet, from: u64, to: u64, lane: i64) -> Vec<Spot> {
+    let a = s.corner(from)
+    let b = s.corner(to)
+    let middle = BLOCK_H / 2
+    if a.x == b.x && std.num.max(a.y - b.y, b.y - a.y) == ROW {
+        let x = a.x + BLOCK_W / 2 + (if a.y < b.y { 10 } else { -10 })
+        return if a.y < b.y { [Spot { x, y: a.y + BLOCK_H }, Spot { x, y: b.y - 1 }] } else { [Spot { x, y: a.y }, Spot { x, y: b.y + BLOCK_H + 1 }] }
+    }
+    let right = a.x + BLOCK_W
+    if b.x == a.x + COLUMN {
+        let x = right + 8
+        let down = if a.y == b.y { 0 } else if a.y > b.y { 8 } else { 0 }
+        return [Spot { x: right, y: a.y + middle }, Spot { x, y: a.y + middle }, Spot { x, y: b.y + middle + down }, Spot { x: b.x - 1, y: b.y + middle + down }]
+    }
+    // Forward ways run above the row, and ways back below it.
+    let forward = b.x > a.x
+    let y = if forward { std.num.min(a.y, b.y) - 4 - lane } else { std.num.min(a.y, b.y) + BLOCK_H + 3 + lane * 3 }
+    let shift: i64 = if forward { -9 } else { 9 }
+    let near: i64 = if forward { 5 } else { 11 }
+    [Spot { x: right, y: a.y + middle + shift }, Spot { x: right + near, y: a.y + middle + shift }, Spot { x: right + near, y }, Spot { x: b.x - 16 + near, y }, Spot { x: b.x - 16 + near, y: b.y + middle + shift }, Spot { x: b.x - 1, y: b.y + middle + shift }]
+}
+
+/// Shows the objects of a step in the lower half.
+pub fn Sheet.choose(mut s: Sheet, which: u64) {
+    s.chosen = which
+    s.items.clear()
+    s.links.clear()
+    s.paper = Picture.new(0, 0)
+    let places: Vec<Option<u64>> = Vec.filled(s.patch.parts.len(), .None)
+    for i in 0..s.patch.parts.len() {
+        if s.patch.parts[i].stage != which || s.patch.parts[i].copy { continue }
+        places[i] = .Some(s.items.len())
+        let text = s.patch.parts[i].text.replace("\\$$", "$$")
+        s.add_item(text, s.patch.parts[i].message, false)
+    }
+    for (l, memory) in s.all_links() {
+        let from = s.patch.parts[l.from].stage
+        let to = s.patch.parts[l.to].stage
+        if places[l.from] is .Some(a) {
+            if places[l.to] is .Some(b) { s.link(a, b, l.inlet, l.outlet) } else if to != which {
+                let sign = s.sign("TO ${s.patch.stages[to].title}")
+                s.link(a, sign, 0, l.outlet)
+            }
+        } else if places[l.to] is .Some(b) {
+            if from != which {
+                let sign = s.sign("FROM ${s.patch.stages[from].title}")
+                s.link(sign, b, l.inlet, 0)
+            }
+        }
+    }
+    s.arrange()
+}
+
+priv fn Sheet.add_item(mut s: Sheet, text: str, message: bool, sign: bool) { s.items.push(Item { text: text.clone(), message, sign, x: 0, y: 0, w: text_width(text) + (if message { 14 } else { 9 }), level: 0, want: 0.0 }) }
+
+priv fn Sheet.link(mut s: Sheet, from: u64, to: u64, inlet: u64, outlet: u64) {
+    for l in s.links { if l.from == from && l.to == to && l.inlet == inlet { return } }
+    s.links.push(Wire { from, to, inlet, outlet })
+}
+
+/// The sign for another step. There is only one of each.
+priv fn Sheet.sign(mut s: Sheet, text: str) -> u64 {
+    for i in 0..s.items.len() { if s.items[i].sign && s.items[i].text == text { return i } }
+    s.add_item(text, false, true)
+    s.items.len() - 1
+}
+
+/// Finds a place for each object: below everything that it hears, and near it.
+priv fn Sheet.arrange(mut s: Sheet) {
+    // Wires never make a circle, because sound only comes back through delay lines.
+    for round in 0..s.items.len() {
+        for l in s.links { s.items[l.to].level = std.num.max(s.items[l.to].level, s.items[l.from].level + 1) }
+    }
+    // What hears nothing goes right above what it feeds.
+    for i in 0..s.items.len() {
+        let lowest: i64 = 99
+        let hears = false
+        for l in s.links {
+            if l.to == i { hears = true }
+            if l.from == i { lowest = std.num.min(lowest, s.items[l.to].level - 1) }
+        }
+        if !hears && lowest < 99 { s.items[i].level = lowest }
+    }
+    let levels: i64 = 1
+    for q in s.items { levels = std.num.max(levels, q.level + 1) }
+    let gap = std.num.min(24, (SHEET_H - PARTS - 12) / std.num.max(1, levels - 1))
+    for i in 0..s.items.len() { s.items[i].y = PARTS + s.items[i].level * gap }
+    for pass in 0..6 {
+        let down = pass % 2 == 0
+        for k in ZERO..levels {
+            let level = if down { k } else { levels - 1 - k }
+            s.line_up(level, down)
+        }
+    }
+    // The whole picture goes to the middle.
+    let left: i64 = DESK_W
+    let right: i64 = 0
+    for q in s.items {
+        left = std.num.min(left, q.x)
+        right = std.num.max(right, q.x + q.w)
+    }
+    for i in 0..s.items.len() { s.items[i].x += (DESK_W - left - right) / 2 }
+}
+
+/// Puts the objects of one level next to each other, close to where their neighbours above or below are.
+priv fn Sheet.line_up(mut s: Sheet, level: i64, down: bool) {
+    let here: Vec<u64> = []
+    for i in 0..s.items.len() {
+        if s.items[i].level != level { continue }
+        let sum: f64 = 0.0
+        let count: f64 = 0.0
+        for l in s.links {
+            let other = if down && l.to == i { l.from } else if !down && l.from == i { l.to } else { continue }
+            sum += s.items[other].x.to_f64() + (if down { l.outlet.to_f64() * 8.0 } else { 0.0 }) + (if l.inlet > 0 { if down { 0.0 } else { 12.0 } } else { 0.0 })
+            count += 1.0
+        }
+        s.items[i].want = if count > 0.0 { sum / count } else { s.items[i].x.to_f64() }
+        // In order from left to right.
+        let at = here.len()
+        for k in 0..here.len() { if s.items[here[here.len() - 1 - k]].want > s.items[i].want { at = here.len() - 1 - k } }
+        let more: Vec<u64> = []
+        for k in 0..here.len() {
+            if k == at { more.push(i) }
+            more.push(here[k])
+        }
+        if at == here.len() { more.push(i) }
+        here = move more
+    }
+    if here.is_empty() { return }
+    let end: i64 = -10000
+    let off = 0.0
+    for i in here {
+        s.items[i].x = std.num.max(round(s.items[i].want), end)
+        end = s.items[i].x + s.items[i].w + 10
+        off += s.items[i].x.to_f64() - s.items[i].want
+    }
+    let shift = round(off / here.len().to_f64())
+    for i in here { s.items[i].x -= shift }
+}
+
+// ---- the mouse ----
+
+/// The step at a place.
+pub fn Sheet.step_at(s: Sheet, x: i64, y: i64) -> Option<u64> {
+    for i in 0..s.patch.stages.len() {
+        let q = s.corner(i)
+        if x >= q.x && y >= q.y && x < q.x + BLOCK_W && y < q.y + BLOCK_H { return .Some(i) }
+    }
+    .None
+}
+
+/// The object at a place.
+pub fn Sheet.item_at(s: Sheet, x: i64, y: i64) -> Option<u64> {
+    for i in 0..s.items.len() { if x >= s.items[i].x && y >= s.items[i].y && x < s.items[i].x + s.items[i].w && y < s.items[i].y + 11 { return .Some(i) } }
+    .None
+}
+
+pub fn closes(x: i64, y: i64) -> bool { x >= DESK_W - 58 && y >= 4 && x < DESK_W - 8 && y < 18 }
+
+/// What an object does, for the bar at the bottom.
+pub fn explain(q: Item) -> str {
+    if q.sign { return "ANOTHER STEP OF THIS BOX: CLICK IT ABOVE" }
+    if q.message { return "A MESSAGE: SENDS THIS WHEN SOMETHING ARRIVES. $$1 IS THE NUMBER THAT CAME IN" }
+    let word = q.text.split(" ")[0].clone()
+    match word {
+        "r" => "RECEIVE: A KNOB, A BUTTON OR A PLUG SENDS ITS NUMBER HERE"
+        "t" => "TRIGGER: PASSES A MESSAGE ON IN A FIXED ORDER, FROM RIGHT TO LEFT"
+        "f" => "FLOAT: KEEPS A NUMBER UNTIL IT IS ASKED FOR"
+        "delay" => "WAITS SO MANY MILLISECONDS, THEN SENDS A SIGNAL"
+        "print" => "WRITES THE LEVEL OUT, SO THAT THE LAMPS CAN FOLLOW"
+        "*" => "MULTIPLIES A NUMBER"
+        "osc~" => "A SINE WAVE, THE PUREST TONE. THE NUMBER IS ITS PITCH IN HZ"
+        "phasor~" => "A SAW WAVE: CLIMBS FROM 0 TO 1 AND FALLS BACK, OVER AND OVER"
+        "noise~" => "RANDOM NUMBERS: ALL PITCHES AT ONCE"
+        "line~" => "GLIDES TO A NEW VALUE IN A GIVEN TIME"
+        "lop~" => "LOW PASS: LETS LOW SOUND THROUGH, TAKES HIGH SOUND AWAY"
+        "Grains.record" => "BLOOD: WRITES SOUND INTO THE MEMORY, AND FADES IN AGAIN AFTER A FREEZE"
+        "Grains.scatter" => "BLOOD: DECIDES WHEN A GRAIN STARTS AND WHERE, AND ADDS THEM ALL UP"
+        "Grain.play" => "BLOOD: READS THE MEMORY AT THE SPEED OF THE PITCH KNOB, AND FADES IN AND OUT"
+        "Stretch.search" => "BLOOD: TRIES WHERE THE NEXT PIECE FITS BEST, A FEW PLACES AT A TIME"
+        "Stretch.play" => "BLOOD: FADES FROM ONE PIECE TO THE NEXT"
+        "Loop.play" => "BLOOD: READS THE MEMORY A WHILE BACK, OR ROUND AND ROUND WHEN FROZEN"
+        "Shifter.play" => "BLOOD: TWO MOVING HEADS THAT FADE INTO EACH OTHER CHANGE THE PITCH"
+        "Spectral.think" => "BLOOD: A FOURIER TRANSFORM OF 4096 SAMPLES, AND BACK"
+        "Looper.turn" => "BLOOD: MOVES ON BY ONE SAMPLE, AND DECIDES WHAT TO DO WITH THE SOUND OF THIS MOMENT"
+        "Looper.write" => "BLOOD: PUTS SOUND WHERE THE LOOP WAS WHEN YOU HEARD IT, 1.5 MS AGO"
+        "Looper.read" => "BLOOD: READS THE LOOP AT ANY PLACE, ALSO BETWEEN TWO SAMPLES"
+        "blur" => "BLOOD: SMEARS SOUND OVER 30 MS WITHOUT CHANGING ITS COLOUR"
+        "Grains.feed_back" => "BLOOD: TAKES AWAY THE LOW END AND LIMITS THE PEAKS, SO IT NEVER RUNS AWAY"
+        "Reverb.play" => "BLOOD: A REVERB AFTER GRIESINGER AND DATTORRO, WITH TWO SLOWLY MOVING DELAYS"
+        "Grains.tick" => "BLOOD: MIXES BOTH SOUNDS, AND HANDS THEM BACK TO PD"
+        "mtof~" => "TURNS A NOTE INTO HZ. 12 MORE IS ONE OCTAVE HIGHER"
+        "samphold~" => "KEEPS ITS LAST VALUE, AND TAKES A NEW ONE WHEN THE RIGHT INLET FALLS"
+        "rzero~" => "HOW MUCH SOUND CHANGED SINCE THE SAMPLE BEFORE"
+        "vcf~" => "A FILTER THAT RINGS. ITS PITCH FOLLOWS THE MIDDLE INLET, AND THE RIGHT ONE SAYS HOW LONG IT RINGS"
+        "metro" => "TICKS EVERY SO MANY MILLISECONDS"
+        "snapshot~" => "READS ONE NUMBER FROM A SIGNAL AT EACH TICK"
+        "rpole~" => "ADDS A PART OF ITS LAST ANSWER TO WHAT COMES IN. THE RIGHT INLET SAYS HOW MUCH"
+        "hip~" => "HIGH PASS: LETS HIGH SOUND THROUGH, TAKES LOW SOUND AWAY"
+        "*~" => "MULTIPLIES SOUND: A VOLUME CONTROL"
+        "+~" => "ADDS TWO SOUNDS, OR A FIXED NUMBER"
+        "-~" => "SUBTRACTS"
+        "/~" => "DIVIDES"
+        "abs~" => "MAKES EVERYTHING POSITIVE: HOW FAR FROM 0 IT IS"
+        "clip~" => "NEVER LETS SOUND GO BEYOND THESE TWO NUMBERS"
+        "delwrite~" => "WRITES INTO A DELAY LINE, A MEMORY THAT LASTS SO MANY MILLISECONDS"
+        "delread~" => "READS A DELAY LINE, A FIXED TIME BACK"
+        "delread4~" => "READS A DELAY LINE AT A TIME THAT CAN MOVE"
+        "send~" => if q.text.contains("side-") { "THE SECOND SIGNAL OF THE CABLE: HOW LEFT AND RIGHT DIFFER" } else if q.text.contains("out-") { "THE OUT JACK: GIVES SOUND TO EVERY BOX THAT LISTENS" } else { "GOES BACK TO AN EARLIER STEP OF THIS BOX, 1.5 MS LATER" }
+        "receive~" => if q.text.contains("side-") { "THE SECOND SIGNAL OF THE CABLE: HOW LEFT AND RIGHT DIFFER" } else if q.text.contains("out-") { "THE IN JACK: HEARS THE BOX AT THE OTHER END OF THE CABLE" } else { "COMES BACK FROM A LATER STEP OF THIS BOX, 1.5 MS LATE" }
+        "env~" => "MEASURES HOW LOUD SOUND IS, IN DECIBELS"
+        "adc~" => "SOUND THAT COMES INTO PURE DATA"
+        "dac~" => "SOUND THAT GOES TO THE SPEAKERS"
+        _ => ""
+    }
+}
+
+// ---- the picture ----
+
+/// Splits a text into lines and draws them.
+priv fn paragraph(mut p: Picture, text: str, x: i64, y: i64, width: u64, color: u32) {
+    let line = ""
+    let row = y
+    for word in text.split(" ") {
+        if line.len() + word.len() + 1 > width {
+            p.text(line, x, row, color)
+            row += 8
+            line = ""
+        }
+        line = if line.is_empty() { word.clone() } else { "$line $word" }
+    }
+    p.text(line, x, row, color)
+}
+
+priv fn sign_of(x: i64) -> i64 { if x > 0 { 1 } else if x < 0 { -1 } else { 0 } }
+
+/// A line that goes round corners, two pixels thick, with an arrow at its end.
+priv fn path(mut p: Picture, places: [Spot], color: u32, dashed: bool) {
+    for i in 1..places.len() {
+        let a = places[i - 1]
+        let b = places[i]
+        let far = std.num.max(std.num.max(b.x - a.x, a.x - b.x), std.num.max(b.y - a.y, a.y - b.y))
+        for k in 0..far + 1 { if !dashed || k % 6 < 4 { p.box(a.x + sign_of(b.x - a.x) * k, a.y + sign_of(b.y - a.y) * k, 2, 2, color) } }
+    }
+    let end = places[places.len() - 1]
+    let last = places[places.len() - 2]
+    let dx = sign_of(end.x - last.x)
+    let dy = sign_of(end.y - last.y)
+    for k in ZERO..4 {
+        let x = end.x - dx * k
+        let y = end.y - dy * k
+        if dy == 0 { p.box(x, y - k, 1, k * 2 + 2, color) } else { p.box(x - k, y, k * 2 + 2, 1, color) }
+    }
+}
+
+/// The dark background of everything that covers the desk.
+pub fn paper(mut p: Picture, w: i64, h: i64) {
+    p.box(0, 0, w, h, PAPER0)
+    p.dither(0, 0, w, h, PAPER1, { i, j => 0.9 - std.f64.hypot(i / w.to_f64() - 0.5, j / h.to_f64() - 0.3) * 1.5 })
+    p.box(0, h - BAR, w, 1, WOOD3)
+    p.box(0, h - BAR + 1, w, BAR - 1, INK)
+}
+
+/// The part that stands still.
+priv fn Sheet.draw_paper(s: Sheet, w: i64, h: i64, ox: i64, oy: i64) -> Picture {
+    let p = Picture.new(w, h)
+    paper(mut p, w, h)
+    p.move_to(ox, oy)
+    let title = "${s.sample.title}: HOW IT WORKS"
+    p.text(title, 9, 7, INK, 2)
+    p.text(title, 8, 6, CREAM, 2)
+    p.soft(DESK_W - 58, 4, 50, 14, RED)
+    p.text("CLOSE", DESK_W - 43, 9, WHITE)
+    for l in s.ways { path(mut p, l.places, if l.memory { RED } else { GOLD }, l.memory) }
+    for i in 0..s.patch.stages.len() {
+        let q: view Stage = s.patch.stages[i]
+        let c = s.corner(i)
+        let on = i == s.chosen
+        if q.copies > 1 {
+            p.soft(c.x + 3, c.y + 3, BLOCK_W, BLOCK_H, INK)
+            p.soft(c.x + 2, c.y + 2, BLOCK_W, BLOCK_H, TAN)
+        }
+        p.soft(c.x - 1, c.y - 1, BLOCK_W + 2, BLOCK_H + 2, if on { WHITE } else { INK })
+        p.soft(c.x, c.y, BLOCK_W, BLOCK_H, if on { 0xffad4430 } else { SHADE })
+        p.box(c.x + 1, c.y + 10, BLOCK_W - 2, 1, if on { 0xfff0a06a } else { WOOD3 })
+        p.text(q.title, c.x + 4, c.y + 3, WHITE)
+        if q.copies > 1 { p.text("${q.copies}X", c.x + BLOCK_W - 10, c.y + 3, GOLD) }
+    }
+    let q: view Stage = s.patch.stages[s.chosen]
+    p.box(8, DETAIL, DESK_W - 16, 1, WOOD3)
+    p.text(q.title, 8, DETAIL + 6, GOLD)
+    paragraph(mut p, q.what, 8, DETAIL + 15, 154, CREAM)
+    for l in s.links {
+        let a: view Item = s.items[l.from]
+        let b: view Item = s.items[l.to]
+        // Sound is thick and numbers are thin, as in Pure Data.
+        let sound = a.sign || a.text.split(" ")[0].ends_with("~") || explain(a).starts_with("BLOOD:")
+        let x0 = (a.x + 3 + l.outlet.to_i64() * 8).to_f64()
+        let x1 = (if l.inlet == 0 { b.x + 3 } else { b.x + b.w - 5 }).to_f64()
+        let color = if sound { GOLD } else { TAN }
+        p.stroke(x0, (a.y + 11).to_f64(), x1, b.y.to_f64(), color)
+        if sound { p.stroke(x0 + 1.0, (a.y + 11).to_f64(), x1 + 1.0, b.y.to_f64(), color) }
+    }
+    for i in 0..s.items.len() { draw_item(mut p, s.items[i], false) }
+    p.move_to(0, 0)
+    p
+}
+
+priv fn draw_item(mut p: Picture, q: Item, bright: bool) {
+    if q.sign {
+        p.soft(q.x, q.y, q.w, 11, 0xffad4430)
+        p.text(q.text, q.x + 5, q.y + 3, WHITE)
+        return
+    }
+    let edge = if bright { WHITE } else { PAPER }
+    let w = q.w
+    p.box(q.x, q.y, w, 11, edge)
+    p.box(q.x + 1, q.y + 1, w - 2, 9, if bright { 0xff6b2432 } else { 0xff33141c })
+    if q.message {
+        // A message has a notch at its right side.
+        for j in ZERO..5 { p.box(q.x + w - 1 - j / 2, q.y + 1 + j, 1 + j / 2, 1, edge) }
+        for j in ZERO..4 { p.box(q.x + w - 1 - j / 2, q.y + 9 - j, 1 + j / 2, 1, edge) }
+    }
+    p.box(q.x + 2, q.y, 4, 2, GOLD)
+    p.text(q.text, q.x + 5, q.y + 3, CREAM)
+}
+
+/// Draws the schematic of a box. `n` is the box itself, with its knobs as they are now.
+pub fn Sheet.draw(mut s: Sheet, mut p: Picture, n: Node, ox: i64, oy: i64, x: i64, y: i64, step: i64) {
+    if s.paper.w != p.w || s.paper.h != p.h { s.paper = s.draw_paper(p.w, p.h, ox, oy) }
+    p.copy_all(s.paper)
+    p.move_to(ox, oy)
+    for i in 0..s.patch.stages.len() {
+        let c = s.corner(i)
+        // Two knobs fit in a step.
+        for k in 0..std.num.min(2, s.knobs[i].len()) {
+            let which = s.knobs[i][k]
+            let line = c.y + 15 + k.to_i64() * 9
+            p.text(n.knobs[which].label, c.x + 4, line, PAPER)
+            let value = show_knob(n, which)
+            p.text(value, c.x + BLOCK_W - 3 - text_width(value), line, GOLD)
+        }
+    }
+    // Sparks run along the ways while there is sound.
+    if n.level > 0.02 {
+        for l in s.ways {
+            let at = 14 - step % 14
+            for i in 1..l.places.len() {
+                let a = l.places[i - 1]
+                let b = l.places[i]
+                let far = std.num.max(std.num.max(b.x - a.x, a.x - b.x), std.num.max(b.y - a.y, a.y - b.y))
+                for k in 0..far { if (k + at) % 14 == 0 { p.box(a.x + sign_of(b.x - a.x) * k, a.y + sign_of(b.y - a.y) * k, 2, 2, WHITE) } }
+                at = (at + far) % 14
+            }
+        }
+    }
+    if s.step_at(x, y) is .Some(i) {
+        let c = s.corner(i)
+        if i != s.chosen { for side in ZERO..2 { p.box(c.x, c.y - 1 + side * (BLOCK_H + 1), BLOCK_W, 1, CREAM) } }
+    }
+    if s.item_at(x, y) is .Some(i) { draw_item(mut p, s.items[i], true) }
+    p.move_to(0, 0)
+}

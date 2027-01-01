@@ -1,0 +1,462 @@
+/// The spectral way to play a FOG, ported from Clouds like `grains.blood`. Every 32 ms it takes the sound apart into 2032
+/// pitches, keeps how loud each one is, changes that, and puts the sound together again.
+namespace manticore
+
+priv const SPAN: u64 = 4096
+priv const HOP: u64 = 1024
+priv const RING: u64 = SPAN + HOP
+priv const PITCHES: u64 = 2032
+
+/// A random number, the same series as the original's.
+@derive(Copy)
+pub struct Chance { state: u32 }
+
+@overflow(wrap)
+priv fn Chance.word(mut c: Chance) -> u32 {
+    c.state = c.state * 1664525 + 1013904223
+    c.state
+}
+
+/// From 0 up to but not including 1.
+pub fn Chance.part(mut c: Chance) -> f32 { c.word().to_f32() / 4294967296.0 }
+
+/// From 0 to 65535.
+priv fn Chance.half(mut c: Chance) -> u32 { c.word() >> 16 }
+
+// ---- the transform ----
+
+/// Turns 12 bits round.
+priv fn reversed(i: u64) -> u64 {
+    let out: u64 = 0
+    for k in 0..12 { if (i >> k) & 1 == 1 { out = out | (2048 >> k) } }
+    out
+}
+
+/// What the transform needs: where each sample goes, and the first step of each circle.
+pub struct Circles { places: Vec<u64>, steps: Vec<(f32, f32)> }
+
+pub fn Circles.new() -> Circles {
+    let c = Circles { places: [], steps: [] }
+    for i in 0..SPAN / 4 { c.places.push(reversed(i * 4)) }
+    for pass in 0..12 {
+        let angle = (std.f64.PI.to_f32() / (1 << pass).to_f32()).to_f64()
+        c.steps.push((std.f64.cos(angle).to_f32(), std.f64.sin(angle).to_f32()))
+    }
+    c
+}
+
+priv const DIAGONAL: f32 = 0.7071067811865476
+
+/// One pass of the way from sound to pitches.
+priv fn join(s: [f32], mut d: [f32], n: u64, step: (f32, f32)) {
+    let half = n / 2
+    let (real, imaginary) = step
+    let i: u64 = 0
+    while i < SPAN {
+        let s1 = s[i..i + n]
+        let s2 = s[i + n..i + 2 * n]
+        d[i] = s1[0] + s2[0]
+        d[i + n] = s1[0] - s2[0]
+        d[i + half] = s1[half]
+        d[i + n + half] = s2[half]
+        let c = real
+        let w = imaginary
+        for j in 1..half {
+            let a = s2[j] * c - s2[half + j] * w
+            d[i + j] = s1[j] + a
+            d[i + n - j] = s1[j] - a
+            let b = s2[j] * w + s2[half + j] * c
+            d[i + n + j] = b + s1[half + j]
+            d[i + 2 * n - j] = b - s1[half + j]
+            let next = c * real - w * imaginary
+            w = c * imaginary + w * real
+            c = next
+        }
+        i += 2 * n
+    }
+}
+
+/// From sound in `a` to pitches in `b`. Both are changed.
+priv fn Circles.apart(c: Circles, mut a: [f32], mut b: [f32]) {
+    for i in 0..SPAN / 4 {
+        let r = c.places[i]
+        let x0 = a[r]
+        let x1 = a[r + 2048]
+        let x2 = a[r + 1024]
+        let x3 = a[r + 3072]
+        b[i * 4 + 1] = x0 - x1
+        b[i * 4 + 3] = x2 - x3
+        b[i * 4] = (x0 + x1) + (x2 + x3)
+        b[i * 4 + 2] = (x0 + x1) - (x2 + x3)
+    }
+    for k in 0..SPAN / 8 {
+        let i = k * 8
+        a[i] = b[i] + b[i + 4]
+        a[i + 4] = b[i] - b[i + 4]
+        a[i + 2] = b[i + 2]
+        a[i + 6] = b[i + 6]
+        let v = (b[i + 5] - b[i + 7]) * DIAGONAL
+        a[i + 1] = b[i + 1] + v
+        a[i + 3] = b[i + 1] - v
+        let w = (b[i + 5] + b[i + 7]) * DIAGONAL
+        a[i + 5] = w + b[i + 3]
+        a[i + 7] = w - b[i + 3]
+    }
+    for pass in 3..12 { if pass % 2 == 1 { join(a, mut b, 1 << pass, c.steps[pass]) } else { join(b, mut a, 1 << pass, c.steps[pass]) } }
+}
+
+/// One pass of the way back.
+priv fn split(s: [f32], mut d: [f32], n: u64, step: (f32, f32)) {
+    let half = n / 2
+    let (real, imaginary) = step
+    let i: u64 = 0
+    while i < SPAN {
+        let r = s[i..i + n]
+        let m = s[i + n..i + 2 * n]
+        d[i] = r[0] + m[0]
+        d[i + n] = r[0] - m[0]
+        d[i + half] = r[half] * 2.0
+        d[i + n + half] = m[half] * 2.0
+        let c = real
+        let w = imaginary
+        for j in 1..half {
+            d[i + j] = r[j] + r[n - j]
+            d[i + half + j] = m[j] - m[n - j]
+            let a = r[j] - r[n - j]
+            let b = m[j] + m[n - j]
+            d[i + n + j] = a * c + b * w
+            d[i + n + half + j] = b * c - a * w
+            let next = c * real - w * imaginary
+            w = c * imaginary + w * real
+            c = next
+        }
+        i += 2 * n
+    }
+}
+
+/// From pitches in `a` to sound in `b`, 4096 times as loud. Both are changed.
+priv fn Circles.together(c: Circles, mut a: [f32], mut b: [f32]) {
+    for k in 0..9 {
+        let pass = 11 - k
+        if k % 2 == 0 { split(a, mut b, 1 << pass, c.steps[pass]) } else { split(b, mut a, 1 << pass, c.steps[pass]) }
+    }
+    for k in 0..SPAN / 8 {
+        let i = k * 8
+        a[i] = b[i] + b[i + 4]
+        a[i + 4] = b[i] - b[i + 4]
+        a[i + 2] = b[i + 2] * 2.0
+        a[i + 6] = b[i + 6] * 2.0
+        a[i + 1] = b[i + 1] + b[i + 3]
+        a[i + 3] = b[i + 5] - b[i + 7]
+        let v = b[i + 1] - b[i + 3]
+        let w = b[i + 5] + b[i + 7]
+        a[i + 5] = (v + w) * DIAGONAL
+        a[i + 7] = (w - v) * DIAGONAL
+    }
+    for i in 0..SPAN / 4 {
+        let r = c.places[i]
+        let b0 = a[i * 4] + a[i * 4 + 2]
+        let b2 = a[i * 4] - a[i * 4 + 2]
+        let b1 = a[i * 4 + 1] * 2.0
+        let b3 = a[i * 4 + 3] * 2.0
+        b[r] = b0 + b1
+        b[r + 2048] = b0 - b1
+        b[r + 1024] = b2 + b3
+        b[r + 3072] = b2 - b3
+    }
+}
+
+// ---- one side ----
+
+/// What the knobs mean here. It follows the sound, so it is one block older than the other knobs.
+@derive(Copy)
+priv struct Bend { steps: f32, refresh: f32, scatter: f32, warp: f32 }
+
+priv struct Ear {
+    heard: Vec<i16>
+    spoken: Vec<i16>
+    at: u64
+    work: u64
+    filled: u64
+    waiting: u64
+    /// Two pictures of how loud each pitch is. PLACE fades between them.
+    first: Vec<f32>
+    second: Vec<f32>
+    phases: Vec<u16>
+    turns: Vec<u16>
+    fault: u32
+}
+
+priv fn Ear.new() -> Ear {
+    Ear { heard: Vec.filled(RING, 0), spoken: Vec.filled(RING, 0), at: 0, work: 2 * HOP, filled: 0, waiting: 0, first: Vec.filled(PITCHES, 0.0), second: Vec.filled(PITCHES, 0.0), phases: Vec.filled(PITCHES, 0), turns: Vec.filled(PITCHES, 0), fault: 0 }
+}
+
+/// The angle of a point, where 65536 is a full turn, and how far it is from the middle.
+@overflow(wrap)
+priv fn angle_of(arc: [u16], y: f32, x: f32) -> (u32, f32) {
+    let square = x * x + y * y
+    if square == 0.0 { return (0, 0.0) }
+    let root = about_root(square)
+    let left = std.f32.to_bits(x) >> 31
+    let down = std.f32.to_bits(y) >> 31
+    let across = std.f32.abs(x)
+    let up = std.f32.abs(y)
+    let angle: u32 = if up > across { 16384 - arc[std.num.min((across * root * 512.0 + 0.5).to_u64(), 512)].to_u32() } else { arc[std.num.min((up * root * 512.0 + 0.5).to_u64(), 512)].to_u32() }
+    if left != down { angle = 0 - angle }
+    ((angle + left * 32768) & 65535, root * square)
+}
+
+/// Reads the loudness between two pitches.
+@inline
+priv fn between(x: [f32], at: f32) -> f32 {
+    let i = at.to_i32()
+    let k = std.num.max(i, 0).to_u64()
+    x[k] + (x[k + 1] - x[k]) * (at - i.to_f32())
+}
+
+/// Puts a new picture into the two that are kept.
+priv fn Ear.keep(mut e: Ear, x: [f32], place: f32, refresh: f32, mut chance: Chance) {
+    // At the very end only the second one counts, and gets everything.
+    let end = place == 1.0
+    let gain_b = if end { 0.0 } else { place }
+    let gain_a = 1.0 - gain_b
+    if refresh >= 0.5 {
+        let back = 2.0 * (refresh - 0.5)
+        let (old_a, old_b, new_a, new_b): (f32, f32, f32, f32) = (0.0, 0.0, 0.0, 0.0)
+        if back < 0.5 {
+            gain_a *= 1.0 - back
+            gain_b *= 1.0 - back
+            for i in 0..PITCHES {
+                if end {
+                    e.second[i] = e.second[i] + (x[i] - e.second[i]) * gain_a
+                    e.second[i] = e.second[i] + (x[i] - e.second[i]) * gain_b
+                } else {
+                    e.first[i] = e.first[i] + (x[i] - e.first[i]) * gain_a
+                    e.second[i] = e.second[i] + (x[i] - e.second[i]) * gain_b
+                }
+            }
+            return
+        }
+        let t = (back - 0.5) * 0.7 + 0.5
+        let more = t - 0.5
+        more = more * more * 2.0 + 0.5
+        new_a = gain_a * more
+        new_b = gain_b * more
+        old_a = 1.0 - gain_a * (1.0 - t)
+        old_b = 1.0 - gain_b * (1.0 - t)
+        for i in 0..PITCHES {
+            if end {
+                e.second[i] = e.second[i] * old_a + x[i] * new_a
+                e.second[i] = e.second[i] * old_b + x[i] * new_b
+            } else {
+                e.first[i] = e.first[i] * old_a + x[i] * new_a
+                e.second[i] = e.second[i] * old_b + x[i] * new_b
+            }
+        }
+        return
+    }
+    let part = refresh * 2.0
+    let limit = (part * part * 65535.0).to_u32()
+    for i in 0..PITCHES {
+        let gain: f32 = if chance.half() <= limit { 1.0 } else { 0.0 }
+        if end {
+            e.second[i] = e.second[i] + (x[i] - e.second[i]) * (gain_a * gain)
+            e.second[i] = e.second[i] + (x[i] - e.second[i]) * (gain_b * gain)
+        } else {
+            e.first[i] = e.first[i] + (x[i] - e.first[i]) * (gain_a * gain)
+            e.second[i] = e.second[i] + (x[i] - e.second[i]) * (gain_b * gain)
+        }
+    }
+}
+
+priv fn largest(x: [f32]) -> u64 {
+    let best: u64 = 0
+    for i in 1..PITCHES { if x[i] > x[best] { best = i } }
+    best
+}
+
+/// One of four faults, while SEED is held.
+priv fn break_up(mut x: [f32], fault: u32, mut chance: Chance) {
+    if fault == 0 {
+        let held: f32 = 0.0
+        for i in 0..PITCHES {
+            if chance.half() & 15 == 0 { held = x[i] }
+            x[i] = held
+            held = held * 1.01
+        }
+    } else if fault == 1 {
+        let step = 1.0 + (chance.half() & 7).to_f32() / 4.0
+        let from: f32 = 0.0
+        for i in 0..PITCHES {
+            from += step
+            if from >= PITCHES.to_f32() { from = 0.0 }
+            x[i] = x[from.to_u64()]
+        }
+    } else if fault == 2 {
+        x[largest(x)] = 0.0
+        let next = largest(x)
+        x[next] = x[next] * 8.0
+    } else {
+        for i in 0..PITCHES { if chance.half() & 15 == 0 { x[i] = x[i] * (i.to_f32() / 16.0) } }
+    }
+}
+
+/// Below the middle, TEXTURE rounds the loudness to steps. Above it, the loudest pitches get quiet and the others loud.
+priv fn round_off(mut x: [f32], c: Curves, amount: f32) {
+    if amount <= 0.48 {
+        let part = amount * 2.0
+        let down = 0.5 * c.ratio(-108.0 * (1.0 - part * part)) / SPAN.to_f32()
+        let up = 1.0 / down
+        for i in 0..PITCHES { x[i] = up * (down * x[i]).to_i64().to_f32() }
+    } else if amount >= 0.52 {
+        let part = (amount - 0.52) * 2.0
+        let most = x[largest(x)]
+        let scale = 1.0 / (most + 0.0001)
+        for i in 1..PITCHES {
+            let y = x[i] * scale
+            let other = 4.0 * y * (1.0 - y) * (1.0 - y) * (1.0 - y)
+            x[i] = (y + (other - y) * part) * most
+        }
+    }
+}
+
+/// Curves that push the pitches together or apart. SIZE goes from one to the next.
+priv fn warp_curve(amount: f32) -> [f32; 4] {
+    let curves: [[f32; 4]; 6] = [
+        [10.5882, -14.8824, 5.29412, 0.0], [-7.3333, 9.0, -1.79167, 0.125], [0.0, 0.0, 1.0, 0.0]
+        [0.0, 0.5, 0.5, 0.0], [-7.3333, 9.5, -2.416667, 0.25], [-7.3333, 9.5, -2.416667, 0.25]
+    ]
+    let i = std.num.min((amount * 4.0).to_u64(), 4)
+    let t = amount * 4.0 - i.to_f32()
+    let out: [f32; 4] = [0.0; 4]
+    for k in 0..4 { out[k] = curves[i][k] + (curves[i + 1][k] - curves[i][k]) * t }
+    out
+}
+
+/// Changes the pitches in `x`, and leaves the result in `y`. The rest of both counts too: as in the original, some steps
+/// read one place too far.
+@overflow(wrap)
+priv fn Ear.change(mut e: Ear, c: Curves, k: GrainKnobs, bend: Bend, mut chance: Chance, mut x: [f32], mut y: [f32]) {
+    x[0] = 0.0
+    x[SPAN / 2] = 0.0
+    let ratio = c.ratio(k.pitch)
+    if !k.freeze {
+        for i in 1..PITCHES {
+            let (angle, size) = angle_of(c.arc, x[SPAN / 2 + i], x[i])
+            x[i] = size
+            e.turns[i] = ((angle - e.phases[i].to_u32()) & 65535).to_u16()
+            e.phases[i] = angle.to_u16()
+        }
+        e.keep(x, k.position, bend.refresh, mut chance)
+    }
+    for i in 0..PITCHES { y[i] = if k.position == 1.0 { e.second[i] } else { e.first[i] + (e.second[i] - e.first[i]) * k.position } }
+    let w = warp_curve(bend.warp)
+    let f: f32 = 0.0
+    for i in 1..PITCHES {
+        f += 1.0 / PITCHES.to_f32()
+        x[i] = between(y, (w[3] + f * (w[2] + f * (w[1] + w[0] * f))) * PITCHES.to_f32())
+    }
+    if ratio == 1.0 {
+        for i in 0..PITCHES { y[PITCHES + i] = x[i] }
+    } else if ratio > 1.0 {
+        let at: f32 = 1.0
+        for i in 1..PITCHES {
+            y[PITCHES + i] = between(x, at)
+            at += 1.0 / ratio
+        }
+    } else {
+        for i in 0..PITCHES { y[PITCHES + i] = 0.0 }
+        let at: f32 = 1.0
+        for i in 1..PITCHES {
+            let n = at.to_u64()
+            let t = at - n.to_f32()
+            y[PITCHES + n] = y[PITCHES + n] + (1.0 - t) * x[i]
+            y[PITCHES + n + 1] = y[PITCHES + n + 1] + t * x[i]
+            at += ratio
+        }
+    }
+    for i in 0..PITCHES { y[i] = y[PITCHES + i] }
+    if k.gate { break_up(mut y, e.fault, mut chance) }
+    round_off(mut y, c, bend.steps)
+    let wild = std.f32.clamp((bend.scatter - 0.05) * 1.06, 0.0, 1.0)
+    let amount = (wild * wild * 32768.0).to_i32()
+    for i in 0..PITCHES {
+        let shake = (chance.half().to_i32() << 16 >> 16) * amount >> 14
+        let angle = ((e.phases[i].to_i32() + shake) & 65535) >> 6
+        e.phases[i] = ((e.phases[i].to_u32() + (e.turns[i].to_f32() * ratio).to_u32()) & 65535).to_u16()
+        if i == 0 { continue }
+        let size = y[i]
+        y[i] = size * c.sine[(angle + 256).to_u64()]
+        y[SPAN / 2 + i] = size * c.sine[angle.to_u64()]
+    }
+    for i in PITCHES..SPAN / 2 {
+        y[i] = 0.0
+        y[SPAN / 2 + i] = 0.0
+    }
+    if !k.gate { e.fault = chance.half() & 3 }
+    y[0] = 0.0
+    y[SPAN / 2] = 0.0
+}
+
+// ---- both sides ----
+
+pub struct Spectral { ears: [Ear; 2], bend: Bend, a: Vec<f32>, b: Vec<f32> }
+
+pub fn Spectral.new() -> Spectral { Spectral { ears: [Ear.new(), Ear.new()], bend: Bend { steps: 0.0, refresh: 0.0, scatter: 0.0, warp: 0.0 }, a: Vec.filled(SPAN, 0.0), b: Vec.filled(SPAN, 0.0) } }
+
+/// Works on what was heard, if there is enough of it. Comes before `play`.
+pub fn Spectral.think(mut s: Spectral, c: Curves, k: GrainKnobs, mut chance: Chance) {
+    for side in 0..2 {
+        if s.ears[side].waiting == 0 { continue }
+        s.ears[side].waiting -= 1
+        let work = s.ears[side].work
+        for i in 0..SPAN {
+            let from = work + i
+            s.a[i] = c.bell[i] * s.ears[side].heard[if from >= RING { from - RING } else { from }].to_f32()
+        }
+        c.circles.apart(mut s.a, mut s.b)
+        s.ears[side].change(c, k, s.bend, mut chance, mut s.b, mut s.a)
+        c.circles.together(mut s.a, mut s.b)
+        for i in 0..SPAN {
+            let x = (s.b[i] * c.bell[i] * (1.0 / 8192.0)).to_i32()
+            let to = if work + i >= RING { work + i - RING } else { work + i }
+            if i < SPAN - HOP { x += s.ears[side].spoken[to].to_i32() }
+            s.ears[side].spoken[to] = std.num.clamp(x, -32768, 32767).to_i16()
+        }
+        s.ears[side].work = (work + HOP) % RING
+    }
+}
+
+pub fn Spectral.play(mut s: Spectral, k: GrainKnobs, sound_in: [f32], mut out: [f32], size: u64) {
+    let warp = k.size - 0.5
+    let scatter = k.density - 0.5
+    scatter = scatter * (scatter * 4.2) - 0.05
+    s.bend = Bend { steps: k.texture, refresh: 0.01 + 0.99 * k.density, scatter: std.f32.clamp(scatter, 0.0, 1.0), warp: 4.0 * warp * warp * warp + 0.5 }
+    for side in 0..2 {
+        let at = s.ears[side].at
+        for i in 0..size {
+            s.ears[side].heard[at + i] = clip16(sound_in[i * 2 + side] * 32768.0)
+            out[i * 2 + side] = s.ears[side].spoken[at + i].to_f32() / 16384.0
+        }
+        s.ears[side].at = (at + size) % RING
+        s.ears[side].filled += size
+        if s.ears[side].filled >= HOP {
+            s.ears[side].filled -= HOP
+            s.ears[side].waiting += 1
+        }
+    }
+}
+
+/// How loud 40 groups of pitches are, from low to high, each from 0 to 1.
+pub fn Spectral.bars(s: Spectral) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let from: u64 = 1
+    for i in 0..40 {
+        let to = std.num.max(from + 1, std.f64.pow(2.0, (i + 1).to_f64() * 10.9 / 40.0).to_u64())
+        let most: f32 = 0.0
+        for k in from..std.num.min(to, PITCHES) { most = std.f32.max(most, std.f32.max(s.ears[0].first[k], s.ears[0].second[k])) }
+        from = to
+        out.push(std.f64.clamp(std.f64.ln(most.to_f64() / 20000.0 + 1.0) / 6.0, 0.0, 1.0).to_f32())
+    }
+    out
+}

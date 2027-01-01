@@ -1,0 +1,1003 @@
+namespace manticore
+
+/// A started program that has drawn one frame, without the opening phrase.
+priv fn ready() -> App {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    // The mixer's fourth input is free.
+    if a.plugged(5, 3) is .Some(i) { let _ = a.unplug(i) }
+    // The first key stops the phrase.
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.out.clear()
+    a
+}
+
+/// Presses and lets go at a place in a box.
+priv fn click(mut a: App, id: u64, x: i64, y: i64) {
+    a.mouse_down((a.nodes[id].x + x).to_f64(), (a.nodes[id].y + y).to_f64(), false)
+    a.mouse_up()
+}
+
+priv fn sent(a: App, name: str) -> Option<f32> {
+    let found: Option<f32> = .None
+    for m in a.out { if m.name == name { found = .Some(m.value) } }
+    found
+}
+
+/// Gives the sound engine everything that the program sent. Every message must find its receiver.
+priv fn pass_on(mut a: App, mut s: Sound) {
+    for m in a.out { assert s.take(m.name, m.value) }
+    a.out.clear()
+}
+
+/// Runs both for some blocks, and answers the loudest sample of the last 600.
+priv fn play(mut a: App, mut s: Sound, blocks: u64) -> f32 {
+    let silence: Vec<f32> = Vec.filled(64, 0.0)
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    let loud: f32 = 0.0
+    let start = s.engine.time / (pd.UNITS_PER_MSEC * 1000.0)
+    for block in 0..blocks {
+        a.step(start + block.to_f64() * 64.0 / 44100.0)
+        pass_on(mut a, mut s)
+        s.tick(silence, mut out)
+        if block + 600 > blocks { for x in out { loud = std.num.max(loud, std.num.max(x, 0.0 - x)) } }
+    }
+    loud
+}
+
+test "every kind of box opens without errors" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    for kind in 0..KINDS { let _ = a.add_box(kind, 0, 0) }
+    a.start()
+    pass_on(mut a, mut s)
+    // Only the Benjolins, the FOGs and the loopers say something, for their displays.
+    for line in s.engine.log.split("\n") { assert line.is_empty() || line.starts_with("b-") || line.starts_with("g-") || line.starts_with("l-") }
+    assert s.engine.missing.len() == 0
+}
+
+test "the opening phrase makes sound that keeps looping, and pulling the last cable stops it" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    // 14 seconds. The last note ends after 9.
+    let loud = play(mut a, mut s, 9647)
+    assert loud > 0.01 && loud < 1.0
+    let _ = a.unplug(a.plugged(8, 0) ?? 0)
+    assert play(mut a, mut s, 800) < 0.001
+}
+
+test "boxes come and go while the sound plays" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    let _ = play(mut a, mut s, 700)
+    let patches = s.engine.open.len()
+    let places = a.nodes.len()
+    for i in 0..5 {
+        let id = a.add_box(ECHO, 300, 20)
+        assert a.connect(7, id, 0, 0)
+        assert a.connect(id, 8, 0, 0)
+        let _ = play(mut a, mut s, 60)
+        a.remove_box(id)
+        let _ = play(mut a, mut s, 80)
+    }
+    assert s.engine.open.len() == patches
+    assert a.nodes.len() == places + 1
+    // The cable that the echo pushed out of the amp doesn't come back by itself.
+    assert a.plugged(8, 0) is .None
+}
+
+test "an input takes one cable, and an output several" {
+    let a = ready()
+    let cables = a.cables.len()
+    // The keys play into both tapes. A third cable goes to the mixer's first input, which is taken.
+    assert a.connect(0, 5, 0, 0)
+    assert a.cables.len() == cables
+    let c = a.cables[a.plugged(5, 0) ?? 99]
+    assert c.from == 0
+    assert a.connect(0, 5, 3, 0)
+    assert a.cables.len() == cables + 1
+    assert !a.connect(5, 5, 1, 0)
+}
+
+test "pulling a plug and dropping it on another jack moves the cable" {
+    let a = ready()
+    // From the first input of the mixer to its fourth.
+    let x = a.nodes[5].x
+    let y = a.nodes[5].y + 7
+    a.mouse_down((x + channel_x(0)).to_f64(), y.to_f64(), false)
+    assert sent(a, "n6-in1") == .Some(0.0)
+    a.mouse_move((x + channel_x(3)).to_f64(), y.to_f64(), false)
+    a.mouse_up()
+    assert sent(a, "n6-in4") == .Some(5.0)
+    assert a.cables.len() == 16
+}
+
+test "a box comes out of the tray and goes back" {
+    let a = ready()
+    let tray = (DESK_H - BAR - 20).to_f64()
+    let slot = (slot_x(DESK_W, WARM) + 20).to_f64()
+    a.mouse_down(slot, tray, false)
+    a.mouse_move(200.0, 60.0, false)
+    a.mouse_up()
+    assert a.order.len() == 18 && a.nodes[17].kind == WARM && a.nodes[17].y < 60
+    a.mouse_down((a.nodes[17].x + 31).to_f64(), (a.nodes[17].y + 90).to_f64(), false)
+    a.mouse_move(300.0, tray, false)
+    a.mouse_up()
+    assert a.order.len() == 17
+    // A click finds a free place.
+    a.mouse_down(slot, tray, false)
+    a.mouse_up()
+    let n: view Node = a.nodes[17]
+    assert a.order.len() == 18 && n.y + n.h < DESK_H - BAR - TRAY
+}
+
+test "a mixer channel can be muted and its fader follows the mouse" {
+    let a = ready()
+    click(mut a, 5, channel_x(1), 45)
+    assert sent(a, "n6-level2") == .Some(0.0)
+    let x = (a.nodes[5].x + channel_x(2)).to_f64()
+    let y = (a.nodes[5].y + fader_y(a.nodes[5].knobs[5])).to_f64()
+    a.mouse_down(x, y, false)
+    a.mouse_move(x, y + 100.0, false)
+    a.mouse_up()
+    assert sent(a, "n6-level3") == .Some(0.0)
+    assert a.nodes[5].knobs[5].value == 0.0
+}
+
+test "a cable comes to rest" {
+    let a = ready()
+    a.nodes[5].x += 30
+    for i in 0..400 { a.step(1.0 + i.to_f64() / 60.0) }
+    for r in a.ropes { assert r.still }
+}
+
+test "a pedal switches off and on" {
+    let a = ready()
+    click(mut a, 6, 31, 78)
+    assert sent(a, "n7-mix") == .Some(0.0)
+    click(mut a, 6, 31, 78)
+    assert a.nodes[6].on
+}
+
+test "eject erases the loop once and then plays again" {
+    let a = ready()
+    click(mut a, 2, 70, 71)
+    assert sent(a, "n3-level") == .Some(0.0)
+    for i in 0..30 { a.step(1.0 + i.to_f64() * 0.05) }
+    let clears: u64 = 0
+    for m in a.out { if m.name == "n3-clear" { clears += 1 } }
+    assert clears == 1 && a.nodes[2].tape == 1 && a.nodes[2].lid == 0.0
+    assert (sent(a, "n3-level") ?? 0.0) > 0.5
+}
+
+test "a knob turns, stops at its end and goes back with a double click" {
+    let a = ready()
+    let x = (a.nodes[2].x + 14).to_f64()
+    let y = (a.nodes[2].y + 94).to_f64()
+    a.mouse_down(x, y, false)
+    a.mouse_move(x, y + 500.0, false)
+    a.mouse_up()
+    assert a.nodes[2].knobs[0].value == -1.0
+    a.mouse_down(x, y, true)
+    a.mouse_up()
+    assert a.nodes[2].knobs[0].value == 1.0
+}
+
+test "computer keys play notes, and only five sound at a time" {
+    let a = ready()
+    let letters: [u8; 6] = ['A', 'S', 'D', 'F', 'G', 'H']
+    for letter in letters { assert a.key(letter, true) }
+    let count: u64 = 0
+    for h in a.nodes[0].held { if h { count += 1 } }
+    assert count == 5
+    a.release_all()
+    for h in a.nodes[0].held { assert !h }
+    assert !a.key('Q', true)
+}
+
+test "a silent rig that stands still isn't drawn again" {
+    let a = ready()
+    click(mut a, 2, 52, 71)
+    click(mut a, 3, 52, 71)
+    for i in 0..200 { a.step(1.0 + i.to_f64() * 0.05) }
+    let _ = a.draw(DESK_W, DESK_H)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.step(11.5)
+    assert !a.draw(DESK_W, DESK_H)
+}
+
+test "input is drawn at once, and animation 30 times a second" {
+    let a = ready()
+    a.step(1.101)
+    assert a.draw(DESK_W, DESK_H)
+    a.step(1.102)
+    assert !a.draw(DESK_W, DESK_H)
+    assert a.key('S', true)
+    assert a.draw(DESK_W, DESK_H)
+}
+
+test "Esc goes back to the first screen and keeps the desk" {
+    let a = ready()
+    a.nodes[6].x = 300
+    assert a.key('S', true)
+    assert a.key(27, true)
+    assert !a.started && sent(a, "n9-level") == .Some(0.0)
+    for h in a.nodes[0].held { assert !h }
+    a.step(1.05)
+    assert a.draw(DESK_W, DESK_H)
+    a.step(4.0)
+    assert a.draw(DESK_W, DESK_H)
+    a.out.clear()
+    assert a.key(' ', true)
+    assert a.started && a.nodes[6].x == 300
+    assert (sent(a, "n9-level") ?? 0.0) > 0.0
+    // The opening phrase doesn't play again.
+    a.step(6.0)
+    assert sent(a, "n1-k0-gate") is .None
+}
+
+/// The largest step between two samples of the left side in the next blocks.
+priv fn roughest(mut a: App, mut s: Sound, blocks: u64) -> f32 {
+    let silence: Vec<f32> = Vec.filled(64, 0.0)
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    let most: f32 = 0.0
+    let last: Option<f32> = .None
+    for block in 0..blocks {
+        pass_on(mut a, mut s)
+        s.tick(silence, mut out)
+        for i in 0..64 {
+            let x = out[i * 2]
+            if last is .Some(y) { most = std.num.max(most, std.num.max(x - y, y - x)) }
+            last = .Some(x)
+        }
+    }
+    most
+}
+
+test "adding and removing a box doesn't click" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    let _ = play(mut a, mut s, 8000)
+    let calm = roughest(mut a, mut s, 300)
+    let worst: f32 = 0.0
+    for i in 0..6 {
+        let _ = a.add_box(WARM, 0, 0)
+        worst = std.num.max(worst, roughest(mut a, mut s, 41))
+        a.out.push(Message { name: "-", value: a.nodes[a.nodes.len() - 1].serial.to_f32() })
+        worst = std.num.max(worst, roughest(mut a, mut s, 37))
+    }
+    assert calm > 0.0
+    assert worst < calm * 1.5
+}
+
+/// Types a formula into the first NEO, in place of the one that is there.
+priv fn write(mut a: App, text: str) {
+    click(mut a, 9, LCD_X + 20, LCD_Y + 20)
+    let _ = a.type_sign(6)
+    while !a.written().is_empty() { let _ = a.type_sign(8) }
+    for i in 0..text.len() { assert a.type_sign(text.byte(i)) }
+}
+
+test "writing a formula changes the sound, and a wrong one keeps the last" {
+    let a = ready()
+    let s = Sound.new(44100.0)
+    let fresh = App.new()
+    pass_on(mut fresh, mut s)
+    write(mut a, "t&128")
+    assert a.nodes[9].board.why == "" && a.written() == "t&128"
+    // Letters are signs now, and Backspace keeps the box.
+    assert a.order.len() == 17
+    for h in a.nodes[0].held { assert !h }
+    assert a.type_sign('*')
+    assert a.nodes[9].board.why == "SOMETHING IS MISSING"
+    assert a.nodes[9].board.program.run(128, 0) == 128
+    assert a.type_sign(8) && a.type_sign(27)
+    assert a.started && a.writing is .None && !a.type_sign('t')
+    // Only the NEO plays, straight into the amp: a square wave with 8000 / 256 periods a second.
+    a.connect(9, 8, 0, 0)
+    click(mut a, 9, 127, 125)
+    let _ = play(mut a, mut s, 700)
+    assert s.engine.log.len() < 4000
+    let ups: u64 = 0
+    let last: f32 = 0.0
+    let silence: Vec<f32> = Vec.filled(64, 0.0)
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    for block in 0..689 {
+        s.tick(silence, mut out)
+        for i in 0..64 {
+            if last <= 0.0 && out[i * 2] > 0.0 { ups += 1 }
+            last = out[i * 2]
+        }
+    }
+    assert ups >= 30 && ups <= 33
+}
+
+test "the editor moves, inserts, pastes and has an end" {
+    let a = ready()
+    write(mut a, "t>>4")
+    assert a.type_sign(1) && a.type_sign(8)
+    assert a.written() == "t>4" && a.caret == 2
+    a.paste(std.bytes.of_str("t*\n("))
+    assert a.written() == "t>t* (4" && a.caret == 6
+    assert a.nodes[9].board.why == ") IS MISSING"
+    assert a.type_sign(5) && a.type_sign(127) && a.written() == ">t* (4"
+    let long: Vec<u8> = Vec.filled(FORMULA_MOST, '1')
+    a.paste(long)
+    assert a.written() == ">t* (4" && !a.notice.is_empty()
+    let _ = a.draw(DESK_W, DESK_H)
+    // A click elsewhere ends the writing, and a knob of the NEO doesn't.
+    click(mut a, 9, 34, 45)
+    assert a.writing == .Some(9)
+    click(mut a, 8, 60, 20)
+    assert a.writing is .None
+}
+
+test "each place in the memory keeps its formula" {
+    let a = ready()
+    write(mut a, "t*3")
+    for i in 0..8 {
+        click(mut a, 9, 13, 125)
+        assert a.nodes[9].board.why == ""
+    }
+    assert a.written() == "t*3"
+    let _ = a.type_sign(13)
+    // Another NEO has its own memory.
+    let id = a.add_box(NEO, 0, 0)
+    assert a.nodes[id].board.formulas[0] != "t*3"
+}
+
+test "a long formula reaches the chip in one piece" {
+    let a = ready()
+    let c = Chip.new(1)
+    write(mut a, "((((t*5&t>>7)|(t*3&t>>10))&127)+(((t>>3)*(t>>9&3))&63))^(t>>p&15)")
+    for m in a.out { if m.name.starts_with("=") || m.name.starts_with(".") || m.name.starts_with("!") { c.take_text(std.bytes.of_str(m.name)) } }
+    for t in ZERO..3000 { assert c.program.run((t * 7).to_i32(), 5) == a.nodes[9].board.program.run((t * 7).to_i32(), 5) }
+    assert c.program.run(9999, 5) != 0
+}
+
+/// Presses a key of the piano for a moment and lets the sound go on for some blocks. Answers how loud each block is.
+priv fn blocks_of(mut a: App, mut s: Sound, count: u64) -> Vec<f32> {
+    let silence: Vec<f32> = Vec.filled(64, 0.0)
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    let answer: Vec<f32> = []
+    for block in 0..count {
+        pass_on(mut a, mut s)
+        s.tick(silence, mut out)
+        let loud: f32 = 0.0
+        for x in out { loud = std.num.max(loud, std.num.max(x, 0.0 - x)) }
+        answer.push(loud)
+    }
+    answer
+}
+
+test "the delay repeats after its time, and hold keeps the sound" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    a.nodes[0].knobs[1].value = 0.0
+    a.nodes[10].knobs[0].value = delay_knob(1000.0)
+    a.nodes[10].knobs[3].value = 1.0
+    // The moving taps of the amp would change how loud a repeat is.
+    let amp_x = (a.nodes[8].x + 36).to_f64()
+    let amp_y = (a.nodes[8].y + 90).to_f64()
+    a.mouse_down(amp_x, amp_y, false)
+    a.mouse_move(amp_x, amp_y + 200.0, false)
+    a.mouse_up()
+    assert a.nodes[8].knobs[0].value == 0.0
+    // Off and on again sends the knobs.
+    click(mut a, 10, 77, 79)
+    click(mut a, 10, 77, 79)
+    assert a.connect(0, 10, 0, 0)
+    let _ = blocks_of(mut a, mut s, 700)
+    assert a.key('A', true)
+    let _ = blocks_of(mut a, mut s, 60)
+    assert a.key('A', false)
+    // One second is 689 blocks. The note is over after 300, and comes back.
+    let after = blocks_of(mut a, mut s, 1000)
+    let quiet: f32 = 0.0
+    let back: f32 = 0.0
+    for i in 400..600 { quiet = std.num.max(quiet, after[i]) }
+    for i in 620..760 { back = std.num.max(back, after[i]) }
+    assert back > 0.02 && back > quiet * 10.0
+    // Held, it is as loud a minute later as after one second.
+    click(mut a, 10, 49, 79)
+    assert a.nodes[10].hold
+    let held = blocks_of(mut a, mut s, 41340)
+    let first: f32 = 0.0
+    let last: f32 = 0.0
+    for i in 689..1378 { first = std.num.max(first, held[i]) }
+    for i in 40651..41340 { last = std.num.max(last, held[i]) }
+    assert first > 0.005 && last > first * 0.9 && last < first * 1.02
+    click(mut a, 10, 49, 79)
+    let gone = blocks_of(mut a, mut s, 6890)
+    assert gone[6889] < first * 0.01
+}
+
+test "tapping sets the time of the delay" {
+    let a = ready()
+    for i in 0..4 {
+        a.step(2.0 + i.to_f64() * 0.5)
+        click(mut a, 10, 20, 79)
+    }
+    assert round(delay_time(a.nodes[10].knobs[0].value)) == 500
+    // A long pause begins a new count.
+    a.step(9.0)
+    click(mut a, 10, 20, 79)
+    assert round(delay_time(a.nodes[10].knobs[0].value)) == 500
+    a.step(9.25)
+    click(mut a, 10, 20, 79)
+    assert round(delay_time(a.nodes[10].knobs[0].value)) == 250
+}
+
+/// The loop that the cutter shows.
+priv fn loop_of(a: App) -> (i64, i64) { if a.cutter is .Some(c) { (c.start, c.end) } else { (0, 0) } }
+
+/// A saw wave that goes up over `long` samples.
+priv fn ramp(long: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..long { out.push((i.to_f64() / long.to_f64() - 0.5).to_f32()) }
+    out
+}
+
+test "a loop from a file plays from the tape, again and again, and eject brings the empty tape back" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.nodes[8].knobs[0].value = 0.0
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    assert a.drop_file(0.0, 0.0)
+    assert a.take_file("My Song", "x.wav", ramp(100000))
+    assert a.cutting && a.file_for is .None
+    let long: u64 = 30011
+    if std.mem.take(mut a.cutter) is .Some(open) {
+        let c = open
+        c.start = 35000
+        c.end = 35000 + long.to_i64()
+        a.cutter = .Some(c)
+    }
+    pass_on(mut a, mut s)
+    a.cut(.Use)
+    assert !a.cutting
+    // No wear, no wobble and no other sound, straight into the amp. It has no width from the start.
+    a.nodes[2].knobs[1].value = 0.0
+    a.nodes[2].knobs[2].value = 0.0
+    a.nodes[2].knobs[3].value = 1.0
+    a.connect(2, 8, 0, 0)
+    let silence: Vec<f32> = Vec.filled(64, 0.0)
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    let sound: Vec<f32> = []
+    let at: u64 = 0
+    let wait: u64 = 0
+    let samples: Vec<f32> = []
+    let serial: u64 = 0
+    for block in 0..4000 {
+        a.step(block.to_f64() * 64.0 / 44100.0)
+        for m in a.out { assert s.take(m.name, m.value) }
+        a.out.clear()
+        if std.mem.take(mut a.load) is .Some(l) {
+            serial = l.serial
+            samples = l.samples.clone()
+            wait = SETTLE
+        }
+        if wait > 0 { wait -= 1 } else if at < samples.len() {
+            let end = std.num.min(at + 8192, samples.len())
+            assert s.fill(serial, samples.len(), at, samples[at..end])
+            at = end
+        }
+        s.tick(silence, mut out)
+        if block >= 1400 { for i in 0..64 { sound.push(out[i * 2]) } }
+    }
+    assert samples.len() == long && a.nodes[2].frames == long && a.nodes[2].sound == "My Song"
+    // It repeats exactly after its length, five times.
+    let worst: f32 = 0.0
+    let loud: f32 = 0.0
+    for i in 0..sound.len() - long {
+        worst = std.num.max(worst, std.num.max(sound[i] - sound[i + long], sound[i + long] - sound[i]))
+        loud = std.num.max(loud, sound[i])
+    }
+    assert loud > 0.05 && worst < 0.0005
+    // The saw falls once in each turn, at the soft seam, and is smooth everywhere else.
+    let rough: u64 = 0
+    for i in 1..long { if sound[i] - sound[i - 1] > 0.001 || sound[i - 1] - sound[i] > 0.01 { rough += 1 } }
+    assert rough == 0
+    click(mut a, 2, 70, 71)
+    for i in 0..30 { a.step(6.0 + i.to_f64() * 0.05) }
+    pass_on(mut a, mut s)
+    assert a.nodes[2].frames == 176400 && a.nodes[2].sound == ""
+    // While the tape is changed, its cables have no end for a moment. There is no other problem.
+    for line in s.engine.log.split("\n") { assert !line.contains("error") || line.contains("no matching send") }
+}
+
+test "the loop cutter follows the mouse and keeps the loop in its limits" {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.draw(DESK_W, DESK_H)
+    // A click on a cassette asks for a file, and a drag moves the box.
+    let x = (a.nodes[3].x + 40).to_f64()
+    let y = (a.nodes[3].y + 40).to_f64()
+    let was = a.nodes[3].x
+    a.mouse_down(x, y, false)
+    a.mouse_move(x + 9.0, y, false)
+    a.mouse_up()
+    assert a.nodes[3].x == was + 9 && !a.wants_file
+    a.mouse_down(x + 9.0, y, false)
+    a.mouse_up()
+    assert a.wants_file && a.file_for == .Some(3)
+    assert !a.take_file("short", "", ramp(100))
+    a.file_for = .Some(3)
+    assert a.take_file("long", "", ramp(620000))
+    let _ = a.draw(DESK_W, DESK_H)
+    // Each pixel is 1000 samples here. The wave of the ramp has its only 0 in the middle, so nothing snaps.
+    a.mouse_down(110.0, 100.0 , false)
+    a.mouse_up()
+    let old = loop_of(a)
+    a.mouse_down(310.0 - 50.0, 100.0, false)
+    a.mouse_move(410.0, 100.0, false)
+    a.mouse_up()
+    assert loop_of(a) == (250000, 400000)
+    assert old != loop_of(a)
+    // Its end, then its middle, then a new loop from right to left.
+    a.mouse_down(411.0, 100.0, false)
+    a.mouse_move(510.0, 100.0, false)
+    a.mouse_up()
+    assert loop_of(a) == (250000, 500000)
+    a.mouse_down(300.0, 100.0, false)
+    a.mouse_move(100.0, 100.0, false)
+    a.mouse_up()
+    assert loop_of(a) == (50000, 300000)
+    a.mouse_down(600.0, 100.0, false)
+    a.mouse_move(500.0, 100.0, false)
+    a.mouse_up()
+    assert loop_of(a) == (490000, 590000)
+    a.cut(.Half)
+    assert loop_of(a) == (490000, 540000)
+    a.cut(.Double)
+    a.cut(.Double)
+    assert loop_of(a) == (490000, 590000)
+    // Never shorter than 50 ms.
+    a.mouse_down(600.0, 100.0, false)
+    a.mouse_move(20.0, 100.0, false)
+    a.mouse_up()
+    assert loop_of(a) == (490000, 492205)
+    a.wheel(500.0, 100.0, 10.0)
+    assert a.draw(DESK_W, DESK_H)
+    a.cut(.Closer)
+    assert a.draw(DESK_W, DESK_H)
+    assert a.key(' ', true)
+    if a.cutter is .Some(c) { assert c.playing && c.size >= 620 && c.from <= 490000 && c.from + c.size >= 492205 }
+    // Esc goes back, and a click on the cassette brings the same sound again.
+    assert a.key(27, true) && a.started && !a.cutting
+    a.wants_file = false
+    a.mouse_down(x + 9.0, y, false)
+    a.mouse_up()
+    assert a.cutting && !a.wants_file
+    if a.cutter is .Some(c) { assert !c.playing }
+    let _ = a.key(27, true)
+    a.remove_box(3)
+    assert a.cutter is .None
+}
+
+test "the drone box drones, its switches and its plate work, and it is quiet when switched off" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    // Both jacks, so that nothing comes through the FOG: the NEO is off.
+    a.connect(11, 8, 0, 0)
+    a.connect(9, 8, 1, 0)
+    assert play(mut a, mut s, 700) < 0.001
+    click(mut a, 11, 142, 105)
+    assert a.nodes[11].on
+    let _ = play(mut a, mut s, 700)
+    assert play(mut a, mut s, 700) > 0.05
+    // One oscillator at 110 Hz, with a fresh battery and an open filter.
+    for i in 1..6 { if a.nodes[11].held[i] { click(mut a, 11, drone_x(i), 50) } }
+    a.nodes[11].knobs[0].value = pitch_knob(110.0)
+    a.nodes[11].knobs[6].value = 0.0
+    a.nodes[11].knobs[9].value = 0.0
+    click(mut a, 11, 142, 105)
+    click(mut a, 11, 142, 105)
+    let _ = play(mut a, mut s, 1000)
+    let calm = ups(mut a, mut s)
+    assert calm >= 108 && calm <= 112
+    // A finger on the copper drives it up.
+    a.mouse_down((a.nodes[11].x + 40).to_f64(), (a.nodes[11].y + 104).to_f64(), false)
+    let _ = play(mut a, mut s, 100)
+    assert ups(mut a, mut s) > 150
+    a.mouse_up()
+    let _ = play(mut a, mut s, 100)
+    let after = ups(mut a, mut s)
+    assert after + 2 >= calm && after <= calm + 2
+    click(mut a, 11, drone_x(0), 50)
+    assert play(mut a, mut s, 1500) < 0.001
+}
+
+/// How often the left side goes up through 0 in a second.
+priv fn ups(mut a: App, mut s: Sound) -> u64 {
+    let silence: Vec<f32> = Vec.filled(64, 0.0)
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    let count: u64 = 0
+    let last: f32 = 0.0
+    for block in 0..689 {
+        pass_on(mut a, mut s)
+        s.tick(silence, mut out)
+        for i in 0..64 {
+            if last <= 0.0 && out[i * 2] > 0.0 { count += 1 }
+            last = out[i * 2]
+        }
+    }
+    count
+}
+
+test "the desk moves, and boxes find room on the rest of it" {
+    let a = ready()
+    let hidden = WORLD - DESK_W
+    // The tab at the right edge.
+    a.mouse_down((DESK_W - 4).to_f64(), 170.0, false)
+    a.mouse_up()
+    for i in 0..60 { a.step(1.0 + i.to_f64() / 60.0) }
+    assert a.pan == hidden
+    assert a.draw(DESK_W, DESK_H)
+    // A click lands on the box that is seen there.
+    let x = (a.nodes[11].x + 142 - hidden).to_f64()
+    let y = (a.nodes[11].y + 105).to_f64()
+    let was = a.nodes[11].on
+    a.mouse_down(x, y, false)
+    a.mouse_up()
+    assert a.nodes[11].on != was
+    // The empty desk can be dragged back.
+    a.mouse_down(600.0, 20.0, false)
+    a.mouse_move(700.0, 20.0, false)
+    a.mouse_up()
+    assert a.pan == hidden - 100
+    a.scroll(5000.0)
+    assert a.pan == 0
+    // There is no room for a second drone box in sight, so the desk goes to where it is.
+    a.mouse_down((slot_x(DESK_W, DRONE) + 20).to_f64(), (DESK_H - BAR - 20).to_f64(), false)
+    a.mouse_up()
+    let n = make_node(DRONE)
+    n.x = a.nodes[17].x
+    assert a.nodes[17].kind == DRONE && n.x + n.w > DESK_W && n.x + n.w <= WORLD
+    for i in 0..60 { a.step(3.0 + i.to_f64() / 60.0) }
+    assert a.pan > 0 && n.x - a.pan >= 0 && n.x + n.w - a.pan <= DESK_W
+    // A box that is held at the edge takes the desk along. The mouse was over the tray, which scrolls by itself.
+    a.mouse_move(300.0, 20.0, false)
+    a.scroll(5000.0)
+    a.mouse_down((a.nodes[6].x + 31).to_f64(), (a.nodes[6].y + 90).to_f64(), false)
+    a.mouse_move((DESK_W - 2).to_f64(), 200.0, false)
+    for i in 0..160 { a.step(5.0 + i.to_f64() / 60.0) }
+    a.mouse_up()
+    assert a.pan == hidden && a.nodes[6].x > DESK_W
+}
+
+/// Runs the sound and answers the rungler's steps, once for each block.
+priv fn steps_of(mut a: App, mut s: Sound, blocks: u64) -> Vec<i64> {
+    let silence: Vec<f32> = Vec.filled(64, 0.0)
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    let name = std.bytes.of_str("rung-n14")
+    let steps: Vec<i64> = []
+    for block in 0..blocks {
+        pass_on(mut a, mut s)
+        s.tick(silence, mut out)
+        let symbol = s.engine.symbols.intern(std.text.from_utf8_lossy(name))
+        if s.engine.find_named(symbol, .SendSignal) is .Some(id) { steps.push(round((s.engine.objects[id].memory[63].to_f64() * 7.0 + 7.0) / 2.0)) }
+    }
+    steps
+}
+
+test "the Benjolin's register makes eight steps, wanders, and repeats when it loops" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    a.connect(13, 8, 0, 0)
+    let _ = play(mut a, mut s, 700)
+    assert play(mut a, mut s, 700) < 0.001
+    click(mut a, 13, 138, 102)
+    assert a.nodes[13].on
+    let _ = play(mut a, mut s, 700)
+    let loud = play(mut a, mut s, 1400)
+    assert loud > 0.03 && loud < 1.0
+    // The clock runs at 34.453 Hz, 1280 samples or 20 blocks a step, and nothing bends it.
+    a.nodes[13].knobs[3].value = wild_knob(34.453125)
+    a.nodes[13].knobs[4].value = 0.0
+    a.nodes[13].knobs[5].value = 0.0
+    click(mut a, 13, 138, 102)
+    click(mut a, 13, 138, 102)
+    let _ = steps_of(mut a, mut s, 200)
+    let wild = steps_of(mut a, mut s, 8000)
+    for want in ZERO..8 { assert wild.contains(want) }
+    let changes: u64 = 0
+    for i in 160..8000 { if wild[i] != wild[i - 160] { changes += 1 } }
+    assert changes > 1000
+    // Each step is the last one moved on: the lower two bits of the new one are the upper two of the old.
+    for i in 40..7980 {
+        let old = wild[i]
+        let new = wild[i + 20]
+        assert new / 2 == old % 4
+    }
+    click(mut a, 13, 105, 102)
+    assert a.nodes[13].hold
+    let _ = steps_of(mut a, mut s, 400)
+    let tame = steps_of(mut a, mut s, 1600)
+    let same: u64 = 0
+    for i in 160..1600 { if tame[i] == tame[i - 160] { same += 1 } }
+    assert same == 1440
+    assert !s.engine.log.contains("nan")
+}
+
+test "a FOG plays grains of the drone box, freezes them, and passes the plain sound when it is off" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    a.connect(14, 8, 0, 0)
+    let _ = play(mut a, mut s, 1400)
+    assert play(mut a, mut s, 700) < 0.001
+    click(mut a, 11, 142, 105)
+    assert a.nodes[11].on
+    let _ = play(mut a, mut s, 1400)
+    assert play(mut a, mut s, 700) > 0.03
+    a.read_log(std.bytes.of_str(s.engine.log))
+    assert a.nodes[14].dots.len() > 0 && a.nodes[14].steps.len() > 20
+    // Only grains, out of a memory that stands still. Then the drone box stops, and they don't.
+    a.nodes[14].knobs[7].value = 1.0
+    click(mut a, 14, 105, 89)
+    assert a.nodes[14].hold
+    click(mut a, 11, 142, 105)
+    let _ = play(mut a, mut s, 3000)
+    assert play(mut a, mut s, 700) > 0.02
+    // Switched off, it only passes on what comes in, and that is nothing now.
+    click(mut a, 14, 128, 9)
+    assert !a.nodes[14].on
+    let _ = play(mut a, mut s, 1400)
+    assert play(mut a, mut s, 700) < 0.001
+    // Its place in the sound engine is free again after it is gone: far more come and go than there are places.
+    for i in 0..30 {
+        let id = a.add_box(FOG, 900, 10)
+        let _ = play(mut a, mut s, 2)
+        assert s.fogs.len() == 2
+        a.remove_box(id)
+        // The patch goes 80 ms after the box.
+        let _ = play(mut a, mut s, 70)
+        assert s.fogs.len() == 1
+    }
+}
+
+test "a FOG has four modes and two qualities, and plays in all of them" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    a.connect(14, 8, 0, 0)
+    a.nodes[14].knobs[7].value = 1.0
+    click(mut a, 11, 142, 105)
+    for quality in 0..2 {
+        for mode in 0..4 {
+            assert a.nodes[14].mode == mode && a.nodes[14].rough == (quality == 1)
+            // The button too, which does something else in each mode.
+            click(mut a, 14, 133, 88)
+            let _ = play(mut a, mut s, 2000)
+            assert s.fogs[0].grains.mode == mode && s.fogs[0].grains.rough == (quality == 1)
+            let loud = play(mut a, mut s, 700)
+            assert loud > 0.01 && loud <= 1.0
+            a.read_log(std.bytes.of_str(s.engine.log))
+            assert a.nodes[14].dots.len() > 0
+            click(mut a, 14, 48, 8)
+        }
+        click(mut a, 14, 88, 8)
+    }
+}
+
+test "tapping sets the time of a FOG's delay, and a new mode lets go of the sound" {
+    let a = App.new()
+    a.start()
+    for _ in 0..2 { click(mut a, 14, 48, 8) }
+    assert a.nodes[14].mode == DELAYED
+    for i in 0..3 {
+        a.now = 10.0 + i.to_f64() * 0.5
+        click(mut a, 14, 133, 88)
+    }
+    assert std.f64.abs(a.nodes[14].knobs[0].value - 0.5 / 1.022) < 0.01
+    assert show_knob(a.nodes[14], 0) == "0.50 S LATE"
+    click(mut a, 14, 105, 89)
+    assert a.nodes[14].hold && show_knob(a.nodes[14], 0) == "0.50 S BACK"
+    click(mut a, 14, 48, 8)
+    assert !a.nodes[14].hold && a.nodes[14].mode == SPECTRAL
+}
+
+test "the second jack of the amp plays left and right of a FOG, and changes nothing" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    a.connect(9, 8, 0, 0)
+    // A looper would use the same line after the FOG.
+    a.remove_box(16)
+    a.nodes[14].knobs[8].value = 1.0
+    a.nodes[8].knobs[1].value = 0.5
+    send_knob(mut a.out, a.nodes[8], 1)
+    send_knob(mut a.out, a.nodes[14], 8)
+    click(mut a, 11, 142, 105)
+    let _ = play(mut a, mut s, 2000)
+    let silence: Vec<f32> = Vec.filled(64, 0.0)
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    let apart: f32 = 0.0
+    for block in 0..700 {
+        s.tick(silence, mut out)
+        let wet = s.line.clone()
+        for i in 0..64 {
+            apart = std.f32.max(apart, std.f32.abs(out[i * 2] - out[i * 2 + 1]))
+            assert std.f32.abs(out[i * 2] - (wet[i * 2] + wet[i * 2 + 1]) * 0.5) < 0.0001
+            assert std.f32.abs(out[i * 2 + 1] - (wet[i * 2] - wet[i * 2 + 1]) * 0.5) < 0.0001
+        }
+    }
+    assert apart > 0.02
+}
+
+/// How often the sound of a box rises through 0 in so many blocks, as its strongest wave says.
+priv fn rises(mut a: App, mut s: Sound, name: str, blocks: u64) -> u64 {
+    let silence: Vec<f32> = Vec.filled(64, 0.0)
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    let count: u64 = 0
+    let quiet: u64 = 100
+    for _ in 0..blocks {
+        pass_on(mut a, mut s)
+        s.tick(silence, mut out)
+        let symbol = s.engine.symbols.intern(name)
+        let .Some(id) = s.engine.find_named(symbol, .SendSignal) else { return 0 }
+        for i in 0..64 {
+            quiet += 1
+            // A spark begins, and the last one is at least a millisecond ago.
+            if s.engine.objects[id].memory[i] > 0.12 && quiet > 44 {
+                count += 1
+                quiet = 0
+            }
+        }
+    }
+    count
+}
+
+test "a Tesla coil sparks as often as its knob says, or as its input, and FIRE makes it louder" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    a.connect(15, 8, 0, 0)
+    // The FOG would go on for a while.
+    let _ = a.unplug(a.plugged(8, 1) ?? 0)
+    a.nodes[8].knobs[1].value = 0.1
+    send_knob(mut a.out, a.nodes[8], 1)
+    let _ = play(mut a, mut s, 700)
+    assert play(mut a, mut s, 700) < 0.001
+    // Away from the looper and from the tab at the window's edge, which take clicks too.
+    a.nodes[15].x = 300
+    a.nodes[15].y = 100
+    // Short sparks, all the same.
+    a.nodes[15].knobs[0].value = 0.349485
+    a.nodes[15].knobs[1].value = 0.3
+    a.nodes[15].knobs[2].value = 0.0
+    a.nodes[15].knobs[3].value = 0.0
+    a.nodes[15].knobs[4].value = 1.0
+    click(mut a, 15, 98, 154)
+    assert a.nodes[15].on
+    let _ = play(mut a, mut s, 700)
+    let plain = play(mut a, mut s, 700)
+    assert plain > 0.02 && plain <= 1.0
+    // 100 a second, for a second.
+    let own = rises(mut a, mut s, "out-16", 689)
+    assert own >= 98 && own <= 102
+    a.mouse_down((a.nodes[15].x + 28).to_f64(), (a.nodes[15].y + 153).to_f64(), false)
+    let fire = play(mut a, mut s, 700)
+    assert fire > plain * 1.1
+    a.mouse_up()
+    // With music, nothing happens without a cable.
+    click(mut a, 15, 62, 154)
+    assert a.nodes[15].hold
+    let _ = play(mut a, mut s, 700)
+    assert play(mut a, mut s, 700) < 0.001
+    // One oscillator of the drone box at 110 Hz.
+    a.connect(11, 15, 0, 0)
+    a.nodes[11].held = [true, false, false, false, false, false]
+    a.nodes[11].knobs[0].value = pitch_knob(110.0)
+    a.nodes[11].knobs[6].value = 0.0
+    a.nodes[11].knobs[9].value = 0.0
+    click(mut a, 11, 142, 105)
+    let _ = play(mut a, mut s, 1400)
+    let played = rises(mut a, mut s, "out-16", 689)
+    assert played >= 106 && played <= 114
+    assert !s.engine.log.contains("nan")
+}
+
+test "the desk shows between the coil and its rod, and takes clicks there" {
+    let a = ready()
+    a.nodes[15].x = 330
+    a.nodes[15].y = 100
+    let x: i64 = 330
+    let y: i64 = 100
+    // On the ring, and then in the air between the coil and the rod.
+    a.mouse_down((x + 48).to_f64(), (y + 20).to_f64(), false)
+    a.mouse_move((x + 58).to_f64(), (y + 30).to_f64(), false)
+    a.mouse_up()
+    assert a.nodes[15].x == x + 10 && a.nodes[15].y == y + 10
+    a.mouse_down((x + 90).to_f64(), (y + 90).to_f64(), false)
+    a.mouse_move((x + 60).to_f64(), (y + 90).to_f64(), false)
+    a.mouse_up()
+    assert a.nodes[15].x == x + 10 && a.nodes[15].y == y + 10
+}
+
+test "a looper records the drone box, adds it up, and forgets it when STOP is held" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    a.connect(16, 8, 0, 0)
+    a.connect(11, 16, 0, 0)
+    let _ = a.unplug(a.plugged(8, 1) ?? 0)
+    click(mut a, 11, 142, 105)
+    let _ = play(mut a, mut s, 1000)
+    // Key 1 is the left pedal.
+    for _ in 0..2 {
+        assert a.key('1', true)
+        assert a.key('1', false)
+        let _ = play(mut a, mut s, 700)
+    }
+    a.read_log(std.bytes.of_str(s.engine.log))
+    assert a.nodes[16].reel.state == PLAYING && a.nodes[16].reel.layers == 1 && a.nodes[16].reel.seconds > 0.9
+    // The drone box stops, and its loop goes on.
+    click(mut a, 11, 142, 105)
+    let _ = play(mut a, mut s, 2000)
+    assert play(mut a, mut s, 700) > 0.03
+    click(mut a, 16, 128, 48)
+    assert a.nodes[16].hold
+    let _ = play(mut a, mut s, 1000)
+    assert play(mut a, mut s, 700) > 0.03
+    // A key that is never let go, because the window lost it, doesn't clear the loop.
+    assert a.key('2', true)
+    a.release_all()
+    let _ = play(mut a, mut s, 1000)
+    assert play(mut a, mut s, 700) < 0.001 && s.loopers[0].state == STOPPED
+    assert a.key('2', true)
+    let _ = play(mut a, mut s, 720)
+    assert a.key('2', false)
+    assert s.loopers[0].state == EMPTY
+    for _ in 0..30 {
+        let id = a.add_box(LOOPER, 900, 10)
+        let _ = play(mut a, mut s, 2)
+        assert s.loopers.len() == 2
+        a.remove_box(id)
+        let _ = play(mut a, mut s, 70)
+        assert s.loopers.len() == 1 && s.spare.len() == 1
+    }
+}
+
+test "the tool tray shows other tools when its arrow is clicked or the wheel turns" {
+    let a = ready()
+    let y = (DESK_H - BAR - 20).to_f64()
+    let count = slots(DESK_W)
+    assert count < KINDS
+    a.mouse_down((slot_x(DESK_W, count) + 4).to_f64(), y, false)
+    a.mouse_up()
+    assert a.shelf == KINDS - count && a.order.len() == 17
+    a.mouse_down((slot_x(DESK_W, count - 1) + 20).to_f64(), y, false)
+    a.mouse_move(300.0, 60.0, false)
+    a.mouse_up()
+    assert a.order.len() == 18 && a.nodes[17].kind == LOOPER
+    a.wheel(300.0, y, 9.0)
+    assert a.shelf == 0
+    assert a.draw(DESK_W, DESK_H)
+}

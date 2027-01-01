@@ -1,0 +1,83 @@
+/// The C entry points. Each engine is a handle, and 0 or false means a call failed.
+namespace pd_c
+
+@export("pdb_new")
+pub fn host_new(channels_in: u64, channels_out: u64, sample_rate: f32) -> u64 {
+    if channels_in > 64 || channels_out > 64 || !(sample_rate >= 1.0) { return 0 }
+    match std.hot.try_box_new_shared<pd.Engine>(pd.Engine.new(channels_in, channels_out, sample_rate)) {
+        .Ok(handle) => handle
+        .Err(_) => 0
+    }
+}
+
+@export("pdb_free")
+pub fn host_free(handle: u64) -> bool { std.hot.try_box_drop<pd.Engine>(handle) }
+
+/// Opens `dir/name`. Both are UTF-8 without a final zero. A browser has no files: use `pdb_open_text`.
+@target(os: "linux", os: "macos", os: "windows")
+@export("pdb_open")
+pub fn host_open(handle: u64, name: [u8], dir: [u8]) -> bool {
+    let taken = std.hot.try_box_take<pd.Engine>(handle)
+    let .Some(e) = move taken else { return false }
+    let file = std.text.from_utf8_lossy(name.to_vec())
+    let folder = std.text.from_utf8_lossy(dir.to_vec())
+    let opened = provide { std.sys.Host } { e.open_patch(file, folder) }
+    std.hot.try_box_put<pd.Engine>(handle, move e).is_none() && opened
+}
+
+/// Opens a patch from its text. It can't use abstractions, because it has no folder.
+@export("pdb_open_text")
+pub fn host_open_text(handle: u64, text: [u8]) -> bool {
+    let taken = std.hot.try_box_take<pd.Engine>(handle)
+    let .Some(e) = move taken else { return false }
+    let opened = e.open_text(text)
+    std.hot.try_box_put<pd.Engine>(handle, move e).is_none() && opened
+}
+
+/// Closes the patch that was opened first, second and so on, counting from 0 and only patches that are open.
+@export("pdb_close")
+pub fn host_close(handle: u64, index: u64) -> bool {
+    let taken = std.hot.try_box_take<pd.Engine>(handle)
+    let .Some(e) = move taken else { return false }
+    let found = index < e.open.len()
+    if found { e.close_patch(e.open[index]) }
+    std.hot.try_box_put<pd.Engine>(handle, move e).is_none() && found
+}
+
+/// Turns audio on or off, like the message `pd dsp 1`.
+@export("pdb_dsp")
+pub fn host_dsp(handle: u64, on: bool) -> bool {
+    let taken = std.hot.try_box_take<pd.Engine>(handle)
+    let .Some(e) = move taken else { return false }
+    e.set_dsp(on)
+    std.hot.try_box_put<pd.Engine>(handle, move e).is_none()
+}
+
+/// Runs one block of 64 frames. The samples of a frame are next to each other.
+@export("pdb_tick")
+pub fn host_tick(handle: u64, sound_in: [f32], mut sound_out: [f32]) -> bool {
+    let taken = std.hot.try_box_take<pd.Engine>(handle)
+    let .Some(e) = move taken else { return false }
+    let fits = sound_in.len() >= e.channels_in * pd.BLOCK && sound_out.len() >= e.channels_out * pd.BLOCK
+    if fits { e.tick(sound_in, mut sound_out) }
+    std.hot.try_box_put<pd.Engine>(handle, move e).is_none() && fits
+}
+
+/// Sends a number to a named receiver.
+@export("pdb_float")
+pub fn host_float(handle: u64, name: [u8], value: f32) -> bool {
+    let taken = std.hot.try_box_take<pd.Engine>(handle)
+    let .Some(e) = move taken else { return false }
+    let found = e.send_number(name, value)
+    std.hot.try_box_put<pd.Engine>(handle, move e).is_none() && found
+}
+
+/// Moves the oldest printed text into `out` and returns its size in bytes. 0 means there is no more.
+@export("pdb_read_log")
+pub fn host_read_log(handle: u64, mut out: [u8]) -> u64 {
+    let taken = std.hot.try_box_take<pd.Engine>(handle)
+    let .Some(e) = move taken else { return 0 }
+    let count = e.take_log(mut out)
+    let _ = std.hot.try_box_put<pd.Engine>(handle, move e)
+    count
+}

@@ -1,0 +1,657 @@
+/// A granular processor: it records what comes in, and plays many short pieces of it at once. Ported from the C++ of
+/// Clouds by Emilie Gillet (see LICENSE-CLOUDS.txt), in stereo, with its three other ways to play in `stretch.blood` and
+/// `spectral.blood`. It runs at 32000 Hz, and gives the same samples as the original, which `grains_tests.blood` checks.
+namespace manticore
+
+pub const GRAIN_RATE: f64 = 32000.0
+/// How many samples it computes at a time.
+pub const GRAIN_BLOCK: u64 = 32
+
+/// How many samples it remembers for each side. Rough sound takes half the room and half the samples.
+priv const MEMORY: u64 = 32704
+
+/// The ways to play.
+pub const GRAIN: u64 = 0
+pub const STRETCH: u64 = 1
+pub const DELAYED: u64 = 2
+pub const SPECTRAL: u64 = 3
+/// The first samples are repeated after the end, for the interpolation.
+priv const TAIL: u64 = 8
+priv const FADE: u64 = 256
+
+// ---- tables ----
+
+/// The curves that every processor reads, each with one more place at the end than its largest index.
+pub struct Curves {
+    sine: Vec<f32>
+    window: Vec<f32>
+    sizes: Vec<f32>
+    fade_in: Vec<f32>
+    fade_out: Vec<f32>
+    semitones: Vec<f32>
+    cents: Vec<f32>
+    /// For the spectral way: its window, angles for a height, and what its transform needs.
+    bell: Vec<f32>
+    arc: Vec<u16>
+    circles: Circles
+    /// The filter between 32000 and 16000 Hz.
+    half: Vec<f32>
+}
+
+pub fn Curves.new() -> Curves {
+    let c = Curves { sine: [], window: [], sizes: [], fade_in: [], fade_out: [], semitones: [], cents: [], bell: [], arc: [], circles: Circles.new(), half: [] }
+    for i in 0..1282 { c.sine.push(rounded(std.f64.sin(i.to_f64() / 1024.0 * std.f64.PI * 2.0))) }
+    for i in 0..4096 {
+        let here = bump(i)
+        let other = bump((i + 2048) % 4096)
+        c.bell.push(rounded(here / std.f64.sqrt(here * here + other * other)))
+    }
+    for i in 0..513 { c.arc.push(std.num.min((32768.0 / std.f64.PI * std.f64.asin(i.to_f64() / 512.0)).to_u64(), 16383).to_u16()) }
+    // One side of it. The other is its mirror.
+    let slope: [f32; 23] = [
+        -6.928606892e-04, -5.894682972e-03, 4.393903915e-04, 5.352009980e-03, 1.833575577e-03, -7.103853054e-03, -5.275577768e-03, 7.999060050e-03
+        1.029879712e-02, -7.191125897e-03, -1.675763381e-02, 3.628265970e-03, 2.423749384e-02, 4.020326715e-03, -3.208822586e-02, -1.775516900e-02
+        3.947412082e-02, 4.200610725e-02, -4.553678524e-02, -9.270618476e-02, 4.952442102e-02, 3.157869177e-01, 4.528032253e-01
+    ]
+    for i in 0..45 { c.half.push(slope[if i < 23 { i } else { 44 - i }]) }
+    for i in 0..4098 { c.window.push(rounded(1.0 - (std.f64.cos(i.to_f64() / 4096.0 * std.f64.PI) + 1.0) / 2.0)) }
+    for i in 0..258 {
+        c.sizes.push(std.f64.floor(1024.0 * std.f64.pow(2.0, i.to_f64() / 64.0)).to_f32())
+        c.semitones.push(rounded(std.f64.pow(2.0, (i.to_f64() - 128.0) / 12.0)))
+        c.cents.push(rounded(std.f64.pow(2.0, i.to_f64() / 256.0 / 12.0)))
+    }
+    for i in 0..18 {
+        let t = std.f64.clamp(1.04 * (i.to_f64() / 16.0) - 0.02, 0.0, 1.0) * (std.f64.PI / 2.0)
+        c.fade_in.push(rounded(std.f64.sin(t) * std.f64.pow(2.0, -0.5)))
+        c.fade_out.push(rounded(std.f64.cos(t) * std.f64.pow(2.0, -0.5)))
+    }
+    c
+}
+
+priv fn bump(i: u64) -> f64 {
+    let x = i.to_f64() / 2048.0 - 1.0
+    std.f64.pow(1.0 - x * x, 1.25)
+}
+
+/// The tables of the original have ten digits.
+priv fn rounded(x: f64) -> f32 {
+    if x == 0.0 { return 0.0 }
+    let scale = std.f64.pow(10.0, 9.0 - std.f64.floor(std.f64.log10(std.f64.abs(x))))
+    (std.f64.round(x * scale) / scale).to_f32()
+}
+
+/// Reads a table between two places. `x` goes from 0 to 1.
+@inline
+priv fn look(table: [f32], x: f32, size: f32) -> f32 {
+    let at = x * size
+    let i = at.to_i32()
+    let a = table[i.to_u64()]
+    let b = table[i.to_u64() + 1]
+    a + (b - a) * (at - i.to_f32())
+}
+
+/// How many times faster a sound has to run to be so many semitones higher.
+pub fn Curves.ratio(c: Curves, semitones: f32) -> f32 {
+    let pitch = semitones + 128.0
+    let i = pitch.to_i32()
+    c.semitones[i.to_u64()] * c.cents[((pitch - i.to_f32()) * 256.0).to_u64()]
+}
+
+@inline
+priv fn clip16(x: f32) -> i16 { std.num.clamp(x.to_i32(), -32768, 32767).to_i16() }
+
+/// Presses loud sound together. Right between -3 and 3.
+@inline
+pub fn soft_limit(x: f32) -> f32 { x * (27.0 + x * x) / (27.0 + 9.0 * x * x) }
+
+// ---- settings ----
+
+/// What the knobs say. All go from 0 to 1, but `pitch` is in semitones, from -48 to 48.
+@derive(Copy)
+pub struct GrainKnobs {
+    /// How far back the grains start.
+    pub position: f32
+    /// From 32 to 512 ms.
+    pub size: f32
+    pub pitch: f32
+    /// None at 0.5. Below that grains come evenly, and above it at random.
+    pub density: f32
+    /// The shape of a grain: a block, a triangle, a smooth bell, and from 0.75 on more and more blur.
+    pub texture: f32
+    pub spread: f32
+    pub feedback: f32
+    pub reverb: f32
+    pub wet: f32
+    /// Whether the recorder stands still.
+    pub freeze: bool
+    /// Starts one grain now, or jumps, or taps the time of the delay.
+    pub seed: bool
+    /// Breaks up the spectral sound as long as it is on.
+    pub gate: bool
+}
+
+/// The sound between two samples, on a straight line.
+@inline
+priv fn straight(memory: [i16], k: u64, t: f32) -> f32 {
+    let x0 = memory[k].to_f32()
+    let x1 = memory[k + 1].to_f32()
+    (x0 + (x1 - x0) * t) * (1.0 / 32768.0)
+}
+
+/// Laurent de Soras's Hermite interpolator, between the second and the third of four samples.
+@inline
+priv fn smooth(memory: [i16], k: u64, t: f32) -> f32 {
+    let xm1 = memory[k].to_f32()
+    let x0 = memory[k + 1].to_f32()
+    let x1 = memory[k + 2].to_f32()
+    let x2 = memory[k + 3].to_f32()
+    let c = (x1 - xm1) * 0.5
+    let v = x0 - x1
+    let w = c + v
+    let a = w + v + (x2 - x0) * 0.5
+    let b = w + a
+    ((((a * t) - b) * t + c) * t + x0) * (1.0 / 32768.0)
+}
+
+// ---- grains ----
+
+@derive(Copy)
+priv struct Grain {
+    active: bool
+    fine: bool
+    first: i64
+    /// The place in the sound, in 65536ths of a sample.
+    phase: i64
+    step: i64
+    /// Samples until it starts.
+    wait: u64
+    smooth: f32
+    slope: f32
+    envelope: f32
+    envelope_step: f32
+    left: f32
+    right: f32
+}
+
+/// The loudness of a grain for the next samples. Answers how many there are before it ends.
+@inline
+priv fn Grain.shape(mut g: Grain, window: [f32], mut out: [f32], size: u64) -> u64 {
+    let phase = g.envelope
+    let count = size
+    for i in 0..size {
+        let gain = if phase >= 1.0 { 2.0 - phase } else { phase }
+        if g.smooth == 0.0 {
+            gain = gain * g.slope
+            if gain >= 1.0 { gain = 1.0 }
+        } else if g.fine {
+            gain += g.smooth * (look(window, gain, 4096.0) - gain)
+        }
+        phase += g.envelope_step
+        if phase >= 2.0 {
+            count = i
+            g.active = false
+            break
+        }
+        out[i] = gain
+    }
+    g.envelope = phase
+    count
+}
+
+/// Adds a grain to the interleaved sound.
+priv fn Grain.play(mut g: Grain, memory: [Vec<i16>], length: i64, window: [f32], mut gains: [f32], mut out: [f32], size: u64) {
+    let skip = std.num.min(g.wait, size)
+    g.wait -= skip
+    let count = g.shape(window, mut gains, size - skip)
+    let phase = g.phase
+    for i in 0..count {
+        let at = g.first + (phase >> 16)
+        if at >= length { at -= length }
+        let t = (phase & 65535).to_f32() / 65536.0
+        let k = at.to_u64()
+        let l = (if g.fine { smooth(memory[0], k, t) } else { straight(memory[0], k, t) }) * gains[i]
+        let r = (if g.fine { smooth(memory[1], k, t) } else { straight(memory[1], k, t) }) * gains[i]
+        let to = (skip + i) * 2
+        out[to] = out[to] + (l * g.left + r * (1.0 - g.right))
+        out[to + 1] = out[to + 1] + (r * g.right + l * (1.0 - g.left))
+        phase += g.step
+    }
+    g.phase = phase
+}
+
+// ---- blur and reverb ----
+
+/// Delay lines that share one ring of memory. `sum` is what the last steps made, and `old` what was read last.
+priv struct Lines {
+    memory: Vec<f32>
+    at: u64
+    sum: f32
+    old: f32
+}
+
+/// The reverb keeps its sound in 16 bits with 4 of them for loud peaks.
+@inline
+priv fn coarse(x: f32) -> f32 { clip16(x * 4096.0).to_f32() / 4096.0 }
+
+@inline
+priv fn Lines.next(mut d: Lines) {
+    d.at = if d.at == 0 { d.memory.len() - 1 } else { d.at - 1 }
+    d.sum = 0.0
+    d.old = 0.0
+}
+
+@inline
+priv fn Lines.read(mut d: Lines, place: u64, gain: f32) {
+    d.old = d.memory[(d.at + place) & (d.memory.len() - 1)]
+    d.sum += d.old * gain
+}
+
+/// Reads between two samples.
+@inline
+priv fn Lines.read_between(mut d: Lines, place: u64, offset: f32, gain: f32) {
+    let i = offset.to_i32()
+    let from = d.at + place + i.to_u64()
+    let mask = d.memory.len() - 1
+    let a = d.memory[from & mask]
+    let b = d.memory[(from + 1) & mask]
+    d.old = a + (b - a) * (offset - i.to_f32())
+    d.sum += d.old * gain
+}
+
+@inline
+priv fn Lines.write(mut d: Lines, place: u64, rough: bool, gain: f32) {
+    let mask = d.memory.len() - 1
+    d.memory[(d.at + place) & mask] = if rough { coarse(d.sum) } else { d.sum }
+    d.sum *= gain
+}
+
+/// Smears the sound in time without changing its colour.
+@inline
+priv fn Lines.smear(mut d: Lines, place: u64, length: u64, rough: bool, gain: f32) {
+    d.read(place + length - 1, gain)
+    let old = d.old
+    d.write(place, rough, 0.0 - gain)
+    d.sum += old
+}
+
+/// A slow wave from 0 to 1. Takes its next step every 32 samples.
+@derive(Copy)
+priv struct Wave { y0: f32, y1: f32, turn: f32 }
+
+priv fn Wave.new(frequency: f32) -> Wave {
+    let f = 0.0 - (frequency - 0.25)
+    let turn = 16.0 * f * (1.0 - 2.0 * f)
+    Wave { y0: 0.5, y1: turn * 0.25, turn }
+}
+
+/// Answers the value for this step.
+priv fn Wave.next(mut w: Wave) -> f32 {
+    let now = w.y0
+    w.y0 = w.turn * w.y0 - w.y1
+    w.y1 = now
+    now + 0.5
+}
+
+priv struct Reverb {
+    lines: Lines
+    slow: Wave
+    slower: Wave
+    low_1: f32
+    low_2: f32
+}
+
+/// Two loops that feed each other, after Griesinger and Dattorro.
+priv fn Reverb.play(mut r: Reverb, mut sound: [f32], amount: f32, time: f32, low: f32) {
+    let k: f32 = 0.7
+    for i in 0..GRAIN_BLOCK {
+        r.lines.next()
+        let turn = r.lines.at & 31 == 0
+        let slow = if turn { r.slow.next() } else { r.slow.y1 + 0.5 }
+        let slower = if turn { r.slower.next() } else { r.slower.y1 + 0.5 }
+        r.lines.read_between(0, 10.0 + 60.0 * slow, 1.0)
+        r.lines.write(100, true, 0.0)
+        r.lines.sum += (sound[i * 2] + sound[i * 2 + 1]) * 0.2
+        r.lines.smear(0, 113, true, k)
+        r.lines.smear(114, 162, true, k)
+        r.lines.smear(277, 241, true, k)
+        r.lines.smear(519, 399, true, k)
+        let smeared = r.lines.sum
+
+        r.lines.read_between(11602, 4680.0 + 100.0 * slower, time)
+        r.low_1 += low * (r.lines.sum - r.low_1)
+        r.lines.sum = r.low_1
+        r.lines.smear(919, 1653, true, 0.0 - k)
+        r.lines.smear(2573, 2038, true, k)
+        r.lines.write(4612, true, 2.0)
+        sound[i * 2] = sound[i * 2] + (r.lines.sum - sound[i * 2]) * amount
+
+        r.lines.sum = smeared
+        r.lines.read(4612 + 3411 - 1, time)
+        r.low_2 += low * (r.lines.sum - r.low_2)
+        r.lines.sum = r.low_2
+        r.lines.smear(8024, 1913, true, k)
+        r.lines.smear(9938, 1663, true, 0.0 - k)
+        r.lines.write(11602, true, 2.0)
+        sound[i * 2 + 1] = sound[i * 2 + 1] + (r.lines.sum - sound[i * 2 + 1]) * amount
+    }
+}
+
+/// Four smears for each side.
+priv fn blur(mut d: Lines, mut sound: [f32], amount: f32) {
+    let places: [u64; 8] = [0, 127, 308, 578, 1023, 1175, 1381, 1627]
+    let lengths: [u64; 8] = [126, 180, 269, 444, 151, 205, 245, 405]
+    for i in 0..GRAIN_BLOCK {
+        d.next()
+        for side in 0..2 {
+            let x = sound[i * 2 + side]
+            d.sum = x
+            for j in side * 4..side * 4 + 4 { d.smear(places[j], lengths[j], false, 0.625) }
+            sound[i * 2 + side] = x + amount * (d.sum - x)
+        }
+    }
+}
+
+// ---- the processor ----
+
+pub struct Grains {
+    pub knobs: GrainKnobs
+    /// How it plays. Change it with `set_mode`.
+    pub mode: u64
+    pub rough: bool
+    /// Left and right.
+    memory: Vec<Vec<i16>>
+    /// The length of the memory without its tail, and where the next sample goes.
+    length: u64
+    head: u64
+    /// Samples in a block: 32, or 16 if the sound is rough.
+    block: u64
+    /// What came in just after the recorder stopped. It starts again with a fade from that.
+    after: Vec<Vec<f32>>
+    fade: u64
+    /// As many as can play at once. When fewer than a quarter play, they get the better interpolation.
+    grains: Vec<Grain>
+    free: Vec<u64>
+    chance: Chance
+    /// How many grains play, as a number that follows slowly, and their common loudness.
+    crowd: f32
+    gain: f32
+    usual_size: f32
+    /// Samples since the last grain.
+    since: f32
+    frozen: f32
+    wet: f32
+    /// What goes round again, interleaved.
+    back: Vec<f32>
+    back_filters: [Filter; 2]
+    low_filters: [Filter; 2]
+    high_filters: [Filter; 2]
+    input: Vec<f32>
+    gains: Vec<f32>
+    sound: Vec<f32>
+    smears: Lines
+    reverb: Reverb
+    stretch: Stretch
+    looper: Loop
+    shifter: Shifter
+    spectral: Spectral
+    down: Half
+    up: Half
+}
+
+priv fn resting() -> Grain { Grain { active: false, fine: false, first: 0, phase: 0, step: 0, wait: 0, smooth: 0.0, slope: 0.0, envelope: 2.0, envelope_step: 0.0, left: 0.0, right: 0.0 } }
+
+priv fn many(rough: bool) -> u64 { if rough { 46 } else { 32 } }
+
+pub fn Grains.new() -> Grains {
+    let still = Filter { a: 0.0, b: 0.0 }
+    Grains {
+        knobs: GrainKnobs { position: 0.0, size: 0.0, pitch: 0.0, density: 0.0, texture: 0.0, spread: 0.0, feedback: 0.0, reverb: 0.0, wet: 0.0, freeze: false, seed: false, gate: false }
+        mode: GRAIN, rough: false
+        memory: [Vec.filled(MEMORY * 2, 0), Vec.filled(MEMORY * 2, 0)], length: MEMORY - TAIL, head: 0, block: GRAIN_BLOCK, after: [Vec.filled(FADE + 1, 0.0), Vec.filled(FADE + 1, 0.0)], fade: 0
+        grains: Vec.filled(many(false), resting()), free: [], chance: Chance { state: 0x21 }, crowd: 0.0, gain: 1.0, usual_size: 1024.0, since: 0.0, frozen: 0.0, wet: 0.0
+        back: Vec.filled(GRAIN_BLOCK * 2, 0.0), back_filters: [still; 2], low_filters: [still; 2], high_filters: [still; 2]
+        input: Vec.filled(GRAIN_BLOCK * 2, 0.0), gains: Vec.filled(GRAIN_BLOCK, 0.0), sound: Vec.filled(GRAIN_BLOCK * 2, 0.0)
+        smears: Lines { memory: Vec.filled(2048, 0.0), at: 0, sum: 0.0, old: 0.0 }
+        reverb: Reverb { lines: Lines { memory: Vec.filled(16384, 0.0), at: 0, sum: 0.0, old: 0.0 }, slow: Wave.new(0.5 / 32000.0 * 32.0), slower: Wave.new(0.3 / 32000.0 * 32.0), low_1: 0.0, low_2: 0.0 }
+        stretch: Stretch.new(), looper: Loop.new(), shifter: Shifter.new(), spectral: Spectral.new(), down: Half.new(), up: Half.new()
+    }
+}
+
+/// Plays in another way. To or from the spectral way, or between fine and rough, all sound in the memory is lost, as on
+/// the original. Let go of FREEZE then, or there will be nothing to hear.
+pub fn Grains.set_mode(mut g: Grains, mode: u64, rough: bool) {
+    if mode == g.mode && rough == g.rough || mode > SPECTRAL { return }
+    let empty = rough != g.rough || mode == SPECTRAL || g.mode == SPECTRAL
+    g.mode = mode
+    g.rough = rough
+    let still = Filter { a: 0.0, b: 0.0 }
+    g.low_filters = [still; 2]
+    g.high_filters = [still; 2]
+    g.shifter = Shifter.new()
+    if !empty { return }
+    for side in 0..2 { for i in 0..MEMORY * 2 { g.memory[side][i] = 0 } }
+    g.length = if rough { MEMORY * 2 - TAIL } else { MEMORY - TAIL }
+    g.head = 0
+    g.block = if rough { GRAIN_BLOCK / 2 } else { GRAIN_BLOCK }
+    g.fade = 0
+    g.grains = Vec.filled(many(rough), resting())
+    g.crowd = 0.0
+    g.gain = 1.0
+    g.usual_size = 1024.0
+    g.stretch = Stretch.new()
+    g.looper = Loop.new()
+    g.spectral = Spectral.new()
+}
+
+priv fn Grains.record(mut g: Grains) {
+    if g.knobs.freeze {
+        for i in 0..g.block {
+            if g.fade < FADE {
+                for side in 0..2 { g.after[side][g.fade] = clip16(g.input[i * 2 + side] * 32767.0).to_f32() }
+                g.fade += 1
+            }
+        }
+        return
+    }
+    // The original's short way, which scales a little less.
+    if !g.rough && g.fade == 0 && g.head >= TAIL && g.head + g.block < g.length {
+        for side in 0..2 { for i in 0..g.block { g.memory[side][g.head + i] = clip16(g.input[i * 2 + side] * 32767.0) } }
+        g.head += g.block
+        return
+    }
+    for i in 0..g.block {
+        let fading = g.fade > 0
+        if fading { g.fade -= 1 }
+        for side in 0..2 {
+            let x = g.input[i * 2 + side]
+            if fading { x += (g.after[side][FADE - g.fade] / 32768.0 - x) * (g.fade.to_f32() * (1.0 / 256.0)) }
+            let sample = clip16(x * 32768.0)
+            if g.rough { sample = telephone(sample) }
+            g.memory[side][g.head] = sample
+            if g.head < TAIL { g.memory[side][g.head + g.length] = sample }
+        }
+        g.head += 1
+        if g.head >= g.length { g.head = 0 }
+    }
+}
+
+/// Starts a grain after `wait` samples of this block.
+priv fn Grains.start(mut g: Grains, c: Curves, which: u64, wait: u64, fine: bool, shape: f32) {
+    let k = g.knobs
+    let size = look(c.sizes, k.size, 256.0)
+    let ratio = c.ratio(k.pitch)
+    let pan = 0.5 + k.spread * (g.chance.part() - 0.5)
+    // A grain that runs faster than the recorder must not reach it.
+    if ratio > 1.0 { size = std.f32.min(size, g.length.to_f32() * 0.25 * c.ratio(0.0 - k.pitch)) }
+    let played = size * ratio
+    let free = g.length.to_f32() - played - size
+    let width = size.to_i64() & -2
+    let length = g.length.to_i64()
+    let start = g.head.to_i64() - g.block.to_i64() + wait.to_i64() - (k.position * free + played).to_i64()
+    g.grains[which] = Grain {
+        active: true, fine, first: (start + length) % length, phase: 0, step: (ratio * 65536.0).to_i64(), wait
+        smooth: if shape >= 0.5 { (shape - 0.5) * 2.0 } else { 0.0 }, slope: if shape >= 0.5 { 0.0 } else { 0.5 / (shape + 0.01) }
+        envelope: 0.0, envelope_step: 2.0 / width.to_f32(), left: if pan < 0.5 { 1.0 } else { 2.0 * (1.0 - pan) }, right: if pan < 0.5 { 2.0 * pan } else { 1.0 }
+    }
+    g.usual_size += 0.1 * (size - g.usual_size)
+}
+
+/// Starts new grains, and adds up all that play.
+priv fn Grains.scatter(mut g: Grains, c: Curves) {
+    let k = g.knobs
+    let overlap: f32 = if k.density >= 0.53 { (k.density - 0.53) * 2.12 } else if k.density <= 0.47 { (0.47 - k.density) * 2.12 } else { 0.0 }
+    let shape: f32 = if k.texture < 0.75 { k.texture * 1.333 } else { 1.0 }
+    let most = g.grains.len()
+    let want = most.to_f32() * (overlap * overlap * overlap)
+    let even = k.density < 0.5
+    let odds: f32 = if even { -1.0 } else { want / g.usual_size }
+    let gap = g.usual_size / want
+    if !even { g.since = -1000.0 }
+    g.free.clear()
+    for i in 0..most { if !g.grains[i].active { g.free.push(i) } }
+    let seed = k.seed
+    for t in 0..g.block {
+        g.since += 1.0
+        let by_chance = g.chance.part() < odds && want > g.crowd
+        if g.free.len() > 0 && (by_chance || g.since >= gap || seed) {
+            let which = g.free.pop() ?? 0
+            g.start(c, which, t, g.free.len() >= most * 3 / 4, shape)
+            g.since = 0.0
+            seed = false
+        }
+    }
+
+    for i in 0..g.sound.len() { g.sound[i] = 0.0 }
+    for i in 0..most {
+        if !g.grains[i].active { continue }
+        let grain = g.grains[i]
+        grain.play(g.memory, g.length.to_i64(), c.window, mut g.gains, mut g.sound, g.block)
+        g.grains[i] = grain
+    }
+
+    let change = (most - g.free.len()).to_f32() - g.crowd
+    g.crowd += (if change > 0.0 { 0.9 } else { 0.2 }) * change
+    let gain = if g.crowd > 2.0 { about_root(g.crowd - 1.0) } else { 1.0 }
+    gain *= 1.0 + (std.f32.clamp(1.0 + 2.0 * shape, 1.0, 2.0) - 1.0) * overlap
+    for t in 0..g.block {
+        g.gain += 0.01 * (gain - g.gain)
+        g.sound[t * 2] = g.sound[t * 2] * g.gain
+        g.sound[t * 2 + 1] = g.sound[t * 2 + 1] * g.gain
+    }
+}
+
+/// Close to 1 / sqrt(x).
+@overflow(wrap)
+priv fn about_root(x: f32) -> f32 {
+    let y = std.f32.from_bits(0x5f3759df - (std.f32.to_bits(x) >> 1))
+    y * (1.5 - (x * 0.5 * y * y))
+}
+
+/// A filter's two memories.
+@derive(Copy)
+priv struct Filter { a: f32, b: f32 }
+
+/// How a filter is set: its pitch, how much it rings, and a common part of both.
+@derive(Copy)
+priv struct Cut { turn: f32, ring: f32, all: f32 }
+
+/// `f` is a pitch as a part of the sample rate.
+priv fn Cut.at(f: f32, q: f32) -> Cut {
+    let pi = std.f64.PI
+    let a = (0.326f32.to_f64() * pi * pi * pi).to_f32()
+    let b = (0.1823f32.to_f64() * pi * pi * pi * pi * pi).to_f32()
+    let turn = f * (pi.to_f32() + f * f * (a + b * (f * f)))
+    let ring = 1.0 / q
+    Cut { turn, ring, all: 1.0 / (1.0 + ring * turn + turn * turn) }
+}
+
+/// Answers what is above and what is below the pitch.
+@inline
+priv fn Filter.pass(mut f: Filter, c: Cut, x: f32) -> (f32, f32) {
+    let high = (x - c.ring * f.a - c.turn * f.a - f.b) * c.all
+    let band = c.turn * high + f.a
+    f.a = c.turn * high + band
+    let low = c.turn * band + f.b
+    f.b = c.turn * band + low
+    (high, low)
+}
+
+/// Takes the low end out of what goes round again, and adds it to the input.
+priv fn Grains.feed_back(mut g: Grains) {
+    let feedback = g.knobs.feedback
+    g.frozen += 0.0005 * ((if g.knobs.freeze { 1.0 } else { 0.0 }) - g.frozen)
+    let cut = Cut.at((20.0 + 100.0 * feedback * feedback) / (if g.rough { 16000.0 } else { 32000.0 }), 1.0)
+    let gain = feedback * (1.0 - g.frozen)
+    for i in 0..GRAIN_BLOCK {
+        for side in 0..2 {
+            let (high, _) = g.back_filters[side].pass(cut, g.back[i * 2 + side])
+            let x = g.input[i * 2 + side]
+            g.input[i * 2 + side] = x + gain * (soft_limit(gain * 1.4 * high + x) - x)
+        }
+    }
+}
+
+/// For the stretch and the delay, TEXTURE takes treble away below the middle, and bass above it.
+priv fn Grains.tilt(mut g: Grains, c: Curves) {
+    let x = g.knobs.texture
+    let low = std.f32.clamp(0.5 * c.ratio((if x < 0.5 { x - 0.5 } else { 0.0 }) * 216.0), 0.0, 0.499)
+    let high = std.f32.clamp(0.25 * c.ratio((if x < 0.5 { -0.5 } else { x - 1.0 }) * 216.0), 0.0, 0.499)
+    let low_cut = Cut.at(low, 1.0 + 3.0 * (1.0 - g.knobs.feedback) * (0.5 - low))
+    let high_cut = Cut.at(high, 1.0)
+    for i in 0..GRAIN_BLOCK * 2 {
+        let (_, mild) = g.low_filters[i % 2].pass(low_cut, g.sound[i])
+        let (clean, _) = g.high_filters[i % 2].pass(high_cut, mild)
+        g.sound[i] = clean
+    }
+}
+
+/// Computes 32 samples of interleaved stereo from as many of `sound_in`, which goes from -1 to 1.
+pub fn Grains.tick(mut g: Grains, c: Curves, sound_in: [f32], mut out: [f32]) {
+    let k = g.knobs
+    let length = g.length.to_i64()
+    if g.mode == STRETCH { g.stretch.search(g.memory, length) }
+    if g.mode == SPECTRAL { g.spectral.think(c, k, mut g.chance) }
+    for i in 0..GRAIN_BLOCK * 2 { g.input[i] = sound_in[i] }
+    g.feed_back()
+    if g.rough { g.down.down(c.half, mut g.input) }
+    if g.mode != SPECTRAL { g.record() }
+    let head = g.head.to_i64()
+    match g.mode {
+        STRETCH => g.stretch.play(c, k, g.memory, length, head, mut g.sound, g.block)
+        DELAYED => g.looper.play(c, k, g.memory, length, head, mut g.sound, g.block)
+        SPECTRAL => g.spectral.play(k, g.input, mut g.sound, g.block)
+        _ => g.scatter(c)
+    }
+    g.knobs.seed = false
+    if g.rough {
+        for i in 0..GRAIN_BLOCK { g.input[i] = g.sound[i] }
+        g.up.up(c.half, g.input, mut g.sound)
+    }
+    if g.mode == GRAIN { blur(mut g.smears, mut g.sound, if k.texture > 0.75 { (k.texture - 0.75) * 4.0 } else { 0.0 }) }
+    if g.mode == STRETCH || g.mode == DELAYED { blur(mut g.smears, mut g.sound, k.density) }
+    if g.mode == DELAYED && (!k.freeze || g.looper.in_time) { g.shifter.play(mut g.sound, c.ratio(k.pitch), k.size) }
+    if g.mode == STRETCH || g.mode == DELAYED { g.tilt(c) }
+    for i in 0..GRAIN_BLOCK * 2 { g.back[i] = g.sound[i] }
+    let amount = std.f32.clamp(k.reverb * 0.95 + k.feedback * (2.0 - k.feedback) * g.frozen, 0.0, 1.0)
+    g.reverb.play(mut g.sound, amount * 0.54, 0.35 + 0.63 * amount, 0.6 + 0.37 * k.feedback)
+    let step = (k.wet - g.wet) / GRAIN_BLOCK.to_f32()
+    for i in 0..GRAIN_BLOCK {
+        g.wet += step
+        let fade_in = look(c.fade_in, g.wet, 16.0)
+        let fade_out = look(c.fade_out, g.wet, 16.0)
+        for side in 0..2 { out[i * 2 + side] = soft_limit((sound_in[i * 2 + side] * fade_out + g.sound[i * 2 + side] * 1.2 * fade_in) * 0.5) }
+    }
+}
+
+/// For the display: how far back each part that plays is, from 0 to 1, or for the spectral way, how loud the pitches are.
+pub fn Grains.ages(g: Grains) -> Vec<f32> {
+    if g.mode == SPECTRAL { return g.spectral.bars() }
+    let length = g.length.to_i64()
+    let places: Vec<i64> = []
+    if g.mode == STRETCH { for p in g.stretch.panes { if !p.done { places.push(p.first + (p.phase >> 16)) } } }
+    if g.mode == DELAYED { places.push(g.head.to_i64() - (if g.knobs.freeze { g.looper.size - g.looper.phase + g.looper.point } else { g.looper.delay }).to_i64()) }
+    if g.mode == GRAIN { for q in g.grains { if q.active { places.push(q.first + (q.phase >> 16)) } } }
+    let out: Vec<f32> = []
+    for p in places { out.push(((g.head.to_i64() - p + length * 2) % length).to_f32() / length.to_f32()) }
+    out
+}

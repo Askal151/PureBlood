@@ -1,0 +1,311 @@
+/// Loads patch files. Ported from `g_canvas.c`, `g_readwrite.c` and `g_text.c`.
+namespace pd
+
+/// Opens a patch and sends its loadbangs. Returns false if the file can't be read.
+pub fn Engine.open_patch(mut e: Engine, name: str, dir: str) -> bool needs { std.sys.Fs } {
+    let none: Vec<Atom> = []
+    let was_on = e.dsp
+    e.dsp = false
+    let loaded = e.load_file("$dir/$name", dir, none)
+    if loaded is .Some(c) {
+        e.open.push(c)
+        e.loadbang(c)
+    } else {
+        e.error("$name: read failed; No such file or directory")
+    }
+    e.set_dsp(was_on || e.dsp)
+    loaded.is_some()
+}
+
+/// Closes a patch, by its canvas in `Engine.open`. The other patches keep playing.
+pub fn Engine.close_patch(mut e: Engine, c: u64) {
+    if !e.open.contains(c) { return }
+    let was_on = e.dsp
+    e.open.retain { x => x != c }
+    let gone: Set<u64> = Set.new()
+    e.empty_canvas(c, mut gone)
+    e.alarms.retain { a => !gone.contains(a.object) }
+    let names = e.receivers.keys_view().to_vec()
+    for name in names {
+        let list = e.receivers.lookup(name) ?? []
+        let before = list.len()
+        list.retain { id => !gone.contains(id) }
+        if list.len() == before { continue }
+        if list.len() == 0 { let _ = e.receivers.remove(name) } else { e.receivers.insert(name, move list) }
+    }
+    e.set_dsp(was_on)
+}
+
+/// Frees the objects of a canvas and of the canvases in it.
+priv fn Engine.empty_canvas(mut e: Engine, c: u64, mut gone: Set<u64>) {
+    let ids = std.mem.take(mut e.canvases[c].objects)
+    e.canvases[c].inlets.clear()
+    e.canvases[c].outlets.clear()
+    for id in ids {
+        if e.objects[id].kind is .Canvas(inner) { e.empty_canvas(inner, mut gone) }
+        e.objects[id] = new_object(.Text, 0, 0, 0, 0)
+        let _ = gone.insert(id)
+        e.vacant.push(id)
+    }
+}
+
+/// Reads a file into a new canvas that isn't in any patch yet.
+priv fn Engine.load_file(mut e: Engine, path: str, dir: str, move args: Vec<Atom>) -> Option<u64> needs { std.sys.Fs } {
+    let read: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    let .Some(bytes) = move read else { return .None }
+    let atoms = parse(mut e.symbols, bytes)
+    let zero = e.next_zero
+    e.next_zero += 1.0
+    let stack: Vec<u64> = []
+    let top: Option<u64> = .None
+    let start: u64 = 0
+    for i in 0..atoms.len() {
+        if atoms[i] is .Semi {
+            let line = split_at_comma(atoms[start..i])
+            start = i + 1
+            let head = e.word(line, 0)
+            if head == "#N" && e.word(line, 1) == "canvas" {
+                let c = e.canvases.len()
+                e.canvases.push(Canvas {
+                    box: NO_OBJECT, objects: [], inlets: [], outlets: [], args: args.clone(), zero
+                    abstraction: stack.len() == 0, dir: dir.clone()
+                    name: if stack.len() == 0 { (std.path.file_name(path) ?? path.clone()) } else { e.word(line, 6) }
+                })
+                stack.push(c)
+                if top is .None { top = .Some(c) }
+            } else if head == "#X" && stack.len() > 0 {
+                let c = stack[stack.len() - 1]
+                if e.word(line, 1) == "restore" && stack.len() > 1 {
+                    stack.truncate(stack.len() - 1)
+                    e.finish_canvas(c)
+                    e.add_canvas_box(stack[stack.len() - 1], c, number_at(line, 2))
+                } else {
+                    e.load_line(c, line)
+                }
+            }
+        }
+    }
+    if top is .Some(c) { e.finish_canvas(c) }
+    top
+}
+
+/// A comma ends a box's text. What follows is the box's width, which only an editor needs.
+priv fn split_at_comma(line: [Atom]) -> Vec<Atom> {
+    for i in 0..line.len() {
+        if line[i] is .Comma { return line[..i].to_vec() }
+    }
+    line.to_vec()
+}
+
+priv fn Engine.word(e: Engine, line: [Atom], i: u64) -> str {
+    if i < line.len() && line[i] is .Symbol(s) { e.symbols.name(s) } else { "" }
+}
+
+priv fn Engine.load_line(mut e: Engine, c: u64, raw: [Atom]) needs { std.sys.Fs } {
+    // A saved `$` has a `\` before it. Pd fills in the others while it reads the file.
+    let line: Vec<Atom> = []
+    let zero = e.canvases[c].zero
+    for atom in raw { line.push(e.expand(atom, [], zero)) }
+    let column = number_at(line, 2)
+    let from = std.num.min(line.len(), 4)
+    match e.word(line, 1) {
+        "obj" => {
+            let text = restore(mut e.symbols, line[from..])
+            let args = e.creation_args(c, text)
+            let id = e.create(c, column, args)
+            if id is .None {
+                let shown = atoms_text(e.symbols, text)
+                if text.len() > 0 {
+                    e.log.push("verbose(0): $shown\n")
+                    e.error("... couldn't create")
+                    e.missing.push(e.word(args, 0))
+                }
+                // `n[0]` tells a box that failed from a comment.
+                let o = new_object(.Text, 0, 0, 0, 0)
+                o.n[0] = 1
+                let class = e.symbols.intern("text")
+                let _ = e.add(c, column, class, move o)
+            }
+        }
+        "msg" => {
+            let o = new_object(.Message, 1, 0, 1, 0)
+            o.atoms = restore(mut e.symbols, line[from..])
+            let name = e.symbols.intern("message")
+            let _ = e.add(c, column, name, move o)
+        }
+        "floatatom" => e.add_number_box(c, line, .NumberBox)
+        "symbolatom" => e.add_number_box(c, line, .SymbolBox)
+        "connect" => e.connect(c, line)
+        "text" | "array" | "listbox" | "scalar" => {
+            let class = e.symbols.intern("text")
+            let _ = e.add(c, column, class, new_object(.Text, 0, 0, 0, 0))
+        }
+        _ => ()
+    }
+}
+
+/// Fills in the patch's `$` arguments. In a box, a missing one is 0.
+priv fn Engine.creation_args(mut e: Engine, c: u64, text: [Atom]) -> Vec<Atom> {
+    let given = e.canvases[c].args.clone()
+    let zero = e.canvases[c].zero
+    let out: Vec<Atom> = []
+    for atom in text {
+        out.push(match atom {
+            .Dollar(n) => if n == 0 { Atom.Float(zero) } else if n <= given.len() { given[n - 1] } else { Atom.Float(0.0) }
+            .DollarSymbol(s) => Atom.Symbol(expand_symbol(mut e.symbols, s, given, zero, true) ?? s)
+            .Semi => Atom.Symbol(S_SEMI)
+            .Comma => Atom.Symbol(S_COMMA)
+            _ => atom
+        })
+    }
+    out
+}
+
+priv fn Engine.add_number_box(mut e: Engine, c: u64, line: [Atom], kind: Kind) {
+    let o = new_object(kind, 1, 0, 1, 0)
+    // x y width low high label-side label receive send
+    let given = restore(mut e.symbols, line[std.num.min(line.len(), 9)..])
+    let names = e.creation_args(c, given)
+    o.symbol = e.real_name(names, 1)
+    let name = e.symbols.intern("gatom")
+    let id = e.add(c, number_at(line, 2), name, move o)
+    let from = e.real_name(names, 0)
+    if from != S_EMPTY { e.bind(from, id) }
+}
+
+/// Patch files write `-` or `empty` for no name.
+priv fn Engine.real_name(e: Engine, names: [Atom], i: u64) -> u64 {
+    let name = e.word(names, i)
+    if name != "-" && name != "empty" && names.len() > i && names[i] is .Symbol(s) { s } else { S_EMPTY }
+}
+
+pub fn Engine.add(mut e: Engine, c: u64, column: f32, name: u64, move o: Object) -> u64 {
+    o.canvas = c
+    o.column = column
+    o.name = name
+    let id = e.vacant.pop() catch { NotFound {} => e.objects.len() }
+    if id < e.objects.len() { e.objects[id] = move o } else { e.objects.push(move o) }
+    e.canvases[c].objects.push(id)
+    id
+}
+
+/// Puts a subpatch's inlets and outlets in order from left to right.
+priv fn Engine.finish_canvas(mut e: Engine, c: u64) {
+    let inlets: Vec<u64> = []
+    let outlets: Vec<u64> = []
+    for id in e.canvases[c].objects {
+        let list_in = e.objects[id].kind is .Inlet | .InletSignal
+        let list_out = e.objects[id].kind is .Outlet | .OutletSignal
+        if list_in { insert_by_column(e.objects, mut inlets, id) }
+        if list_out { insert_by_column(e.objects, mut outlets, id) }
+    }
+    e.canvases[c].inlets = move inlets
+    e.canvases[c].outlets = move outlets
+}
+
+/// Pd puts a later box before an earlier one in the same column.
+priv fn insert_by_column(objects: Vec<Object>, mut list: Vec<u64>, id: u64) {
+    let i: u64 = 0
+    while i < list.len() && objects[list[i]].column < objects[id].column { i += 1 }
+    list.insert(i, id) ?? ()
+}
+
+priv fn Engine.add_canvas_box(mut e: Engine, parent: u64, c: u64, column: f32) {
+    let signal_in: u64 = 0
+    let signal_out: u64 = 0
+    let inlets = e.canvases[c].inlets.len()
+    let outlets = e.canvases[c].outlets.len()
+    for i in 0..inlets {
+        if e.objects[e.canvases[c].inlets[i]].kind is .InletSignal { signal_in |= 1 << i }
+    }
+    for i in 0..outlets {
+        if e.objects[e.canvases[c].outlets[i]].kind is .OutletSignal { signal_out |= 1 << i }
+    }
+    let name = e.symbols.intern("canvas")
+    let id = e.add(parent, column, name, new_object(.Canvas(c), inlets, signal_in, outlets, signal_out))
+    e.canvases[c].box = id
+}
+
+/// Looks for `name.pd` next to the patch that uses it.
+pub fn Engine.create_abstraction(mut e: Engine, c: u64, column: f32, name: str, move args: Vec<Atom>) -> Option<u64> needs { std.sys.Fs } {
+    let dir = e.canvases[c].dir.clone()
+    let symbol = e.symbols.intern(name)
+    if e.loading.contains(symbol) {
+        e.error("$name: can't load abstraction within itself\n")
+        return .None
+    }
+    e.loading.push(symbol)
+    let loaded = e.load_file("$dir/$name.pd", dir, move args)
+    let _ = e.loading.pop() ?? symbol
+    let inner = loaded?
+    e.add_canvas_box(c, inner, column)
+    .Some(e.canvases[inner].box)
+}
+
+pub fn Engine.create_subpatch(mut e: Engine, c: u64, column: f32) -> u64 {
+    let inner = e.canvases.len()
+    let zero = e.canvases[c].zero
+    let args = e.canvases[c].args.clone()
+    let dir = e.canvases[c].dir.clone()
+    e.canvases.push(Canvas {
+        box: NO_OBJECT, objects: [], inlets: [], outlets: [], args: move args, zero, name: "", abstraction: false
+        dir: move dir
+    })
+    e.add_canvas_box(c, inner, column)
+    e.canvases[inner].box
+}
+
+priv fn Engine.connect(mut e: Engine, c: u64, line: [Atom]) {
+    let from = number_at(line, 2).to_u64()
+    let outlet = number_at(line, 3).to_u64()
+    let to = number_at(line, 4).to_u64()
+    let inlet = number_at(line, 5).to_u64()
+    let count = e.canvases[c].objects.len()
+    let source = if from < count { e.canvases[c].objects[from] } else { NO_OBJECT }
+    let sink = if to < count { e.canvases[c].objects[to] } else { NO_OBJECT }
+    if source == NO_OBJECT || sink == NO_OBJECT {
+        e.log.push("verbose(3): cannot connect ${if source == NO_OBJECT { "" } else { "to " }}non-existing object\n")
+    } else {
+        // A box that failed takes any connection, and nothing happens.
+        if e.objects[source].n[0] == 1 && e.objects[source].kind is .Text { return }
+        if e.objects[sink].n[0] == 1 && e.objects[sink].kind is .Text { return }
+        if outlet < e.objects[source].wires.len() && inlet < e.objects[sink].inlets {
+            let wire = Wire { to: sink, inlet }
+            if !e.objects[source].wires[outlet].contains(wire) {
+                e.objects[source].wires[outlet].push(wire)
+                return
+            }
+            e.log.push("verbose(3): io pair already connected\n")
+        }
+    }
+    let patch = e.canvases[c].name.clone()
+    let class_a = if source == NO_OBJECT { "???" } else { e.symbols.name(e.objects[source].name) }
+    let class_b = if sink == NO_OBJECT { "???" } else { e.symbols.name(e.objects[sink].name) }
+    e.log.push("$patch $from $outlet $to $inlet ($class_a->$class_b) connection failed\n")
+}
+
+/// Abstractions first, then subpatches, then the canvas itself.
+priv fn Engine.loadbang(mut e: Engine, c: u64) {
+    e.loadbang_abstractions(c)
+    e.loadbang_subpatches(c)
+}
+
+priv fn Engine.loadbang_abstractions(mut e: Engine, c: u64) {
+    for id in e.canvases[c].objects.clone() {
+        if e.objects[id].kind is .Canvas(inner) {
+            if e.canvases[inner].abstraction { e.loadbang(inner) } else { e.loadbang_abstractions(inner) }
+        }
+    }
+}
+
+priv fn Engine.loadbang_subpatches(mut e: Engine, c: u64) {
+    let objects = e.canvases[c].objects.clone()
+    for id in objects {
+        if e.objects[id].kind is .Canvas(inner) {
+            if !e.canvases[inner].abstraction { e.loadbang_subpatches(inner) }
+        }
+    }
+    for id in objects {
+        if e.objects[id].kind is .LoadBang { e.output_bang(id, 0) }
+    }
+}

@@ -1,0 +1,48 @@
+/// What a host program calls, besides `Engine.new`, `Engine.open_patch`, `Engine.set_dsp` and `Engine.tick`.
+namespace pd
+
+/// Opens a patch from its text. It can't use abstractions, because it has no folder.
+pub fn Engine.open_text(mut e: Engine, text: [u8]) -> bool {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/patch.pd", text.to_vec()) ?? ()
+        e.open_patch("patch.pd", "")
+    }
+}
+
+/// Sends a number to a named receiver. Answers false if there is none.
+pub fn Engine.send_number(mut e: Engine, name: [u8], value: f32) -> bool {
+    let to = e.symbols.intern(std.text.from_utf8_lossy(name.to_vec()))
+    let args: [Atom; 1] = [.Float(value)]
+    e.send(to, S_FLOAT, args)
+}
+
+/// Moves the oldest printed text into `out` and returns its size in bytes. 0 means there is no more.
+pub fn Engine.take_log(mut e: Engine, mut out: [u8]) -> u64 {
+    let text: [u8] = e.log
+    let count = std.num.min(text.len(), out.len())
+    for i in 0..count { out[i] = text[i] }
+    let rest = std.text.from_utf8_lossy(text[count..].to_vec())
+    e.log = rest
+    count
+}
+
+/// Writes sound into the memory of a `delwrite~`, as if it had been recorded before. The first sample goes `age` samples
+/// behind the newest one, and the others follow it. Answers false if there is no such line, or if it is too short.
+pub fn Engine.fill_delay(mut e: Engine, name: [u8], age: u64, samples: [f32]) -> bool {
+    let symbol = e.symbols.intern(std.text.from_utf8_lossy(name.to_vec()))
+    let .Some(line) = e.find_named(symbol, .DelayWrite) else { return false }
+    let length = e.objects[line].n[1]
+    let end = e.objects[line].memory.len()
+    if age.to_i64() >= length || samples.len() > age || end == 0 { return false }
+    let first = e.objects[line].n[0] - age.to_i64()
+    if first < EXTRA_SAMPLES { first += length }
+    let at = first.to_u64()
+    for x in samples {
+        e.objects[line].memory[at] = x
+        // The first places repeat the last ones, for the interpolation.
+        if at + 4 >= end { e.objects[line].memory[at + 4 - end] = x }
+        at += 1
+        if at == end { at = 4 }
+    }
+    true
+}

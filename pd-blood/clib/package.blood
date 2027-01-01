@@ -1,0 +1,7 @@
+/// The engine as a C library: `pdb_*` functions around `pd.Engine`. It is a package of its own because only a program or library root may open real files.
+Package {
+    name: "pd_c"
+    deps: [Dep { name: "pd", source: .Path { path: ".." }, caps: [.Fs] }]
+    caps: [.Fs]
+    ffi: Ffi { symbols: ["pdb_*"] }
+}

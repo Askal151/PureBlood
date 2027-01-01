@@ -1,0 +1,319 @@
+/// The sound of a looper pedal: it records a phrase, plays it round and round, and puts new layers on top. Pure Data only
+/// brings the sound here and back.
+///
+/// A player who adds a layer plays along with what is heard. That sound arrives here one block after it was heard, so
+/// everything that is written goes to where the loop was one block ago.
+namespace manticore
+
+pub const EMPTY: u64 = 0
+pub const RECORDING: u64 = 1
+pub const PLAYING: u64 = 2
+pub const LAYERING: u64 = 3
+pub const STOPPED: u64 = 4
+
+/// Samples in a piece of the memory. It grows by one piece at a time, because asking for all at once would take too long.
+priv const PIECE: u64 = 32768
+/// The longest loop, 178 seconds at 44100 Hz.
+priv const PIECES: u64 = 240
+/// How late sound comes in.
+priv const LATE: u64 = 64
+priv const SHORTEST_LOOP: u64 = 2048
+/// The sound right after the end is mixed into the start for so many samples, so that the loop has no seam.
+priv const BLEND: u64 = 441
+/// How much louder or quieter everything may get in one sample.
+priv const RAMP: f32 = 0.0045
+priv const LOOP_REPORT: u64 = 10
+
+priv struct Piece {
+    now: Vec<f32>
+    /// What was there before the layer `layer`, for UNDO.
+    before: Vec<f32>
+    layer: Vec<u32>
+}
+
+/// What to do with the sound of one moment, as soon as it arrives.
+@derive(Copy)
+priv enum Deed {
+    Nothing
+    First(u64)
+    Blend(u64)
+    Over { at: f64, step: f64, gain: f32, keep: f32 }
+}
+
+pub struct Looper {
+    pub serial: u64
+    /// Which of the chips' places it uses, for its output and input of Pure Data.
+    pub place: u64
+    pub state: u64
+    /// Samples in the loop, or so far.
+    pub length: u64
+    priv pieces: Vec<Piece>
+    /// The present layer, the one of the first recording, and for each layer whether it was undone. Numbers of layers are never used again.
+    priv layer: u64
+    priv base: u64
+    priv undone: Vec<bool>
+    priv phase: f64
+    priv step: f64
+    priv speed: f64
+    priv back: bool
+    priv keep: f32
+    /// How loud the loop plays, and how much of the input goes into it.
+    priv gain: f32
+    priv over: f32
+    priv blend: u64
+    /// A loop that was ended too early goes on until it is long enough. Then it has this state.
+    priv ending: u64
+    /// Samples until UNDO happens, while the loop is turned down.
+    priv flip: u64
+    priv deeds: Vec<Deed>
+    priv at: u64
+    priv last: [f32; 2]
+    priv rate: u64
+    /// How long STOP has been held down. After a second it clears the loop.
+    priv held: bool
+    priv held_for: u64
+    priv blocks: u64
+    priv said: str
+}
+
+pub fn Looper.new(rate: u64) -> Looper {
+    Looper {
+        serial: 0, place: 0, state: EMPTY, length: 0, pieces: [], layer: 0, base: 0, undone: [false], phase: 0.0, step: 1.0, speed: 1.0, back: false, keep: 1.0
+        gain: 0.0, over: 0.0, blend: 0, ending: EMPTY, flip: 0, deeds: Vec.filled(LATE + 1, .Nothing), at: 0, last: [0.0; 2], rate, held: false, held_for: 0, blocks: 0, said: ""
+    }
+}
+
+/// Forgets the loop, but keeps the memory for the next one.
+pub fn Looper.clear(mut l: Looper) {
+    l.state = EMPTY
+    l.length = 0
+    l.gain = 0.0
+    l.over = 0.0
+    l.blend = 0
+    l.ending = EMPTY
+    l.flip = 0
+    l.held = false
+    for i in 0..LATE + 1 { l.deeds[i] = .Nothing }
+}
+
+/// Ready for another box.
+pub fn Looper.reuse(mut l: Looper, serial: u64, place: u64) {
+    l.clear()
+    l.serial = serial
+    l.place = place
+    l.speed = 1.0
+    l.back = false
+    l.keep = 1.0
+    l.last = [0.0; 2]
+    l.blocks = 0
+    l.said = ""
+}
+
+/// How many layers are heard.
+pub fn Looper.layers(l: Looper) -> u64 {
+    if l.length == 0 { return 0 }
+    let count: u64 = 0
+    for i in l.base..l.layer + 1 { if !l.undone[i] { count += 1 } }
+    count
+}
+
+priv fn Looper.new_layer(mut l: Looper) {
+    l.layer += 1
+    l.undone.push(false)
+}
+
+/// The left pedal: record, then play, then add a layer, then play.
+priv fn Looper.stomp(mut l: Looper) {
+    match l.state {
+        EMPTY => {
+            l.new_layer()
+            l.base = l.layer
+            l.length = 0
+            l.state = RECORDING
+        }
+        RECORDING => { l.ending = PLAYING }
+        PLAYING => {
+            if l.flip > 0 { l.turn_back() }
+            l.new_layer()
+            l.state = LAYERING
+        }
+        LAYERING => { l.state = PLAYING }
+        _ => {
+            l.phase = if l.back { (l.length - 1).to_f64() } else { 0.0 }
+            l.step = if l.back { 0.0 - l.speed } else { l.speed }
+            l.state = PLAYING
+        }
+    }
+}
+
+/// Takes the last layer away, or brings it back.
+priv fn Looper.turn_back(mut l: Looper) {
+    l.undone[l.layer] = !l.undone[l.layer]
+    l.flip = 0
+}
+
+/// A knob or a pedal, by its letter. Answers false if there is none of that name.
+pub fn Looper.set(mut l: Looper, which: u8, value: f32) -> bool {
+    match which {
+        'r' => l.stomp()
+        'x' => {
+            l.held = value != 0.0
+            l.held_for = 0
+            if l.held && l.state == RECORDING { l.ending = STOPPED } else if l.held && l.state != EMPTY { l.state = STOPPED }
+        }
+        'u' => {
+            if l.layer > l.base && l.state != EMPTY && l.state != RECORDING && l.flip == 0 {
+                if l.state == LAYERING { l.state = PLAYING }
+                // Long enough for the last sound of the layer to arrive.
+                l.flip = 300
+            }
+        }
+        'b' => { l.back = value != 0.0 }
+        's' => { l.speed = std.f64.clamp(value.to_f64(), 0.1, 2.0) }
+        'k' => { l.keep = std.f32.clamp(value, 0.0, 1.0) }
+        _ => return false
+    }
+    true
+}
+
+/// One sample of the loop as it is heard, without the layers that were undone.
+@inline
+priv fn Looper.heard(l: Looper, i: u64, side: u64) -> f32 {
+    let p: view Piece = l.pieces[i / PIECE]
+    let k = i % PIECE
+    if l.undone[p.layer[k].to_u64()] { p.before[k * 2 + side] } else { p.now[k * 2 + side] }
+}
+
+/// The loop at any place, also between two samples.
+priv fn Looper.read(l: Looper, side: u64) -> f32 {
+    let first = l.phase.to_u64()
+    let t = (l.phase - first.to_f64()).to_f32()
+    let x0 = l.heard(first, side)
+    if t == 0.0 { return x0 }
+    let xm1 = l.heard((first + l.length - 1) % l.length, side)
+    let x1 = l.heard((first + 1) % l.length, side)
+    let x2 = l.heard((first + 2) % l.length, side)
+    let c = (x1 - xm1) * 0.5
+    let v = x0 - x1
+    let w = c + v
+    let a = w + v + (x2 - x0) * 0.5
+    (((a * t) - (w + a)) * t + c) * t + x0
+}
+
+/// Moves the loop on by one sample. Answers what to do with the sound of this moment.
+priv fn Looper.turn(mut l: Looper) -> Deed {
+    if l.state == RECORDING {
+        let i = l.length
+        if i % PIECE == 0 && i / PIECE == l.pieces.len() { l.pieces.push(Piece { now: Vec.filled(PIECE * 2, 0.0), before: Vec.filled(PIECE * 2, 0.0), layer: Vec.filled(PIECE, 0) }) }
+        l.length += 1
+        if l.length == PIECE * PIECES && l.ending == EMPTY { l.ending = PLAYING }
+        if l.ending != EMPTY && l.length >= SHORTEST_LOOP {
+            l.state = l.ending
+            l.ending = EMPTY
+            l.blend = BLEND
+            l.phase = 0.0
+            l.step = 1.0
+        }
+        return .First(i)
+    }
+    if l.state == EMPTY { return .Nothing }
+    let plays = l.state != STOPPED
+    l.gain = std.f32.clamp(l.gain + (if plays && l.flip == 0 { RAMP } else { 0.0 - RAMP }), 0.0, 1.0)
+    l.over = std.f32.clamp(l.over + (if l.state == LAYERING { RAMP } else { 0.0 - RAMP }), 0.0, 1.0)
+    if l.flip > 0 {
+        l.flip -= 1
+        if l.flip == 0 { l.turn_back() }
+    }
+    let want = if l.back { 0.0 - l.speed } else { l.speed }
+    l.step = if std.f64.abs(want - l.step) < 0.0005 { want } else { l.step + (want - l.step) * 0.0008 }
+    let at = l.phase
+    if plays || l.gain > 0.0 {
+        let size = l.length.to_f64()
+        l.phase += l.step
+        if l.phase >= size { l.phase -= size }
+        if l.phase < 0.0 { l.phase += size }
+        // A tiny step back from 0 can be rounded to the very end.
+        if l.phase >= size { l.phase = 0.0 }
+    }
+    if l.blend > 0 {
+        l.blend -= 1
+        return .Blend(BLEND - 1 - l.blend)
+    }
+    if l.over > 0.0 { .Over { at, step: l.step, gain: l.over, keep: l.keep } } else { .Nothing }
+}
+
+/// Puts sound on top of what is at one place.
+priv fn Looper.add(mut l: Looper, i: u64, x: [f32; 2], gain: f32, keep: f32) {
+    let old: [f32; 2] = [l.heard(i, 0), l.heard(i, 1)]
+    let k = i % PIECE
+    let fresh = l.pieces[i / PIECE].layer[k].to_u64() != l.layer
+    for side in 0..2 {
+        if fresh { l.pieces[i / PIECE].before[k * 2 + side] = old[side] }
+        l.pieces[i / PIECE].now[k * 2 + side] = std.f32.clamp(old[side] * (1.0 - (1.0 - keep) * gain) + x[side] * gain, -4.0, 4.0)
+    }
+    if fresh { l.pieces[i / PIECE].layer[k] = l.layer.to_u32() }
+}
+
+/// Does what was decided a block ago. `x` is the sound of that moment, and `next` the one after it.
+priv fn Looper.write(mut l: Looper, deed: Deed, x: [f32; 2], next: [f32; 2]) {
+    match deed {
+        .Nothing => {}
+        .First(i) => {
+            for side in 0..2 { l.pieces[i / PIECE].now[i % PIECE * 2 + side] = x[side] }
+            l.pieces[i / PIECE].layer[i % PIECE] = l.base.to_u32()
+        }
+        .Blend(i) => {
+            let part = i.to_f32() / BLEND.to_f32()
+            for side in 0..2 {
+                let old = l.pieces[i / PIECE].now[i % PIECE * 2 + side]
+                l.pieces[i / PIECE].now[i % PIECE * 2 + side] = old * part + x[side] * (1.0 - part)
+            }
+        }
+        .Over { at, step, gain, keep } => {
+            // At another speed, one moment passes no sample of the loop, or two.
+            let size = l.length.to_i64()
+            let ahead = step > 0.0
+            let i = if ahead { std.f64.ceil(at) } else { std.f64.floor(at) }
+            while (if ahead { i < at + step } else { i > at + step }) {
+                let t = ((i - at) / step).to_f32()
+                let sound: [f32; 2] = [x[0] + (next[0] - x[0]) * t, x[1] + (next[1] - x[1]) * t]
+                l.add(((i.to_i64() + size) % size).to_u64(), sound, gain, keep)
+                i += if ahead { 1.0 } else { -1.0 }
+            }
+        }
+    }
+}
+
+/// Computes a block in place. The two signals of a cable are interleaved in `sound`.
+pub fn Looper.play(mut l: Looper, mut sound: [f32]) {
+    for t in 0..sound.len() / 2 {
+        if l.held {
+            l.held_for += 1
+            if l.held_for == l.rate { l.clear() }
+        }
+        let x: [f32; 2] = [0.0, 0.0]
+        // Neither numbers that are no numbers nor infinite ones may go round in the loop.
+        for side in 0..2 { if sound[t * 2 + side] >= -4.0 && sound[t * 2 + side] <= 4.0 { x[side] = sound[t * 2 + side] } }
+        let out: [f32; 2] = [0.0, 0.0]
+        if l.state != RECORDING && l.gain > 0.0 { for side in 0..2 { out[side] = l.read(side) * l.gain } }
+        let deed = l.deeds[l.at]
+        l.deeds[l.at] = l.turn()
+        l.at = (l.at + 1) % (LATE + 1)
+        let last = l.last
+        l.write(deed, last, x)
+        l.last = x
+        for side in 0..2 { sound[t * 2 + side] = out[side] }
+    }
+    l.blocks += 1
+}
+
+/// A line for the display, if something changed: the state, the place in the loop in 64ths, whether the last layer is
+/// undone, how many layers there are, and how many tenths of a second.
+pub fn Looper.report(mut l: Looper) -> Option<str> {
+    if l.blocks % LOOP_REPORT != 0 { return .None }
+    let place = if l.length == 0 || l.state == RECORDING { 0 } else { (l.phase * 64.0 / l.length.to_f64()).to_u64() }
+    let text = "l-${l.serial}: ${l.state} $place ${if l.undone[l.layer] && l.length > 0 { 1u64 } else { 0u64 }} ${l.layers()} ${l.length * 10 / l.rate}\n"
+    if text == l.said { return .None }
+    l.said = text.clone()
+    .Some(text)
+}

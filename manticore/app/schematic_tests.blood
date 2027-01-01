@@ -1,0 +1,95 @@
+namespace manticore
+
+test "every schematic fits, and nothing lies on something else" {
+    for kind in 0..KINDS {
+        let s = Sheet.new(kind, .None)
+        let count = s.patch.stages.len()
+        assert count >= 4
+        for i in 0..count {
+            let c = s.corner(i)
+            assert c.x >= 0 && c.x + 88 <= DESK_W && c.y >= 28 && c.y + 36 < 176
+            // The name leaves room for the number of copies.
+            assert s.patch.stages[i].title.len() <= 20
+            for k in 0..i { assert s.corner(k) != c }
+        }
+        for w in s.ways {
+            // Look at every pixel of the way, except where it touches its own ends.
+            for i in 1..w.places.len() {
+                let a = w.places[i - 1]
+                let b = w.places[i]
+                assert a.x == b.x || a.y == b.y
+                for x in std.num.min(a.x, b.x)..std.num.max(a.x, b.x) + 1 {
+                    for y in std.num.min(a.y, b.y)..std.num.max(a.y, b.y) + 1 {
+                        assert x >= 0 && x < DESK_W && y > 18
+                        if s.step_at(x, y) is .Some(hit) { assert hit == w.from || hit == w.to }
+                    }
+                }
+            }
+        }
+        for i in 0..count {
+            s.choose(i)
+            assert !s.items.is_empty()
+            for k in 0..s.items.len() {
+                let q: view Item = s.items[k]
+                assert q.x >= 4 && q.x + q.w <= DESK_W - 4 && q.y >= 212 && q.y + 11 < DESK_H - BAR
+                assert !explain(q).is_empty()
+                for m in 0..k {
+                    let o: view Item = s.items[m]
+                    assert q.y + 11 <= o.y || o.y + 11 <= q.y || q.x + q.w <= o.x || o.x + o.w <= q.x
+                }
+            }
+        }
+    }
+}
+
+test "every knob is in the schematic, and every step is connected" {
+    for kind in 0..KINDS {
+        let s = Sheet.new(kind, .None)
+        for which in 0..s.sample.knobs.len() {
+            // One mixer channel stands for all four.
+            if kind == MIXER && which >= 2 && which < 8 { continue }
+            // And the second oscillator for all six.
+            if kind == DRONE && which < 6 && which != 1 { continue }
+            let found = false
+            for k in s.knobs { if k.contains(which) { found = true } }
+            assert found
+        }
+        for i in 0..s.patch.stages.len() {
+            let found = false
+            for w in s.ways { if w.from == i || w.to == i { found = true } }
+            assert found
+        }
+    }
+}
+
+test "I opens the schematic of the box under the mouse, and Esc only closes it" {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.draw(DESK_W, DESK_H)
+    a.mouse_move((a.nodes[6].x + 31).to_f64(), (a.nodes[6].y + 90).to_f64(), false)
+    assert a.key('I', true)
+    assert a.sheet is .Some(_)
+    let s = std.mem.take(mut a.sheet) ?? Sheet.new(AMP, .None)
+    assert s.sample.kind == ECHO
+    let c = s.corner(3)
+    a.sheet = .Some(s)
+    assert a.draw(DESK_W, DESK_H)
+    a.mouse_down((c.x + 5).to_f64(), (c.y + 5).to_f64(), false)
+    a.mouse_up()
+    if a.sheet is .Some(open) { assert open.chosen == 3 }
+    // The boxes below don't feel the mouse, and Delete keeps them.
+    let boxes = a.order.len()
+    assert a.key(8, true) && a.order.len() == boxes
+    assert a.key('A', true) && a.key('A', false)
+    assert a.key(27, true)
+    assert a.sheet is .None && a.started
+    // Tools have one too.
+    a.mouse_move((slot_x(DESK_W, NEO) + 10).to_f64(), (DESK_H - BAR - 20).to_f64(), false)
+    a.toggle_sheet()
+    assert a.sheet is .Some(_)
+    assert a.draw(DESK_W, DESK_H)
+    a.mouse_down((DESK_W - 30).to_f64(), 10.0, false)
+    assert a.sheet is .None
+}

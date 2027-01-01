@@ -1,0 +1,41 @@
+namespace pd
+
+/// Opens one patch from memory and runs it for some blocks.
+priv fn run_patch(text: str, blocks: u64) -> Engine {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/main.pd", text) ?? ()
+        std.sys.write_text("/twice.pd", "#N canvas 0 0 9 9 12;\n#X obj 1 1 inlet;\n#X obj 1 2 * \\$1;\n#X obj 1 3 outlet;\n#X connect 0 0 1 0;\n#X connect 1 0 2 0;\n") ?? ()
+        let e = Engine.new(1, 1, 44100.0)
+        let opened = e.open_patch("main.pd", "")
+        assert opened
+        e.set_dsp(true)
+        let silence: Vec<f32> = Vec.filled(BLOCK, 0.0)
+        let out: Vec<f32> = Vec.filled(BLOCK, 0.0)
+        for i in 0..blocks { e.tick(silence, mut out) }
+        e
+    }
+}
+
+test "a loadbang runs through an abstraction" {
+    let e = run_patch("#N canvas 0 0 9 9 12;\n#X obj 1 1 loadbang;\n#X msg 1 2 21;\n#X obj 1 3 twice 2;\n#X obj 1 4 print;\n#X connect 0 0 1 0;\n#X connect 1 0 2 0;\n#X connect 2 0 3 0;\n", 0)
+    assert e.log == "print: 42\n"
+}
+
+test "a metro keeps time" {
+    // 100 blocks are 145 ms.
+    let e = run_patch("#N canvas 0 0 9 9 12;\n#X obj 1 1 loadbang;\n#X obj 1 2 metro 50;\n#X obj 1 3 print;\n#X connect 0 0 1 0;\n#X connect 1 0 2 0;\n", 100)
+    assert e.log == "print: bang\nprint: bang\nprint: bang\n"
+}
+
+test "a missing object is reported and the rest still works" {
+    let e = run_patch("#N canvas 0 0 9 9 12;\n#X obj 1 1 nothing 5;\n#X obj 1 2 sig~ 0.5;\n#X obj 1 3 dac~ 1;\n#X connect 0 0 1 0;\n#X connect 1 0 2 0;\n", 1)
+    assert e.log == "verbose(0): nothing 5\nerror: ... couldn't create\n"
+    assert e.missing.len() == 1
+    assert e.sound_out[0] == 0.5
+}
+
+test "an endless message loop stops with an error" {
+    let e = run_patch("#N canvas 0 0 9 9 12;\n#X obj 1 1 loadbang;\n#X obj 1 2 f;\n#X obj 1 3 + 1;\n#X connect 0 0 1 0;\n#X connect 1 0 2 0;\n#X connect 2 0 1 0;\n", 0)
+    assert e.log == "error: stack overflow\n"
+    assert !e.overflow
+}
