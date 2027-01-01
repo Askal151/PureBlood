@@ -1,0 +1,744 @@
+/// The library: folders full of sounds to choose from for the soundbank, in groups, with what is known about each instrument and who
+/// recorded it. The host reads the folders and hands over one text about all of them. Every folder begins with a line `pack FOLDER`,
+/// and then come the lines of its `library.txt`, or lines that the host made from the names of the files:
+///
+///     name SonicLab                    what to call the folder
+///     about TEXT                       what it is
+///     credit TEXT                      who made it; this is always in sight
+///     more TEXT                        a further paragraph, in small
+///     group ID|NAME|PLACE              a group of instruments; `text` and `more` after it are about the group
+///     part PATH|NAME                   an instrument with the folder of its files; `text` and `more` after it are about it
+///     picture PATH                     a photo of the instrument or group, from the folder of the library; it is shown as pixel art
+///     sound FILE                       one of its sounds
+namespace manticore
+
+priv const TOPICS: u64 = 4000
+priv const ALL_SOUNDS: u64 = 40000
+/// How many photos are kept.
+priv const PHOTOS: u64 = 200
+
+/// Something in the list at the left: a folder, a group or an instrument.
+pub struct Topic {
+    /// 0 is a folder, 1 a group and 2 an instrument.
+    pub level: u64
+    /// Which folder and which group it is in. Without a group, that is the folder again.
+    priv pack: u64
+    priv group: u64
+    priv path: str
+    pub title: str
+    pub place: str
+    pub text: Vec<str>
+    pub more: Vec<str>
+    pub credit: str
+    /// Where its photo is, or nothing.
+    pub photo: str
+    pub sounds: Vec<str>
+}
+
+@derive(Copy, Eq)
+pub enum LibraryTool { Put, Cut, Folder, Close }
+
+@derive(Copy, Eq)
+pub enum LibraryHit { Nothing, Topic(u64), Sound(u64), Slot(u64), Do(LibraryTool) }
+
+/// A photo as pixel art, for the page and for the cards. Without a picture, the file can't be read or isn't here yet.
+priv struct Photo { priv path: str, priv large: Option<Stamp>, priv small: Option<Stamp> }
+
+pub struct Library {
+    pub topics: Vec<Topic>
+    /// The host has to read the folders, or show them to the player.
+    pub wanted: bool
+    pub show_folder: bool
+    pub chosen: u64
+    /// The sound that was heard last: its number in the topic, and where it comes from.
+    pub sound: Option<u64>
+    pub source: str
+    pub sketch: Vec<f32>
+    pub lost: bool
+    pub hover: LibraryHit
+    /// Photos that are drawn as pixel art already, and those that the host has to read.
+    priv photos: Vec<Photo>
+    pub photos_wanted: Vec<str>
+    /// How far the list, the text and the sounds are scrolled, in rows.
+    priv down: [f64; 3]
+    priv whole: str
+}
+
+pub fn Library.new() -> Library { Library { topics: [], wanted: true, show_folder: false, chosen: 0, sound: .None, source: "", sketch: [], lost: false, hover: .Nothing, photos: [], photos_wanted: [], down: [0.0, 0.0, 0.0], whole: "" } }
+
+/// Whether this is a sound file of the library.
+pub fn library_path(path: str) -> bool { stays_inside(path, [".wav", ".aif", ".aiff", ".mp3", ".m4a", ".flac"]) }
+
+/// Whether this is a path that stays inside the library, in plain signs, and with one of these endings.
+priv fn stays_inside(path: str, endings: [str]) -> bool {
+    if path.len() < 5 || path.len() > 400 { return false }
+    for i in 0..path.len() { if path.byte(i) < 32 || path.byte(i) > 126 || path.byte(i) == ':' || path.byte(i) == '\\' { return false } }
+    let parts = path.split("/")
+    if parts.len() < 2 { return false }
+    for q in parts { if q.is_empty() || q.byte(0) == '.' { return false } }
+    let low = path.lower()
+    for e in endings { if low.ends_with(e) { return true } }
+    false
+}
+
+/// What to call a file of the library: its instrument and its own name.
+pub fn library_name(path: str) -> str {
+    let parts = path.split("/")
+    let size = parts.len()
+    let file = bare(parts[size - 1]).upper()
+    for k in 1..size {
+        // Many libraries keep the files of an instrument in one more folder that says nothing.
+        let q = parts[size - 1 - k].upper()
+        if q != "AUDIO" && q != "WAV" && q != "SAMPLES" { return "${q.replace("_", " ")} $file" }
+    }
+    file
+}
+
+/// A file name without its ending.
+priv fn bare(file: str) -> str {
+    let end = file.len()
+    for i in 1..file.len() { if file.byte(i) == '.' { end = i } }
+    let name = file[0..end].clone()
+    name.replace("_", " ")
+}
+
+/// Takes in the text about all folders. What makes no sense in it is left out.
+pub fn Library.take(mut l: Library, text: str) {
+    if l.whole == text { return }
+    l.whole = text.clone()
+    let was = if l.chosen < l.topics.len() { l.topics[l.chosen].path.clone() } else { "" }
+    l.topics.clear()
+    l.chosen = 0
+    l.sound = .None
+    l.down = [0.0, 0.0, 0.0]
+    let pack: u64 = 0
+    let group: u64 = 0
+    let count: u64 = 0
+    for line in text.split("\n") {
+        let gap = line.len()
+        for i in 0..line.len() {
+            if line.byte(i) != ' ' { continue }
+            gap = i
+            break
+        }
+        let word = line[0..gap].clone()
+        let rest = if gap < line.len() { line[gap + 1..].trim().clone() } else { "" }
+        let next = l.topics.len()
+        if word == "pack" {
+            if next >= TOPICS || rest.is_empty() { return }
+            pack = next
+            group = next
+            l.topics.push(Topic { level: 0, pack, group, path: rest.clone(), title: rest, place: "", text: [], more: [], credit: "", photo: "", sounds: [] })
+            continue
+        }
+        if next == 0 || rest.is_empty() { continue }
+        let last = next - 1
+        match word {
+            "name" => l.topics[pack].title = rest
+            "credit" => l.topics[pack].credit = rest
+            "about" => l.topics[pack].text.push(rest)
+            "text" => l.topics[last].text.push(rest)
+            "more" => l.topics[last].more.push(rest)
+            "group" | "part" => {
+                if next >= TOPICS { return }
+                let fields = rest.split("|")
+                if fields.len() < 2 || fields[1].is_empty() { continue }
+                let path = fields[0].clone()
+                let title = fields[1].clone()
+                let place = if fields.len() > 2 { fields[2].clone() } else { "" }
+                let level: u64 = if word == "group" { 1 } else { 2 }
+                if level == 1 { group = next }
+                l.topics.push(Topic { level, pack, group, path, title, place, text: [], more: [], credit: "", photo: "", sounds: [] })
+            }
+            "picture" => {
+                let path = "${l.topics[pack].path}/$rest"
+                if l.topics[last].level > 0 && stays_inside(path, [".png", ".jpg", ".jpeg", ".webp", ".heic", ".gif"]) { l.topics[last].photo = path }
+            }
+            "sound" => {
+                if l.topics[last].level != 2 || count >= ALL_SOUNDS || !library_path(l.path_of(last, rest)) { continue }
+                l.topics[last].sounds.push(rest)
+                count += 1
+            }
+            _ => {}
+        }
+    }
+    if !was.is_empty() { for i in 0..l.topics.len() { if l.topics[i].path == was { l.chosen = i } } }
+}
+
+/// Where a file of an instrument is, from the folder of the library.
+priv fn Library.path_of(l: Library, i: u64, file: str) -> str {
+    let t: view Topic = l.topics[i]
+    let folder = l.topics[t.pack].path.clone()
+    if t.path.is_empty() { "$folder/$file" } else { "$folder/${t.path}/$file" }
+}
+
+/// The credit of the folder that a sound comes from.
+pub fn Library.credit_of(l: Library, source: str) -> str {
+    for t in l.topics { if t.level == 0 && source.starts_with("lib ${t.path}/") { return t.credit.clone() } }
+    ""
+}
+
+/// What the list shows at the moment: all folders, and the inside of those that are open.
+pub fn Library.rows(l: Library) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if l.topics.is_empty() { return out }
+    let pack = l.topics[l.chosen].pack
+    let group = l.topics[l.chosen].group
+    for i in 0..l.topics.len() {
+        let t: view Topic = l.topics[i]
+        if t.level == 0 || (t.pack == pack && (t.level == 1 || t.group == group || t.group == pack)) { out.push(i) }
+    }
+    out
+}
+
+/// What is directly inside a folder or a group.
+pub fn Library.inside(l: Library, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in i + 1..l.topics.len() {
+        let t: view Topic = l.topics[k]
+        if t.pack != l.topics[i].pack { break }
+        if t.level == l.topics[i].level { break }
+        if t.group == i || (l.topics[i].level == 0 && t.level == 1) { out.push(k) }
+    }
+    out
+}
+
+/// How many sounds are in it.
+pub fn Library.count(l: Library, i: u64) -> u64 {
+    let out: u64 = 0
+    for t in l.topics[i..] { if t.pack == i || t.group == i { out += t.sounds.len() } }
+    if l.topics[i].level == 2 { l.topics[i].sounds.len() } else { out }
+}
+
+// ---- the screen ----
+
+priv const LIST_X: i64 = 10
+priv const LIST_W: i64 = 168
+priv const PAGE_X: i64 = 192
+priv const PAGE_W: i64 = 436
+priv const TOP: i64 = 26
+priv const BOTTOM: i64 = 284
+priv const ROW_H: i64 = 12
+priv const LIST_ROWS: i64 = 21
+priv const LINE_H: i64 = 11
+priv const TEXT_Y: i64 = 61
+priv const TEXT_ROWS: i64 = 11
+/// The photo at the right of the text, and how many lines are beside it.
+priv const PHOTO_W: i64 = 168
+priv const PHOTO_H: i64 = 92
+priv const BESIDE: u64 = 9
+priv const GRID_Y: i64 = 184
+priv const GRID_H: i64 = 98
+priv const STRIP_Y: i64 = 334
+priv const PANEL: u32 = 0xff1d1219
+/// Behind photos, so that black instruments are seen too.
+priv const WALL: u32 = 0xff4c3540
+
+@derive(Copy)
+priv struct LibraryPad { priv tool: LibraryTool, priv x: i64, priv y: i64, priv w: i64, priv h: i64 }
+
+priv fn library_pads() -> [LibraryPad; 4] {
+    [
+        LibraryPad { tool: .Close, x: 582, y: 4, w: 50, h: 14 }, LibraryPad { tool: .Folder, x: 494, y: 4, w: 82, h: 14 }
+        LibraryPad { tool: .Put, x: 396, y: 292, w: 134, h: 30 }, LibraryPad { tool: .Cut, x: 536, y: 292, w: 94, h: 30 }
+    ]
+}
+
+/// Breaks a text into lines of at most `most` signs.
+pub fn wrapped(text: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        let rest = word.clone()
+        if !line.is_empty() && line.len() + 1 + rest.len() > most { out.push(std.mem.replace(mut line, "")) }
+        while rest.len() > most {
+            out.push(rest[0..most].clone())
+            rest = rest[most..].clone()
+        }
+        line = if line.is_empty() { rest } else { "$line $rest" }
+    }
+    if !line.is_empty() { out.push(line) }
+    out
+}
+
+/// Adds a text in lines that fit beside the photo, and below it.
+priv fn Library.add_lines(l: Library, mut out: Vec<(str, bool)>, text: str, small: bool) {
+    let beside = if l.topics[l.chosen].photo.is_empty() { 0 } else { BESIDE }
+    let line = ""
+    for word in text.split(" ") {
+        let more = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && words_width(more) > (if out.len() < beside { PAGE_W - PHOTO_W - 14 } else { PAGE_W - 6 }) {
+            out.push((std.mem.replace(mut line, word.clone()), small))
+        } else { line = more }
+    }
+    if !line.is_empty() { out.push((line, small)) }
+}
+
+/// The lines of the page about the chosen topic, and which of them are small print.
+priv fn Library.page(l: Library) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    if l.topics.is_empty() { return out }
+    let t: view Topic = l.topics[l.chosen]
+    for i in 0..t.text.len() {
+        let q = t.text[i].clone()
+        l.add_lines(mut out, q, false)
+    }
+    for i in 0..t.more.len() {
+        if !out.is_empty() { out.push(("", true)) }
+        let q = t.more[i].clone()
+        l.add_lines(mut out, q, true)
+    }
+    out
+}
+
+/// How many columns there are: eight for notes, and four or five for cards with photos.
+priv fn Library.columns(l: Library) -> i64 { if l.topics[l.chosen].level == 2 { 8 } else if l.pads() > 8 { 5 } else { 4 } }
+
+/// How high a row of them is.
+priv fn Library.pad_h(l: Library) -> i64 { if l.topics[l.chosen].level == 2 { 16 } else { 49 } }
+
+/// How many of them the chosen topic has.
+priv fn Library.pads(l: Library) -> i64 { (if l.topics[l.chosen].level == 2 { l.topics[l.chosen].sounds.len() } else { l.inside(l.chosen).len() }).to_i64() }
+
+/// The photo of a topic. A group without one shows its first instrument that has one.
+priv fn Library.photo_of(l: Library, i: u64) -> str {
+    if !l.topics[i].photo.is_empty() || l.topics[i].level == 2 { return l.topics[i].photo.clone() }
+    for t in l.topics[i..] { if (t.pack == i || t.group == i) && !t.photo.is_empty() { return t.photo.clone() } }
+    ""
+}
+
+/// Asks for the photos that are in sight and not here yet.
+pub fn Library.ask_photos(mut l: Library) {
+    if l.topics.is_empty() { return }
+    // The ones in sight are read again then.
+    if l.photos.len() > PHOTOS { l.photos.clear() }
+    let need: Vec<str> = [l.topics[l.chosen].photo.clone()]
+    for k in l.inside(l.chosen) { if need.len() < 64 { need.push(l.photo_of(k)) } }
+    for path in need {
+        if path.is_empty() { continue }
+        let known = false
+        for q in l.photos { if q.path == path { known = true } }
+        if known { continue }
+        l.photos.push(Photo { path: path.clone(), large: .None, small: .None })
+        l.photos_wanted.push(path.clone())
+    }
+}
+
+/// The host read a photo. Without pixels it couldn't.
+pub fn Library.take_photo(mut l: Library, path: str, w: i64, h: i64, pixels: [u32]) {
+    if pixels.is_empty() { return }
+    for i in 0..l.photos.len() {
+        if l.photos[i].path != path { continue }
+        l.photos[i].large = .Some(Stamp.new(pixel_art(pixels, w, h, PHOTO_W - 6, PHOTO_H - 6, 14)))
+        l.photos[i].small = .Some(Stamp.new(pixel_art(pixels, w, h, 76, 30, 10)))
+    }
+}
+
+/// Draws a photo in the middle of this place, standing on its shadow.
+priv fn Library.draw_photo(l: Library, mut p: Picture, path: str, large: bool, x: i64, y: i64, w: i64, h: i64) {
+    for q in l.photos {
+        if q.path != path { continue }
+        if (if large { q.large } else { q.small }) is .Some(s) {
+            let left = x + (w - s.picture.w) / 2
+            let top = y + (h - s.picture.h) / 2
+            p.stamp(s, left, top)
+        }
+    }
+}
+
+/// How far one of the three parts can be scrolled.
+priv fn Library.limit(l: Library, part: u64) -> i64 {
+    if l.topics.is_empty() { return 0 }
+    let hidden = match part {
+        0 => l.rows().len().to_i64() - LIST_ROWS
+        1 => l.page().len().to_i64() - TEXT_ROWS
+        _ => (l.pads() + l.columns() - 1) / l.columns() - GRID_H / l.pad_h()
+    }
+    std.num.max(hidden, 0)
+}
+
+priv fn Library.at_row(l: Library, part: u64) -> i64 { std.num.min(round(l.down[part]), l.limit(part)) }
+
+pub fn Library.scroll(mut l: Library, x: i64, y: i64, turns: f64) {
+    if y < TOP || y >= BOTTOM { return }
+    let part: u64 = if x < PAGE_X - 4 { 0 } else if y < GRID_Y - 4 { 1 } else { 2 }
+    l.down[part] = std.f64.clamp(l.down[part] - turns, 0.0, l.limit(part).to_f64())
+}
+
+pub fn Library.at(l: Library, x: i64, y: i64) -> LibraryHit {
+    for q in library_pads() { if x >= q.x && y >= q.y && x < q.x + q.w && y < q.y + q.h { return .Do(q.tool) } }
+    if y >= STRIP_Y && y < STRIP_Y + 22 && x >= LIST_X && x < LIST_X + 39 * SOUNDS.to_i64() { return .Slot(((x - LIST_X) / 39).to_u64()) }
+    if l.topics.is_empty() { return .Nothing }
+    if x >= LIST_X && x < LIST_X + LIST_W && y >= TOP && y < TOP + LIST_ROWS * ROW_H {
+        let rows = l.rows()
+        let k = (l.at_row(0) + (y - TOP) / ROW_H).to_u64()
+        return if k < rows.len() { .Topic(rows[k]) } else { .Nothing }
+    }
+    if x >= PAGE_X && x < PAGE_X + PAGE_W && y >= GRID_Y && y < GRID_Y + GRID_H / l.pad_h() * l.pad_h() {
+        let n = l.columns()
+        let k = (l.at_row(2) + (y - GRID_Y) / l.pad_h()) * n + (x - PAGE_X) * n / PAGE_W
+        if k >= l.pads() { return .Nothing }
+        return if l.topics[l.chosen].level == 2 { .Sound(k.to_u64()) } else { .Topic(l.inside(l.chosen)[k.to_u64()]) }
+    }
+    .Nothing
+}
+
+/// A thin bar that says how much there is above and below.
+priv fn scroll_bar(mut p: Picture, x: i64, y: i64, h: i64, at: i64, seen: i64, limit: i64) {
+    if limit == 0 { return }
+    p.box(x, y, 2, h, SHADE)
+    p.box(x, y + h * at / (limit + seen), 2, std.num.max(h * seen / (limit + seen), 4), TAN)
+}
+
+/// Draws the library. `ready` says that the sound can be used.
+pub fn Library.draw(l: Library, mut p: Picture, bank: Bank, ready: bool, long: i64, what_for: str) {
+    p.text("LIBRARY", 9, 7, INK, 2)
+    p.text("LIBRARY", 8, 6, GOLD, 2)
+    p.words(what_for, 74, 8, CREAM)
+    p.soft(LIST_X - 2, TOP - 4, LIST_W + 4, BOTTOM - TOP + 6, INK)
+    p.box(LIST_X - 1, TOP - 3, LIST_W + 2, BOTTOM - TOP + 4, PANEL)
+    p.soft(PAGE_X - 8, TOP - 4, PAGE_W + 14, BOTTOM - TOP + 6, INK)
+    p.box(PAGE_X - 7, TOP - 3, PAGE_W + 12, BOTTOM - TOP + 4, PANEL)
+    if l.topics.is_empty() {
+        p.words("No sounds here yet", PAGE_X, TOP + 2, GOLD, 2)
+        let y = TOP + 26
+        for line in ["Put folders with sounds in Music/Manticore/Library. Each one becomes a part of the", "library, and the folders in it become groups and instruments. A photo in the folder", "of an instrument is shown as pixel art.", "", "A file library.txt can tell more: groups, places, texts about the instruments, and", "who recorded them."] {
+            p.words(line, PAGE_X, y, CREAM)
+            y += LINE_H
+        }
+    } else {
+        let rows = l.rows()
+        let from = l.at_row(0)
+        for k in from..std.num.min(from + LIST_ROWS, rows.len().to_i64()) {
+            let i = rows[k.to_u64()]
+            let t: view Topic = l.topics[i]
+            let y = TOP + (k - from) * ROW_H
+            let chosen = i == l.chosen
+            if chosen { p.box(LIST_X, y - 2, LIST_W - 3, ROW_H, 0xff7a2a2e) } else if l.hover == .Topic(i) { p.box(LIST_X, y - 2, LIST_W - 3, ROW_H, 0xff33202c) }
+            let x = LIST_X + 4 + t.level.to_i64() * 9
+            let count = "${l.count(i)}"
+            p.words(fitting(t.title, LIST_W - 32 - t.level.to_i64() * 9), x, y + 1, if t.level == 0 { GOLD } else if chosen { WHITE } else if t.level == 1 { CREAM } else { PAPER })
+            p.words(count, LIST_X + LIST_W - 7 - words_width(count), y + 1, if chosen { CREAM } else { TAN })
+        }
+        scroll_bar(mut p, LIST_X + LIST_W - 2, TOP, BOTTOM - TOP, from, LIST_ROWS, l.limit(0))
+        l.draw_page(mut p)
+    }
+    // The sound that was heard last.
+    p.soft(LIST_X - 2, 290, 380, 34, INK)
+    p.box(LIST_X, 292, 376, 30, 0xff0c0508)
+    if l.source.is_empty() { p.words("Click a sound to hear it", LIST_X + 8, 304, TAN) } else {
+        let path = l.source[4..].clone()
+        p.words(fitting(spoken_name(path), 220), LIST_X + 6, 297, GOLD)
+        p.words(if l.lost { "The file can't be read" } else if !ready { "Reading the file" } else { "${long / 100}.${long / 10 % 10}${long % 10} seconds" }, LIST_X + 6, 309, if l.lost { ORANGE } else { CREAM })
+        if ready {
+            p.box(LIST_X + 232, 307, SKETCH.to_i64(), 1, WOOD3)
+            for k in 0..l.sketch.len() {
+                let high = round(l.sketch[k].to_f64() * 22.0)
+                p.box(LIST_X + 232 + k.to_i64(), 307 - high, 1, high * 2 + 1, GOLD)
+            }
+        }
+    }
+    // The sixteen slots of the bank, to choose where a sound goes.
+    for i in 0..SOUNDS {
+        let x = LIST_X + i.to_i64() * 39
+        let chosen = i == bank.chosen
+        let free = bank.slots[i].source.is_empty()
+        p.soft(x - 1, STRIP_Y - 1, 38, 24, if chosen { GOLD } else if l.hover == .Slot(i) { CREAM } else { INK })
+        p.soft(x, STRIP_Y, 36, 22, if chosen { 0xff5a2228 } else { 0xff33202c })
+        p.text("${i + 1}", x + 3, STRIP_Y + 4, if chosen { GOLD } else { TAN })
+        let name = if free { "FREE" } else { bank.slots[i].name() }
+        // The note of an instrument goes beside the number, so that both can be read.
+        let words = name.split(" ")
+        if bank.slots[i].source.starts_with("lib ") && words.len() > 1 {
+            let note = short_name(words[words.len() - 1], 23)
+            p.text(note, x + 34 - text_width(note), STRIP_Y + 4, CREAM)
+            name = name[0..name.len() - words[words.len() - 1].len() - 1].clone()
+        }
+        p.text(short_name(name, 31), x + 3, STRIP_Y + 13, if free { TAN } else { WHITE })
+    }
+    if !l.topics.is_empty() {
+        let credit: view str = l.topics[l.topics[l.chosen].pack].credit
+        if !credit.is_empty() { p.words(fitting(credit, 620), LIST_X, STRIP_Y + 31, GOLD) }
+    }
+    for q in library_pads() {
+        let here = l.hover == .Do(q.tool)
+        let dull = q.tool is .Put | .Cut && !ready
+        p.soft(q.x - 1, q.y - 1, q.w + 2, q.h + 2, if here && !dull { WHITE } else { INK })
+        p.soft(q.x, q.y, q.w, q.h, if dull || q.tool is .Folder { SHADE } else { RED })
+        let label = match q.tool {
+            .Put => "Put it in slot ${bank.chosen + 1}"
+            .Cut => "Cut it first"
+            .Folder => "Show the folder"
+            .Close => "Close"
+        }
+        p.words(label, q.x + (q.w - words_width(label)) / 2, q.y + q.h / 2 - 3, if dull { TAN } else { WHITE })
+    }
+}
+
+priv fn Library.draw_page(l: Library, mut p: Picture) {
+    let t: view Topic = l.topics[l.chosen]
+    p.words(fitting(t.title, PAGE_W / 2), PAGE_X + 1, TOP + 1, INK, 2)
+    p.words(fitting(t.title, PAGE_W / 2), PAGE_X, TOP, WHITE, 2)
+    // An instrument is from where its group is from.
+    let group: view Topic = l.topics[t.group]
+    let count = l.count(l.chosen)
+    let sounds = if count == 1 { "1 sound" } else { "$count sounds" }
+    let where = if t.level == 2 && t.group != t.pack { if group.place.is_empty() { group.title.clone() } else if group.title == group.place || group.title == t.title { group.place.clone() } else { "${group.title}, ${group.place}" } } else { t.place.clone() }
+    let room = if t.photo.is_empty() { PAGE_W } else { PAGE_W - PHOTO_W - 10 }
+    p.words(fitting(if where.is_empty() { sounds } else { "$where - $sounds" }, room), PAGE_X, TOP + 21, GOLD)
+    // The photo moves along with the text beside it.
+    let page = l.page()
+    let from = l.at_row(1)
+    let high = TEXT_ROWS * LINE_H
+    if !t.photo.is_empty() {
+        let x = PAGE_X + PAGE_W - PHOTO_W
+        let y = TOP - from * LINE_H
+        p.clip(PAGE_X, TOP - 3, PAGE_W + 5, TEXT_Y + high - TOP)
+        p.soft(x - 1, y - 1, PHOTO_W + 2, PHOTO_H + 32, INK)
+        p.soft(x, y, PHOTO_W, PHOTO_H + 30, WALL)
+        p.dither(x + 2, y + 2, PHOTO_W - 4, PHOTO_H + 26, 0xff674a50, { u, v => 1.0 - ((u - 82.0) * (u - 82.0) * 0.5 + (v - 59.0) * (v - 59.0)) / 4200.0 })
+        l.draw_photo(mut p, t.photo, true, x, y, PHOTO_W, PHOTO_H + 30)
+        p.unclip()
+    }
+    for k in from..std.num.min(from + TEXT_ROWS, page.len().to_i64()) {
+        let (line, small) = page[k.to_u64()]
+        p.words(line, PAGE_X, TEXT_Y + (k - from) * LINE_H, if small { TAN } else { CREAM })
+    }
+    scroll_bar(mut p, PAGE_X + PAGE_W + 2, TEXT_Y, high - 4, from, TEXT_ROWS, l.limit(1))
+    let n = l.columns()
+    let tall = l.pad_h()
+    let seen = GRID_H / tall
+    let down = l.at_row(2)
+    let inside = l.inside(l.chosen)
+    for k in down * n..std.num.min((down + seen) * n, l.pads()) {
+        let w = PAGE_W / n
+        let x = PAGE_X + k % n * w
+        let y = GRID_Y + (k / n - down) * tall
+        let i = k.to_u64()
+        let here = l.hover == (if t.level == 2 { LibraryHit.Sound(i) } else { LibraryHit.Topic(inside[i]) })
+        let chosen = t.level == 2 && l.sound == .Some(i)
+        p.soft(x, y, w - 3, tall - 2, if chosen { GOLD } else if here { CREAM } else { INK })
+        p.soft(x + 1, y + 1, w - 5, tall - 4, if chosen { 0xff7a2a2e } else { 0xff3b2633 })
+        let name = if t.level == 2 { bare(t.sounds[i]) } else { l.topics[inside[i]].title.clone() }
+        let foot = if t.level == 2 { y + 4 } else { y + tall - 12 }
+        if t.level < 2 {
+            p.soft(x + 2, y + 2, w - 7, tall - 16, WALL)
+            l.draw_photo(mut p, l.photo_of(inside[i]), false, x + 2, y + 2, w - 7, tall - 16)
+        }
+        // Long names get the small letters.
+        if words_width(name) <= w - 8 { p.words(name, x + (w - 3 - words_width(name)) / 2, foot, if chosen { GOLD } else { WHITE }) } else { p.centered(short_name(name, w - 6), x + w / 2 - 1, foot + 1, if chosen { GOLD } else { WHITE }) }
+    }
+    scroll_bar(mut p, PAGE_X + PAGE_W + 2, GRID_Y, GRID_H - 2, down, seen, l.limit(2))
+}
+
+/// The name of a sound as it is written in the library: the instrument with large and small letters, and then the note.
+priv fn spoken_name(path: str) -> str {
+    let parts = path.split("/")
+    let note = bare(parts[parts.len() - 1])
+    let whole = library_name(path)
+    if whole.len() <= note.len() { return note }
+    let name = ""
+    let box = whole[0..whole.len() - note.len() - 1].clone()
+    for word in box.split(" ") {
+        if word.is_empty() { continue }
+        if !name.is_empty() { name = "$name " }
+        name = "$name${word[0..1]}${word[1..].lower()}"
+    }
+    "$name  $note"
+}
+
+// ---- the player in the library ----
+
+/// Opens the library over the soundbank. A sound goes to a free slot if there is one, so that nothing is lost by accident.
+pub fn App.open_library(mut a: App) {
+    a.notice = ""
+    a.browsing = true
+    a.library.wanted = true
+    a.library.hover = .Nothing
+    a.touched = true
+    if a.bank.slots[a.bank.chosen].source.is_empty() { return }
+    for i in 0..SOUNDS {
+        if !a.bank.slots[i].source.is_empty() { continue }
+        a.bank.chosen = i
+        return
+    }
+}
+
+pub fn App.close_library(mut a: App) {
+    a.browsing = false
+    a.notice = ""
+    a.library.hover = .Nothing
+    a.touched = true
+    if a.cutter is .Some(_) { a.close_cutter() }
+}
+
+/// The host read what is in the folders.
+pub fn App.take_library(mut a: App, text: str) {
+    a.library.take(text)
+    a.library.ask_photos()
+    a.touched = true
+}
+
+/// Shows something from the list.
+pub fn App.choose_topic(mut a: App, i: u64) {
+    if i >= a.library.topics.len() { return }
+    a.library.chosen = i
+    a.library.sound = .None
+    a.library.down[1] = 0.0
+    a.library.down[2] = 0.0
+    a.library.ask_photos()
+}
+
+/// Plays a sound of the chosen instrument.
+pub fn App.try_sound(mut a: App, k: u64) {
+    let i = a.library.chosen
+    if i >= a.library.topics.len() || k >= a.library.topics[i].sounds.len() { return }
+    let source = "lib ${a.library.path_of(i, a.library.topics[i].sounds[k])}"
+    a.library.sound = .Some(k)
+    a.library.lost = false
+    if a.library_ready() && a.library.source == source {
+        a.play_again()
+        return
+    }
+    a.library.source = source.clone()
+    a.bank.ask(source)
+}
+
+/// Whether the sound that was chosen last is read.
+pub fn App.library_ready(a: App) -> bool {
+    if a.cutter is .Some(c) { return !a.library.source.is_empty() && c.source == a.library.source }
+    false
+}
+
+priv fn App.play_again(mut a: App) {
+    a.plays += 1
+    if std.mem.take(mut a.cutter) is .Some(open) {
+        let c = open
+        c.playing = true
+        c.place = c.start
+        c.starts = a.plays
+        a.cutter = .Some(c)
+    }
+}
+
+/// The host read the sound that the player wants to hear.
+pub fn App.hear_library(mut a: App, source: str, samples: [f32]) {
+    if !a.browsing || a.cutting || a.library.source != source || a.library_ready() { return }
+    a.library.lost = samples.len() < 441
+    if a.library.lost { return }
+    let c = Cutter.new(0, library_name(source[4..]), "LIBRARY/${source[4..]}", samples.to_vec(), .Some(a.bank.chosen))
+    c.source = source.clone()
+    // All of it, because the end of a gong is long.
+    c.choose(c.start, c.total())
+    let heard = c.cut()
+    a.library.sketch = sketch_of(heard)
+    a.cutter = .Some(c)
+    a.cutter_new = true
+    a.play_again()
+}
+
+/// A sound came into a slot. If the bank was opened for a row of a box, the row takes it.
+pub fn App.landed(mut a: App, slot: u64) {
+    a.bank.chosen = slot
+    a.history.due = true
+    a.notice = "${a.bank.slots[slot].name()} is in slot ${slot + 1} now"
+    if a.bank_for is .Some(there) {
+        let (id, row) = there
+        a.nodes[id].lanes[row].sound = slot
+        send_lane(mut a.out, a.nodes[id], row)
+        a.notice = "${a.bank.slots[slot].name()} is in slot ${slot + 1}, and row ${row + 1} of the ${a.nodes[id].title} plays it"
+    }
+}
+
+pub fn App.use_library(mut a: App, tool: LibraryTool) {
+    a.notice = ""
+    match tool {
+        .Close => a.close_library()
+        .Folder => a.library.show_folder = true
+        .Put => {
+            if !a.library_ready() {
+                a.notice = "Choose a sound first"
+                return
+            }
+            let slot = a.bank.chosen
+            if a.cutter is .Some(c) { a.bank.set(slot, c.source, c.start, c.end, c.cut()) }
+            a.landed(slot)
+        }
+        .Cut => {
+            if !a.library_ready() {
+                a.notice = "Choose a sound first"
+                return
+            }
+            if std.mem.take(mut a.cutter) is .Some(open) {
+                let c = open
+                c.slot = .Some(a.bank.chosen)
+                c.playing = false
+                a.cutter = .Some(c)
+            }
+            // The cutter shows the number of the slot, which may be another one now.
+            a.show_cutter()
+        }
+    }
+}
+
+pub fn App.library_mouse(mut a: App) {
+    a.notice = ""
+    match a.library.hover {
+        .Nothing => {}
+        .Topic(i) => a.choose_topic(i)
+        .Sound(k) => a.try_sound(k)
+        .Slot(i) => a.bank.chosen = i
+        .Do(tool) => a.use_library(tool)
+    }
+}
+
+/// The arrow keys: 1 and 2 are left and right, for the sounds, and 3 and 4 are up and down, for the list.
+pub fn App.library_arrow(mut a: App, sign: u8) {
+    a.touched = true
+    a.notice = ""
+    if a.library.topics.is_empty() { return }
+    if sign <= 2 {
+        let count = a.library.topics[a.library.chosen].sounds.len()
+        if count == 0 { return }
+        let k = if a.library.sound is .Some(old) { if sign == 2 { (old + 1) % count } else { (old + count - 1) % count } } else { 0 }
+        a.try_sound(k)
+        let row = k.to_i64() / a.library.columns()
+        a.library.down[2] = std.num.clamp(a.library.at_row(2), row - GRID_H / a.library.pad_h() + 1, row).to_f64()
+        return
+    }
+    let rows = a.library.rows()
+    for k in 0..rows.len() {
+        if rows[k] != a.library.chosen { continue }
+        if sign == 4 && k + 1 < rows.len() { a.choose_topic(rows[k + 1]) }
+        if sign == 3 && k > 0 { a.choose_topic(rows[k - 1]) }
+        break
+    }
+    let now = a.library.rows()
+    for k in 0..now.len() {
+        if now[k] != a.library.chosen { continue }
+        let row = k.to_i64()
+        a.library.down[0] = std.num.clamp(a.library.at_row(0), row - LIST_ROWS + 1, row).to_f64()
+    }
+}
+
+pub fn App.library_key(mut a: App, letter: u8) {
+    if letter == 27 || letter == 'L' { a.close_library() }
+    if letter == 13 { a.use_library(.Put) }
+    if letter == ' ' { if a.library_ready() { a.play_again() } }
+}
+
+pub fn App.library_hint(a: App) -> str {
+    if !a.notice.is_empty() { return a.notice.clone() }
+    match a.library.hover {
+        .Topic(i) => if i < a.library.topics.len() { "${a.library.topics[i].title}: ${a.library.count(i)} sounds" } else { "" }
+        .Sound(_) => "Click: hear it.  Enter: put it in slot ${a.bank.chosen + 1}"
+        .Slot(i) => if a.bank.slots[i].source.is_empty() { "Slot ${i + 1} is free.  Click: the sound goes here" } else { "Click: the sound replaces ${a.bank.slots[i].name()}, in every box that uses slot ${i + 1}" }
+        .Do(tool) => match tool {
+            .Put => "Puts the sound in slot ${a.bank.chosen + 1} of the soundbank. Cmd Z takes it out again"
+            .Cut => "Choose which part of the sound plays"
+            .Folder => "Opens Music/Manticore/Library in the Finder. Folders with sounds go there"
+            .Close => "Back to the soundbank"
+        }
+        .Nothing => "Arrow keys: look around and listen.  Space: again.  Enter: put it in slot ${a.bank.chosen + 1}.  Esc: back"
+    }
+}

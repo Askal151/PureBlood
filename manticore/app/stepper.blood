@@ -1,0 +1,86 @@
+/// The clock of a step sequencer: eight steps for each of four rows, and each row strikes one slot of the soundbank.
+namespace manticore
+
+pub const ROWS: u64 = 4
+pub const BEATS: u64 = 8
+
+@derive(Copy)
+priv struct StepRow { sound: u64, steps: u64, gain: f32, speed: f64 }
+
+pub struct Stepper {
+    pub serial: u64
+    /// Which of the chips' places it uses, for its input of Pure Data.
+    pub place: u64
+    pub run: bool
+    priv rows: Vec<StepRow>
+    /// Steps are eighth notes.
+    priv tempo: f64
+    /// How late every second step comes, as a part of a step.
+    priv swing: f64
+    /// The step that comes next, and samples until then.
+    priv next: u64
+    priv left: f64
+    /// The step that is heard, or -1.
+    pub now: i64
+    priv said: i64
+    priv rate: f64
+}
+
+pub fn Stepper.new(serial: u64, place: u64, rate: f64) -> Stepper {
+    let s = Stepper { serial, place, run: false, rows: [], tempo: 120.0, swing: 0.0, next: 0, left: 0.0, now: -1, said: -1, rate }
+    for i in 0..ROWS { s.rows.push(StepRow { sound: i, steps: 0, gain: 1.0, speed: 1.0 }) }
+    s
+}
+
+/// A setting by its letter: `a` to `d` are the steps of a row as bits, `e` to `h` its slot, `i` to `l` how loud it is, and `m` to `p`
+/// its speed. `t` is the tempo, `w` the swing, and `z` starts it. Answers false if there is none of that name.
+pub fn Stepper.set(mut s: Stepper, letter: u8, value: f32) -> bool {
+    let v = value.to_f64()
+    if letter >= 'a' && letter <= 'p' {
+        let row = ((letter - 'a') % 4).to_u64()
+        match (letter - 'a') / 4 {
+            0 => { s.rows[row].steps = v.to_u64() }
+            1 => { s.rows[row].sound = v.to_u64() }
+            2 => { s.rows[row].gain = value }
+            _ => { s.rows[row].speed = std.f64.clamp(v, 0.1, 8.0) }
+        }
+        return true
+    }
+    match letter {
+        't' => { s.tempo = std.f64.clamp(v, 20.0, 400.0) }
+        'w' => { s.swing = std.f64.clamp(v, 0.0, 1.0) * 0.5 }
+        'z' => {
+            if (v != 0.0) == s.run { return true }
+            s.run = !s.run
+            s.next = 0
+            s.left = 0.0
+            s.now = -1
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Plays a block. Each step begins at its own sample, not at the start of a block.
+pub fn Stepper.play(mut s: Stepper, mut bank: Sampler, mut line: [f32]) {
+    for i in 0..line.len() { line[i] = 0.0 }
+    let count = (line.len() / 2).to_f64()
+    if s.run {
+        let long = s.rate * 30.0 / s.tempo
+        while s.left < count {
+            for k in 0..ROWS { if (s.rows[k].steps >> s.next) & 1 == 1 { bank.strike(s.serial, k, s.rows[k].sound, s.rows[k].gain, s.rows[k].speed, s.left.to_u64()) } }
+            s.now = s.next.to_i64()
+            s.left += if s.next % 2 == 0 { long * (1.0 + s.swing) } else { long * (1.0 - s.swing) }
+            s.next = (s.next + 1) % BEATS
+        }
+        s.left -= count
+    } else { bank.hush(s.serial) }
+    bank.play(s.serial, mut line)
+}
+
+/// Which step is heard, for the lights: `q-7: 3`. Says nothing if it is the same as before.
+pub fn Stepper.report(mut s: Stepper) -> Option<str> {
+    if s.now == s.said { return .None }
+    s.said = s.now
+    .Some("q-${s.serial}: ${s.now}\n")
+}

@@ -479,6 +479,26 @@ priv fn Patch.looper(mut p: Patch, channel: u64) {
     p.links.push(Wire { from: read, to: wet, inlet: 0, outlet: 0 })
 }
 
+/// A step sequencer. Blood counts the steps and plays the soundbank; Pure Data only sets how loud it is.
+priv fn Patch.stepper(mut p: Patch, channel: u64) {
+    p.stage("VOLUME", 3, 0, "TAKES THE SOUND OVER FROM BLOOD, AND SETS HOW LOUD THE WHOLE BOX IS.")
+    let wet = p.obj("adc~ $channel")
+    let line = p.scale([wet], "level")
+    p.stage("OUT", 4, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.output(line)
+    p.stage("CLOCK", 0, 0, "COUNTS SAMPLES UNTIL THE NEXT STEP, SO EACH STEP BEGINS EXACTLY IN TIME. SWING MAKES EVERY SECOND STEP LATE.")
+    p.stages[p.stage].knobs.push(8)
+    p.stages[p.stage].knobs.push(9)
+    let clock = p.native("Stepper.play", [])
+    p.stage("STRIKE", 1, 0, "WHERE A STEP IS LIT, THE SOUND OF ITS ROW STARTS. THE LAST ONE OF THAT ROW FADES OUT IN 3 MS.", ROWS)
+    for k in 4..8 { p.stages[p.stage].knobs.push(k) }
+    let hit = p.native("Sampler.strike", [clock])
+    p.stage("SOUNDBANK", 2, 0, "SIXTEEN SOUNDS THAT ALL BOXES SHARE. CLICK THE NAME OF A ROW TO CHOOSE OR CUT ONE. TUNE PLAYS IT FASTER OR SLOWER.")
+    for k in 0..4 { p.stages[p.stage].knobs.push(k) }
+    let read = p.native("Sampler.play", [hit])
+    p.links.push(Wire { from: read, to: wet, inlet: 0, outlet: 0 })
+}
+
 /// A musical Tesla coil. It makes no tone by itself: each spark heats the air for a moment, and that is a click. As many
 /// clicks in a second as a note has waves sound like that note.
 priv fn Patch.tesla(mut p: Patch) {
@@ -801,6 +821,7 @@ pub fn make_patch(kind: u64, serial: u64, channel: u64 = 1, frames: u64 = 0) -> 
         FOG => p.fog(channel)
         TESLA => p.tesla()
         LOOPER => p.looper(channel)
+        STEPPER => p.stepper(channel)
         KALIMBA => p.kalimba()
         NEO => {
             p.stage("CHIP", 0, 0, "A CLOCK COUNTS T UP, SPEED TIMES A SECOND. FOR EACH T THE FORMULA GIVES A NUMBER, AND ITS LOW 8 BITS ARE THE SOUND. THIS PART RUNS OUTSIDE PD, WHICH HEARS IT AS AN INPUT.")

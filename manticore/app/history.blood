@@ -44,9 +44,16 @@ pub fn holds_sound(n: Node) -> bool { n.model is .Walkman || (n.model is .Looper
 pub fn App.scene(a: App) -> Scene {
     let ids = a.order.clone()
     ids.sort_by { i, k => a.nodes[i].serial.cmp(a.nodes[k].serial) }
-    let cables = a.cables.clone()
-    cables.sort_by { c, d => (a.nodes[c.to].serial * 8 + c.port).cmp(a.nodes[d.to].serial * 8 + d.port) }
-    let s = Scene { text: write_patch(a.nodes, ids, cables, a.tables), serials: [], order: [], desk: a.desk_number }
+    let sorted: Vec<u64> = []
+    for i in 0..a.cables.len() { sorted.push(i) }
+    sorted.sort_by { i, k => (a.nodes[a.cables[i].to].serial * 8 + a.cables[i].port).cmp(a.nodes[a.cables[k].to].serial * 8 + a.cables[k].port) }
+    let cables: Vec<Cable> = []
+    let routes: Vec<Vec<Pin>> = []
+    for i in sorted {
+        cables.push(a.cables[i])
+        routes.push(a.ropes[i].route.clone())
+    }
+    let s = Scene { text: write_patch(a.nodes, ids, cables, routes, a.tables, a.bank), serials: [], order: [], desk: a.desk_number }
     for id in ids { s.serials.push(a.nodes[id].serial) }
     for id in a.order { s.order.push(a.nodes[id].serial) }
     s
@@ -63,6 +70,7 @@ pub fn App.begin(mut a: App, grip: Grip) {
 pub fn App.remember(mut a: App) {
     if !a.history.due || !a.idle() { return }
     a.history.due = false
+    a.follow_plugs()
     let now = a.scene()
     if same(now, a.history.present) {
         // Only which box is on top can be different, and that is no step.
@@ -124,6 +132,7 @@ priv fn settings(n: Node) -> Vec<Message> {
 priv fn App.show(mut a: App, there: Scene) {
     let writes = if a.writing is .Some(id) { a.nodes[id].serial } else { 0 }
     a.sheet = .None
+    a.tag = .None
     a.hover = .Nothing
     for id in a.order { a.nodes[id].stuck = .None }
     for id in a.order.clone() { if !there.serials.contains(a.nodes[id].serial) { a.remove_box(id) } }
@@ -136,6 +145,7 @@ priv fn App.show(mut a: App, there: Scene) {
         before.push(move found)
     }
     let s = read_patch(there.text, before)
+    a.show_sounds(s.sounds)
     let same_tables = s.tables.len() == a.tables.len()
     if same_tables { for i in 0..s.tables.len() { if s.tables[i] != a.tables[i] { same_tables = false } } }
     if !same_tables {
@@ -192,6 +202,11 @@ priv fn App.show(mut a: App, there: Scene) {
         if stays { i += 1 } else { let _ = a.unplug(i) }
     }
     for d in s.cables { if a.plugged(ids[d.to], d.port) is .None { let _ = a.connect(ids[d.from], ids[d.to], d.port, d.color) } }
+    for k in 0..s.cables.len() { if a.plugged(ids[s.cables[k].to], s.cables[k].port) is .Some(i) { a.lay_cable(i, s.routes[k]) } }
+    if a.bank_for is .Some(place) {
+        let (id, row) = place
+        if !a.order.contains(id) || row >= a.nodes[id].lanes.len() { a.bank_for = .None }
+    }
     a.writing = .None
     if writes != 0 {
         if a.box_of(writes) is .Some(id) {

@@ -45,7 +45,8 @@ static double ns_per_tick;
 typedef struct { float *samples; uint64_t size; } Clip;
 static _Atomic(Clip *) clip;
 static atomic_ullong loop_start, loop_end, loop_at;
-static atomic_bool loop_on;
+static atomic_ullong loop_start_count;
+static atomic_bool loop_on, loop_once;
 
 // A loop on its way to a tape. The main thread fills it in while `size` is 0, and the audio thread sets that again at the end.
 static struct { float *samples; uint64_t serial, at; atomic_ullong size; atomic_bool done; } load;
@@ -55,25 +56,34 @@ static struct { float *samples; uint64_t serial, at; atomic_ullong size; atomic_
 
 // ---- sound ----
 
-// Mixes the loop of the cutter in, and turns the desk down meanwhile.
+// Mixes the sound of the cutter in, and turns the desk down meanwhile. A loop goes round, and a sound for the bank plays once.
 static void play_clip(float *out) {
     static float loud;
-    static uint64_t at;
+    static uint64_t at, started;
+    static bool over;
     Clip *c = atomic_load(&clip);
     bool on = atomic_load(&loop_on) && c;
+    uint64_t count = atomic_load(&loop_start_count);
+    if (count != started) { started = count; over = false; at = 0; }
+    on = on && !over;
     if (!on && loud == 0) { at = 0; return; }
+    bool once = atomic_load(&loop_once);
     uint64_t start = atomic_load(&loop_start), end = atomic_load(&loop_end);
     if (!c || end > c->size || end <= start) { loud = 0; return; }
     if (loud == 0 || at < start || at >= end) at = start;
     for (int i = 0; i < BLOCK; i++) {
-        loud += on ? (loud < 1 ? 1 / 256.0f : 0) : -1 / 256.0f;
+        // A sound that plays once keeps its sharp beginning.
+        loud += on ? (loud < 1 ? 1 / (once ? 16.0f : 256.0f) : 0) : -1 / 256.0f;
         if (loud < 0) loud = 0;
         float s = c->samples[at];
         // The same soft seam as on the tape.
         uint64_t left = end - at;
-        if (left <= 256) { float k = (257 - left) / 256.0f; s = s * (1 - k) + (start >= left ? c->samples[start - left] : 0) * k; }
+        if (left <= 256) { float k = (257 - left) / 256.0f; s = once ? s * (1 - k) : s * s * (1 - k) + (start >= left ? c->samples[start - left] : 0) * k; }
         for (int k = 0; k < 2; k++) out[i * 2 + k] = out[i * 2 + k] * (1 - loud) + s * 0.6f * loud;
-        if (++at >= end) at = start;
+        if (++at >= end) {
+            if (once) { over = true; loud = 0; break; }
+            at = start;
+        }
     }
     atomic_store(&loop_at, at);
 }
@@ -192,15 +202,43 @@ static void pump(void) {
         atomic_store(&load.size, loop);
     }
 
-    uint64_t range[2] = {0};
-    bool on = mtc_preview(app, range, 2);
-    if (on) { atomic_store(&loop_start, range[0]); atomic_store(&loop_end, range[1]); mtc_preview_at(app, atomic_load(&loop_at)); }
+    // Another sound came into the cutter.
+    uint64_t whole = mtc_clip_size(app);
+    if (whole) {
+        Clip *c = malloc(sizeof *c);
+        c->size = whole;
+        c->samples = malloc(whole * sizeof(float));
+        mtc_copy_clip(app, c->samples, whole);
+        atomic_store(&loop_on, false);
+        Clip *old = atomic_exchange(&clip, c);
+        // The audio thread may still read the old one for a moment.
+        if (old) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ free(old->samples); free(old); });
+    }
+
+    uint64_t range[4] = {0};
+    bool on = mtc_preview(app, range, 4);
+    if (on) {
+        atomic_store(&loop_start, range[0]); atomic_store(&loop_end, range[1]); atomic_store(&loop_once, range[2]);
+        // The place of the last time means nothing for this one.
+        if (atomic_load(&loop_start_count) != range[3]) atomic_store(&loop_at, range[0]); else mtc_preview_at(app, atomic_load(&loop_at));
+        atomic_store(&loop_start_count, range[3]);
+    }
     atomic_store(&loop_on, on);
 }
 
 // ---- sound files ----
 
 #define LONGEST_FILE (RATE * 600)
+
+// Plain letters only, because the small font has no others.
+static NSData *plain(NSString *text) {
+    // The curly quotation marks in messages from macOS.
+    for (NSString *mark in @[@"\u2018", @"\u2019"]) text = [text stringByReplacingOccurrencesOfString:mark withString:@"'"];
+    for (NSString *mark in @[@"\u201c", @"\u201d"]) text = [text stringByReplacingOccurrencesOfString:mark withString:@"\""];
+    return [text dataUsingEncoding:NSASCIIStringEncoding allowLossyConversion:YES] ?: [NSData data];
+}
+
+static NSString *music_folder(void) { return [NSSearchPathForDirectoriesInDomains(NSMusicDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"Manticore"]; }
 
 // Writes 16 bit WAV into the Music folder. An older file of that name stays, unless it is the same. Answers the place.
 static NSString *write_wav(NSString *name, const float *samples, uint32_t frames, uint32_t channels) {
@@ -214,7 +252,13 @@ static NSString *write_wav(NSString *name, const float *samples, uint32_t frames
     [wav setLength:bytes + 44];
     int16_t *to = (int16_t *)((char *)wav.mutableBytes + 44);
     for (uint32_t i = 0; i < frames * channels; i++) to[i] = (int16_t)lrintf(fmaxf(-1, fminf(1, samples[i])) * 32767);
-    NSString *folder = [NSSearchPathForDirectoriesInDomains(NSMusicDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"Manticore"];
+    NSString *folder = music_folder();
+    // Patches name these files, and they know only plain signs.
+    name = [[NSString alloc] initWithData:plain(name) encoding:NSASCIIStringEncoding];
+    for (NSString *sign in @[@"/", @":"]) name = [name stringByReplacingOccurrencesOfString:sign withString:@"-"];
+    while ([name hasPrefix:@"."]) name = [name substringFromIndex:1];
+    if (!name.length) name = @"Sound";
+    if (name.length > 180) name = [name substringToIndex:180];
     if (![NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL]) return nil;
     for (int i = 1; i < 1000; i++) {
         NSString *path = [folder stringByAppendingPathComponent:i == 1 ? [name stringByAppendingString:@".wav"] : [NSString stringWithFormat:@"%@ %d.wav", name, i]];
@@ -263,24 +307,120 @@ static NSString *read_file(NSURL *url, bool keep, Clip **result, NSString **path
     return nil;
 }
 
-// Plain letters only, because the small font has no others.
-static NSData *plain(NSString *text) {
-    // The curly quotation marks in messages from macOS.
-    for (NSString *mark in @[@"\u2018", @"\u2019"]) text = [text stringByReplacingOccurrencesOfString:mark withString:@"'"];
-    for (NSString *mark in @[@"\u201c", @"\u201d"]) text = [text stringByReplacingOccurrencesOfString:mark withString:@"\""];
-    return [text dataUsingEncoding:NSASCIIStringEncoding allowLossyConversion:YES] ?: [NSData data];
-}
-
 // Hands a file that was read to the program, on the main thread.
 static bool take_clip(NSURL *url, NSString *why, Clip *c, NSString *path) {
     if (why) { NSData *text = plain(why); mtc_refuse_file(app, (uint8_t *)text.bytes, text.length); return false; }
     NSData *name = plain(url.lastPathComponent.stringByDeletingPathExtension), *place = plain(path ? path.stringByAbbreviatingWithTildeInPath : @"COULD NOT BE WRITTEN");
     if (!mtc_take_file(app, (uint8_t *)name.bytes, name.length, (uint8_t *)place.bytes, place.length, c->samples, c->size)) { free(c->samples); free(c); return false; }
-    atomic_store(&loop_on, false);
-    Clip *old = atomic_exchange(&clip, c);
-    // The audio thread may still read the old one for a moment.
-    if (old) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ free(old->samples); free(old); });
+    free(c->samples);
+    free(c);
     return true;
+}
+
+static NSString *library_folder(void) { return [music_folder() stringByAppendingPathComponent:@"Library"]; }
+
+// The names of what is in a folder, in order. Patches know only plain signs, so other names are left out.
+static NSArray<NSString *> *names_in(NSString *folder) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:NULL])
+        if (![name hasPrefix:@"."] && ![name containsString:@"|"] && [name canBeConvertedToEncoding:NSASCIIStringEncoding]) [out addObject:name];
+    return [out sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+}
+
+// Describes a folder without a library.txt: what is directly in it becomes a group, and every folder with sounds an instrument.
+static void describe(NSMutableString *out, NSString *root, NSString *path, int depth) {
+    NSString *folder = [root stringByAppendingPathComponent:path];
+    NSMutableArray *inside = [NSMutableArray array];
+    NSMutableString *sounds = [NSMutableString string];
+    NSString *photo = @"";
+    NSSet *endings = [NSSet setWithArray:@[@"wav", @"aif", @"aiff", @"mp3", @"m4a", @"flac"]];
+    NSSet *pictures = [NSSet setWithArray:@[@"png", @"jpg", @"jpeg", @"webp", @"heic", @"gif"]];
+    for (NSString *name in names_in(folder)) {
+        NSString *kind = [NSFileManager.defaultManager attributesOfItemAtPath:[folder stringByAppendingPathComponent:name] error:NULL].fileType;
+        // Links to other folders could go round in a circle.
+        if ([kind isEqual:NSFileTypeDirectory]) [inside addObject:name]; else if ([endings containsObject:name.pathExtension.lowercaseString]) [sounds appendFormat:@"sound %@\n", name];
+        else if (!photo.length && [pictures containsObject:name.pathExtension.lowercaseString]) photo = [NSString stringWithFormat:@"picture %@\n", [path stringByAppendingPathComponent:name]];
+    }
+    NSString *title = path.length ? path.lastPathComponent : @"SOUNDS";
+    if (depth == 1 && inside.count) [out appendFormat:@"group %@|%@\n%@", path, title, photo];
+    if (sounds.length) [out appendFormat:@"part %@|%@\n%@%@", path, title, photo, sounds];
+    if (depth > 8 || out.length > 4000000) return;
+    if (depth) { for (NSString *name in inside) describe(out, root, [path stringByAppendingPathComponent:name], depth + 1); return; }
+    // First the instruments without a group, because all that comes after a group belongs to it.
+    for (int grouped = 0; grouped < 2; grouped++) for (NSString *name in inside) {
+        NSMutableString *one = [NSMutableString string];
+        describe(one, root, name, 1);
+        if ([one hasPrefix:@"group "] == grouped) [out appendString:one];
+    }
+}
+
+// Tells the program what is in the library, and shows its folder.
+static void read_library(void) {
+    if (mtc_wants_folder(app)) {
+        [NSFileManager.defaultManager createDirectoryAtPath:library_folder() withIntermediateDirectories:YES attributes:nil error:NULL];
+        [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:library_folder()]];
+    }
+    if (!mtc_wants_library(app)) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableString *all = [NSMutableString string];
+        for (NSString *name in names_in(library_folder())) {
+            NSString *folder = [library_folder() stringByAppendingPathComponent:name];
+            BOOL is_folder = NO;
+            if (![NSFileManager.defaultManager fileExistsAtPath:folder isDirectory:&is_folder] || !is_folder) continue;
+            [all appendFormat:@"pack %@\n", name];
+            NSString *text = [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:@"library.txt"] encoding:NSUTF8StringEncoding error:NULL];
+            if (text) {
+                // Only the line before this may begin a folder.
+                for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) if (![line hasPrefix:@"pack "]) [all appendFormat:@"%@\n", line];
+            } else describe(all, folder, @"", 0);
+        }
+        NSData *text = plain(all);
+        dispatch_async(dispatch_get_main_queue(), ^{ mtc_take_library(app, (uint8_t *)text.bytes, text.length); });
+    });
+}
+
+// Reads the photos that the library shows, in a size that is enough for pixel art.
+static void read_photos(void) {
+    uint8_t name[512];
+    for (size_t size; (size = mtc_wants_photo(app, name, sizeof name));) {
+        NSData *word = [NSData dataWithBytes:name length:size];
+        NSString *file = [library_folder() stringByAppendingPathComponent:[[NSString alloc] initWithData:word encoding:NSASCIIStringEncoding]];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:file], NULL);
+            NSDictionary *how = @{ (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (id)kCGImageSourceCreateThumbnailWithTransform: @YES, (id)kCGImageSourceThumbnailMaxPixelSize: @480 };
+            CGImageRef image = source ? CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)how) : NULL;
+            size_t w = image ? CGImageGetWidth(image) : 0, h = image ? CGImageGetHeight(image) : 0;
+            uint32_t *px = calloc(MAX(w * h, 1), 4);
+            if (image) {
+                CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                CGContextRef to = CGBitmapContextCreate(px, w, h, 8, w * 4, space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+                if (to) { CGContextDrawImage(to, CGRectMake(0, 0, w, h), image); CGContextRelease(to); }
+                CGColorSpaceRelease(space);
+                CGImageRelease(image);
+            }
+            if (source) CFRelease(source);
+            dispatch_async(dispatch_get_main_queue(), ^{ mtc_take_photo(app, (uint8_t *)word.bytes, word.length, (uint32_t)w, (uint32_t)h, px, w * h); free(px); });
+        });
+    }
+}
+
+// Reads the sounds of the bank and the library that come from our own folder.
+static void read_bank(void) {
+    uint8_t name[512];
+    for (size_t size; (size = mtc_wants_wav(app, name, sizeof name));) {
+        NSData *word = [NSData dataWithBytes:name length:size];
+        NSString *file = [[NSString alloc] initWithData:word encoding:NSASCIIStringEncoding];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            Clip *c = NULL;
+            NSString *path = nil;
+            NSString *from = [file hasPrefix:@"lib "] ? library_folder() : music_folder();
+            read_file([NSURL fileURLWithPath:[from stringByAppendingPathComponent:[file substringFromIndex:4]]], false, &c, &path);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                mtc_take_wav(app, (uint8_t *)word.bytes, word.length, c ? c->samples : (float *)"", c ? c->size : 0);
+                if (c) { free(c->samples); free(c); }
+            });
+        });
+    }
 }
 
 // ---- window ----
@@ -343,6 +483,9 @@ static bool take_clip(NSURL *url, NSString *why, Clip *c, NSString *path) {
     stepped = CACurrentMediaTime();
     mtc_step(app, stepped);
     pump();
+    read_bank();
+    read_library();
+    read_photos();
 }
 
 - (void)tick { if (CACurrentMediaTime() - stepped > 0.04) [self step]; }
@@ -470,7 +613,7 @@ enum { LARGEST_PATCH = 1 << 20 };
     if (reading) return;
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.allowedContentTypes = @[UTTypeAudio, UTTypeMPEG4Movie, UTTypeQuickTimeMovie];
-    panel.message = @"Choose a sound for this tape: M4A, MP3, WAV, AIFF or the sound of an MP4";
+    panel.message = @"Choose a sound: M4A, MP3, WAV, AIFF or the sound of an MP4";
     [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse answer) {
         if (answer == NSModalResponseOK && panel.URL) [self load:panel.URL]; else mtc_refuse_file(app, (uint8_t *)"", 0);
     }];

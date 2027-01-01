@@ -1,0 +1,171 @@
+/// Turns a photo into pixel art: small, sharp, with few colours and a dark line around it.
+namespace manticore
+
+@derive(Copy)
+priv struct Tone { priv r: f64, priv g: f64, priv b: f64 }
+
+priv fn Tone.light(t: Tone) -> f64 { t.r * 0.3 + t.g * 0.59 + t.b * 0.11 }
+
+priv fn Tone.far(t: Tone, o: Tone) -> f64 { (t.r - o.r) * (t.r - o.r) + (t.g - o.g) * (t.g - o.g) + (t.b - o.b) * (t.b - o.b) }
+
+priv fn Tone.part(t: Tone, which: u64) -> f64 { if which == 0 { t.r } else if which == 1 { t.g } else { t.b } }
+
+/// How far apart the colours are in red, green or blue, whichever is most.
+priv fn widest(tones: [Tone]) -> (u64, f64) {
+    let best: (u64, f64) = (0, -1.0)
+    for which in 0..3 {
+        let low: f64 = 1000000.0
+        let high: f64 = -1000000.0
+        for t in tones {
+            low = std.f64.min(low, t.part(which))
+            high = std.f64.max(high, t.part(which))
+        }
+        if high - low > best.1 { best = (which, high - low) }
+    }
+    best
+}
+
+priv fn middle(tones: [Tone]) -> Tone {
+    let sum = Tone { r: 0.0, g: 0.0, b: 0.0 }
+    for t in tones { sum = Tone { r: sum.r + t.r, g: sum.g + t.g, b: sum.b + t.b } }
+    let n = std.num.max(tones.len(), 1).to_f64()
+    Tone { r: sum.r / n, g: sum.g / n, b: sum.b / n }
+}
+
+priv fn nearest(t: Tone, palette: [Tone]) -> u64 {
+    let best: u64 = 0
+    let how: f64 = 1.0e12
+    for i in 0..palette.len() {
+        let far = t.far(palette[i])
+        if far < how {
+            how = far
+            best = i
+        }
+    }
+    best
+}
+
+/// The few colours that suit a picture best: cuts the cloud of colours in two, again and again, and then moves each to its middle.
+priv fn palette_of(tones: [Tone], count: u64) -> Vec<Tone> {
+    let boxes: Vec<Vec<Tone>> = [tones.to_vec()]
+    while boxes.len() < count {
+        let pick: u64 = 0
+        let most: f64 = 0.0
+        for i in 0..boxes.len() {
+            if boxes[i].len() < 2 { continue }
+            let (_, wide) = widest(boxes[i])
+            let score = wide * std.f64.sqrt(boxes[i].len().to_f64())
+            if score > most {
+                most = score
+                pick = i
+            }
+        }
+        if most <= 0.0 { break }
+        let (which, _) = widest(boxes[pick])
+        let all = std.mem.take(mut boxes[pick])
+        all.sort_by { a, b => round(a.part(which) * 64.0).cmp(round(b.part(which) * 64.0)) }
+        let half = all.len() / 2
+        boxes[pick] = all[0..half].to_vec()
+        boxes.push(all[half..].to_vec())
+    }
+    let out: Vec<Tone> = []
+    for b in boxes { out.push(middle(b)) }
+    for _ in 0..2 {
+        let near: Vec<Vec<Tone>> = []
+        for _ in 0..out.len() { near.push([]) }
+        for t in tones { near[nearest(t, out)].push(t) }
+        for i in 0..out.len() { if !near[i].is_empty() { out[i] = middle(near[i]) } }
+    }
+    out
+}
+
+/// A photo in the largest size that fits in `most_w` and `most_h`, line around it included. Its pixels are `0xAARRGGBB`, with the colours already
+/// multiplied with how solid they are. What stands upright and is narrow gets laid down.
+pub fn pixel_art(photo: [u32], photo_w: i64, photo_h: i64, most_w: i64, most_h: i64, colours: u64) -> Picture {
+    if photo_w < 1 || photo_h < 1 || photo.len() != (photo_w * photo_h).to_u64() { return Picture.new(0, 0) }
+    let lying = photo_h > photo_w * 2
+    let pw = if lying { photo_h } else { photo_w }
+    let ph = if lying { photo_w } else { photo_h }
+    let small = std.f64.min(1.0, std.f64.min((most_w - 2).to_f64() / pw.to_f64(), (most_h - 2).to_f64() / ph.to_f64()))
+    let w = std.num.max((pw.to_f64() * small).to_i64(), 1)
+    let h = std.num.max((ph.to_f64() * small).to_i64(), 1)
+    let plain: Vec<Option<Tone>> = []
+    for y in ZERO..h {
+        for x in ZERO..w {
+            let left = x * pw / w
+            let top = y * ph / h
+            let right = std.num.max((x + 1) * pw / w, left + 1)
+            let bottom = std.num.max((y + 1) * ph / h, top + 1)
+            let sum: [u64; 4] = [0, 0, 0, 0]
+            for j in top..bottom {
+                for i in left..right {
+                    let c = photo[(if lying { (photo_h - 1 - i) * photo_w + j } else { j * photo_w + i }).to_u64()]
+                    for k in 0..4 { sum[k] += (c >> (k * 8).to_u32() & 255).to_u64() }
+                }
+            }
+            let solid = sum[3].to_f64()
+            plain.push(if solid < ((right - left) * (bottom - top)).to_f64() * 128.0 { .None } else { .Some(Tone { r: sum[2].to_f64() * 255.0 / solid, g: sum[1].to_f64() * 255.0 / solid, b: sum[0].to_f64() * 255.0 / solid }) })
+        }
+    }
+    // Small pictures get soft. What is lighter or darker than its neighbours becomes more so.
+    let sharp: Vec<Option<Tone>> = []
+    let lights: Vec<f64> = []
+    for y in ZERO..h {
+        for x in ZERO..w {
+            let .Some(t) = plain[(y * w + x).to_u64()] else {
+                sharp.push(.None)
+                continue
+            }
+            let sum: f64 = 0.0
+            let n: f64 = 0.0
+            for d in [(0i64, -1i64), (0, 1), (-1, 0), (1, 0)] {
+                let (dx, dy) = d
+                if x + dx < 0 || y + dy < 0 || x + dx >= w || y + dy >= h { continue }
+                if plain[((y + dy) * w + x + dx).to_u64()] is .Some(o) {
+                    sum += o.light()
+                    n += 1.0
+                }
+            }
+            let more = if n > 0.0 { (t.light() - sum / n) * 0.9 } else { 0.0 }
+            let s = Tone { r: t.r + more, g: t.g + more, b: t.b + more }
+            lights.push(s.light())
+            sharp.push(.Some(s))
+        }
+    }
+    let out = Picture.new(w + 2, h + 2)
+    if lights.is_empty() { return out }
+    // From nearly black to nearly white, and with richer colours.
+    lights.sort_by { a, b => round(a * 64.0).cmp(round(b * 64.0)) }
+    let low = lights[lights.len() / 50]
+    let high = lights[lights.len() - 1 - lights.len() / 50]
+    let gain = std.f64.min(215.0 / std.f64.max(high - low, 1.0), 2.2)
+    let rich = std.f64.min(gain, 1.5) * 1.25
+    let tones: Vec<Tone> = []
+    for s in sharp {
+        if s is .Some(t) {
+            let l = t.light()
+            let m = 28.0 + (l - low) * gain
+            tones.push(Tone { r: std.f64.clamp(m + (t.r - l) * rich, 0.0, 255.0), g: std.f64.clamp(m + (t.g - l) * rich, 0.0, 255.0), b: std.f64.clamp(m + (t.b - l) * rich, 0.0, 255.0) })
+        }
+    }
+    let palette = palette_of(tones, colours)
+    let k: u64 = 0
+    for y in ZERO..h {
+        for x in ZERO..w {
+            if sharp[(y * w + x).to_u64()] is .None { continue }
+            let t = palette[nearest(tones[k], palette)]
+            k += 1
+            out.px[((y + 1) * out.w + x + 1).to_u64()] = 0xff000000 | t.r.to_u32() << 16 | t.g.to_u32() << 8 | t.b.to_u32()
+            // The line around it.
+            for d in [(0i64, 1i64), (2, 1), (1, 0), (1, 2)] {
+                let (dx, dy) = d
+                let at = ((y + dy) * out.w + x + dx).to_u64()
+                if out.px[at] == 0 { out.px[at] = EDGE }
+            }
+        }
+    }
+    out
+}
+
+/// The colour of that line.
+priv const EDGE: u32 = 0xff0a0508

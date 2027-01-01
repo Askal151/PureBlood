@@ -1,0 +1,285 @@
+namespace manticore
+
+priv fn desk_with_cables() -> App {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.step(1.01)
+    a
+}
+
+/// Goes from place to place with the button held, in small steps.
+priv fn draw_way(mut a: App, places: [Spot]) {
+    a.mouse_down(places[0].x.to_f64(), places[0].y.to_f64(), false)
+    for i in 1..places.len() {
+        for t in 1..21 {
+            let u = t.to_f64() / 20.0
+            a.mouse_move(places[i - 1].x.to_f64() * (1.0 - u) + places[i].x.to_f64() * u, places[i - 1].y.to_f64() * (1.0 - u) + places[i].y.to_f64() * u, false)
+            a.step(a.now + 0.01)
+        }
+    }
+    a.mouse_up()
+    a.step(a.now + 0.02)
+}
+
+/// How far the nearest point of a cable is from a place.
+priv fn off(a: App, cable: u64, x: i64, y: i64) -> f64 {
+    let best = 100000.0
+    for q in a.ropes[cable].points() { best = std.f64.min(best, std.f64.hypot((q.x - x).to_f64(), (q.y - y).to_f64())) }
+    best
+}
+
+/// The sum of all turns along a cable.
+priv fn bends(r: Rope) -> f64 {
+    let sum = 0.0
+    for i in 1..r.route.len() - 1 { sum += std.f64.abs(r.route[i - 1].x - r.route[i].x * 2.0 + r.route[i + 1].x) + std.f64.abs(r.route[i - 1].y - r.route[i].y * 2.0 + r.route[i + 1].y) }
+    sum
+}
+
+// The output of LINE IN, and the fourth input of the mixer.
+priv const ROUTE_FROM: Spot = Spot { x: 290, y: 42 }
+priv const ROUTE_TO: Spot = Spot { x: 285, y: 232 }
+
+/// The cable from LINE IN to the mixer, on a wide way round.
+priv fn lay_around(mut a: App) -> u64 {
+    draw_way(mut a, [ROUTE_FROM, ROUTE_TO])
+    let c = a.cables.len() - 1
+    a.history.due = true
+    a.lay_cable(c, [pin(380.0, 22.0), pin(480.0, 30.0), pin(480.0, 120.0), pin(470.0, 210.0), pin(330.0, 215.0)])
+    c
+}
+
+test "a new cable hangs, whichever way it is dragged" {
+    let a = desk_with_cables()
+    draw_way(mut a, [ROUTE_FROM, Spot { x: 480, y: 20 }, Spot { x: 480, y: 215 }, Spot { x: 330, y: 215 }, ROUTE_TO])
+    let c = a.cables.len() - 1
+    assert a.cables[c].from == 1 && a.cables[c].to == 5 && a.cables[c].port == 3 && !a.ropes[c].laid()
+    // A cable with a route that is pulled out and plugged in again hangs too.
+    let d = lay_around(mut a)
+    assert a.ropes[d].laid()
+    draw_way(mut a, [ROUTE_TO, Spot { x: 300, y: 200 }, ROUTE_TO])
+    assert a.cables[a.cables.len() - 1].port == 3 && !a.ropes[a.cables.len() - 1].laid()
+}
+
+test "a route is kept in files and when it is undone" {
+    let a = desk_with_cables()
+    let c = lay_around(mut a)
+    for i in 0..120 { a.step(a.now + 0.02) }
+    assert off(a, c, 480, 120) < 1.5
+    assert a.draw(DESK_W, DESK_H)
+    let text = a.scene().text.clone()
+    assert text.contains("\nroute ")
+    let b = desk_with_cables()
+    assert b.load_patch("way", a.patch_text())
+    assert b.patch_text() == a.patch_text()
+    a.act(.Undo)
+    assert !a.scene().text.contains("\nroute ") && a.cables.len() == c + 1
+    a.act(.Redo)
+    assert a.scene().text == text && a.ropes[a.cables.len() - 1].laid()
+}
+
+test "the way of a cable goes along with its box" {
+    let a = desk_with_cables()
+    let c = lay_around(mut a)
+    let old = a.ropes[c].route.clone()
+    a.nodes[1].y += 40
+    a.nodes[5].y += 40
+    a.step(a.now + 0.02)
+    for i in 0..old.len() { assert std.f64.abs(a.ropes[c].route[i].y - old[i].y - 40.0) < 0.001 && a.ropes[c].route[i].x == old[i].x }
+}
+
+test "a cable can be bent, tidied, let loose and pulled out" {
+    let a = desk_with_cables()
+    draw_way(mut a, [ROUTE_FROM, ROUTE_TO])
+    for i in 0..200 { a.step(a.now + 0.02) }
+    let _ = a.draw(DESK_W, DESK_H)
+    let c = a.cables.len() - 1
+    let count = a.cables.len()
+    // A place of the cable where no button or knob is.
+    let at: Option<Spot> = .None
+    for q in a.ropes[c].points() {
+        a.mouse_move(q.x.to_f64(), q.y.to_f64(), false)
+        if a.hint_text().starts_with("HOLD IT") { at = .Some(q) }
+    }
+    let .Some(place) = at else {
+        assert false
+        return
+    }
+    draw_way(mut a, [place, Spot { x: place.x + 60, y: place.y - 30 }])
+    assert a.cables.len() == count && a.ropes[c].laid() && a.tag is .None
+    assert off(a, c, place.x + 60, place.y - 30) < 8.0
+    let _ = a.draw(DESK_W, DESK_H)
+    // The right button opens the menu. Each TIDY makes the cable smoother.
+    for button in [0u64, 1, 2] {
+        for i in 0..100 { a.step(a.now + 0.02) }
+        let _ = a.draw(DESK_W, DESK_H)
+        let found: Option<Spot> = .None
+        for q in a.ropes[c].points() {
+            a.mouse_move(q.x.to_f64(), q.y.to_f64(), false)
+            if a.hint_text().starts_with("HOLD IT") { found = .Some(q) }
+        }
+        let .Some(q) = found else {
+        assert false
+        return
+    }
+        // The left button alone opens nothing.
+        a.mouse_down(q.x.to_f64(), q.y.to_f64(), false)
+        a.mouse_up()
+        assert a.tag is .None && a.cables.len() == count
+        a.right_click(q.x.to_f64(), q.y.to_f64())
+        assert a.sheet is .None
+        let .Some(t) = a.tag else {
+        assert false
+        return
+    }
+        assert t.cable == c && a.cables.len() == count
+        assert a.draw(DESK_W, DESK_H)
+        let x = (t.x + (if button == 0 { 10 } else if button == 1 { 40 } else { 70 })).to_f64()
+        let y = (t.y + 7).to_f64()
+        let was = if a.ropes[c].laid() { bends(a.ropes[c]) } else { 0.0 }
+        let times: u64 = if button == 0 { 3 } else { 1 }
+        for k in 0..times {
+            a.mouse_down(x, y, false)
+            a.mouse_up()
+            a.step(a.now + 0.02)
+        }
+        if button == 0 { assert a.ropes[c].laid() && bends(a.ropes[c]) < was * 0.6 && a.tag is .Some(_) }
+        if button == 1 { assert !a.ropes[c].laid() && a.tag is .None }
+        if button == 2 { assert a.cables.len() == count - 1 && a.tag is .None }
+    }
+}
+
+test "a route in a file is checked" {
+    let start = "MANTICORE PATCH 1\nbox warm 1 2\nbox echo 90 2\n"
+    for bad in ["route 1 2\n", "cable 0 1 0 0\nroute\n", "cable 0 1 0 0\nroute 1\n", "cable 0 1 0 0\nroute nan 2\n", "cable 0 1 0 0\nroute 99999 2\n"] { assert !read_patch("$start$bad").why.is_empty() }
+    let long = "${start}cable 0 1 0 0\nroute"
+    for _ in 0..ROUTE_MOST + 1 { long.push(" 1 2") }
+    assert !read_patch(long).why.is_empty()
+    assert read_patch("${start}cable 0 1 0 0\nroute 5 -6 7 8\n").routes[0].len() == 2
+}
+
+/// A route that wobbles from left to right.
+priv fn wobbly() -> Vec<Pin> {
+    let out: Vec<Pin> = []
+    for i in 1..40 { out.push(pin(i.to_f64() * 12.0, 100.0 + std.f64.sin(i.to_f64() * 0.9) * 9.0)) }
+    out
+}
+
+/// How far a piece of a route is from being level, on average.
+priv fn wobble(route: [Pin], from: f64, to: f64) -> f64 {
+    let sum = 0.0
+    let count: f64 = 0.0
+    for q in route {
+        if q.x < from || q.x > to { continue }
+        sum += std.f64.abs(q.y - 100.0)
+        count += 1.0
+    }
+    sum / count
+}
+
+test "fingers that run along a cable smooth what they have passed, and nothing else" {
+    let from = End { x: 0, y: 100, dx: 1, dy: 0, reach: 0 }
+    let to = End { x: 480, y: 100, dx: -1, dy: 0, reach: 0 }
+    let old = wobbly()
+    let f = Fingers.new(from, to, old, 60.0, 100.0)
+    for i in 0..61 {
+        f.move_to(60.0 + i.to_f64() * 4.0, 100.0)
+        f.smooth(0.07)
+    }
+    let new = f.route()
+    assert std.f64.abs(f.place().x - 300.0) < 6.0
+    assert wobble(new, 90.0, 210.0) < wobble(old, 90.0, 210.0) * 0.3
+    for i in 0..old.len() { if old[i].x > 400.0 { assert std.f64.abs(new[i].y - old[i].y) < 0.001 } }
+    // Back the same way: the more often, the straighter.
+    let once = wobble(new, 90.0, 210.0)
+    for i in 0..61 { f.move_to(300.0 - i.to_f64() * 4.0, 100.0) }
+    assert wobble(f.route(), 90.0, 210.0) < once
+    // To a side, the cable comes along, and the plugs stay.
+    for i in 0..41 { f.move_to(60.0 + i.to_f64() * 2.0, 100.0 + i.to_f64() * 3.0) }
+    assert std.f64.hypot(f.place().x - 140.0, f.place().y - 220.0) < 8.0
+    assert f.line[0] == pin(0.0, 100.0) && f.line[f.line.len() - 1] == pin(480.0, 100.0)
+    for i in 1..f.line.len() { assert std.f64.hypot(f.line[i].x - f.line[i - 1].x, f.line[i].y - f.line[i - 1].y) < 40.0 }
+}
+
+/// Pulls a cable from one place to another with a steady hand, and lets go.
+priv fn pull_at(from: End, to: End, route: [Pin], x: f64, y: f64, to_x: f64, to_y: f64) -> Vec<Pin> {
+    let f = Fingers.new(from, to, route, x, y)
+    for i in 1..31 {
+        f.move_to(x + (to_x - x) * i.to_f64() / 30.0, y + (to_y - y) * i.to_f64() / 30.0)
+        f.smooth(0.07)
+    }
+    f.release()
+    even_route(from, to, f.route())
+}
+
+test "a place that was pulled stays when another one is pulled" {
+    let from = End { x: 0, y: 100, dx: 1, dy: 0, reach: 0 }
+    let to = End { x: 480, y: 100, dx: -1, dy: 0, reach: 0 }
+    let up = pull_at(from, to, even_route(from, to, []), 180.0, 100.0, 180.0, 40.0)
+    let held: Vec<Pin> = []
+    for q in up { if q.held { held.push(q) } }
+    assert held.len() == 1 && std.f64.hypot(held[0].x - 180.0, held[0].y - 40.0) < 8.0
+    // Another one near it goes down.
+    let down = pull_at(from, to, up, 260.0, 90.0, 260.0, 180.0)
+    let count: u64 = 0
+    for q in down { if q.held { count += 1 } }
+    assert count == 2 && down.contains(held[0])
+    // What is on the other side of the held place hasn't moved either.
+    for q in down {
+        if q.x > 170.0 { continue }
+        let near = 1000.0
+        for i in 1..up.len() { near = std.f64.min(near, beside(up[i - 1], up[i], q)) }
+        assert near < 3.0
+    }
+    // The place itself can be taken again.
+    let again = pull_at(from, to, down, held[0].x, held[0].y, held[0].x, 20.0)
+    let left: u64 = 0
+    for q in again { if q.held { left += 1 } }
+    assert left == 2 && !again.contains(held[0])
+    // It is the same with one pull, if the fingers rest in between.
+    let f = Fingers.new(from, to, even_route(from, to, []), 180.0, 100.0)
+    for i in 0..31 { f.move_to(180.0, 100.0 - i.to_f64() * 2.0) }
+    f.hold()
+    let top = f.place()
+    for i in 0..41 { f.move_to(180.0 + i.to_f64() * 3.0, 40.0 + i.to_f64() * 3.0) }
+    f.release()
+    assert f.route().contains(Pin { x: top.x, y: top.y, held: true })
+}
+
+test "held places are kept in files, and stay when one box moves" {
+    let text = "MANTICORE PATCH 1\nbox warm 1 2\nbox echo 90 2\ncable 0 1 0 0\nroute 5 -6 7 8 9 10\nheld 1\n"
+    let s = read_patch(text)
+    assert s.why.is_empty() && s.routes[0][1] == Pin { x: 7.0, y: 8.0, held: true } && !s.routes[0][0].held
+    assert !read_patch("${text}held 3\n").why.is_empty()
+    let from = End { x: 0, y: 100, dx: 1, dy: 0, reach: 0 }
+    let to = End { x: 480, y: 100, dx: -1, dy: 0, reach: 0 }
+    let r = Rope.new(from, to)
+    r.lay(from, to, [pin(100.0, 80.0), Pin { x: 200.0, y: 40.0, held: true }, pin(300.0, 80.0)])
+    r.follow(End { y: 160, ..from }, to)
+    assert r.route[0].y > 80.0 && r.route[1].y == 40.0 && r.route[2].y == 80.0
+    r.follow(End { y: 180, ..from }, End { y: 120, ..to })
+    assert r.route[1].y == 60.0
+}
+
+test "a cable over a knob is what the mouse gets" {
+    let a = desk_with_cables()
+    draw_way(mut a, [ROUTE_FROM, ROUTE_TO])
+    let c = a.cables.len() - 1
+    // Over the HEAT knob of WARM.
+    let x = a.nodes[4].x + 13
+    let y = a.nodes[4].y + 18
+    a.mouse_move(x.to_f64(), y.to_f64(), false)
+    assert !a.hint_text().starts_with("HOLD IT")
+    a.lay_cable(c, [pin((x - 30).to_f64(), (y - 4).to_f64()), pin(x.to_f64(), y.to_f64()), pin((x + 30).to_f64(), (y + 4).to_f64())])
+    for i in 0..60 { a.step(a.now + 0.02) }
+    let _ = a.draw(DESK_W, DESK_H)
+    a.mouse_move(x.to_f64(), y.to_f64(), false)
+    assert a.hint_text().starts_with("HOLD IT")
+    let was = a.nodes[4].knobs[0].value
+    draw_way(mut a, [Spot { x, y }, Spot { x, y: y - 20 }])
+    assert a.nodes[4].knobs[0].value == was && off(a, c, x, y - 20) < 8.0
+}

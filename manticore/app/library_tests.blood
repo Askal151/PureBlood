@@ -1,0 +1,177 @@
+namespace manticore
+
+priv const TWO_PACKS: str = "pack Lab\nname The Lab\nabout Real ones.\ncredit Recorded by the lab.\nmore No licence.\ngroup A|Bamboo|Bali\ntext Made of bamboo.\npart A/ONE/AUDIO|ONE\ntext The first.\nsound do-1.wav\nsound re-1.wav\nsound ../up.wav\nsound notes.txt\npart A/TWO|TWO\nsound x.mp3\ngroup B|Skin|\npart B/DRUM|DRUM\nsound tak.wav\nnonsense\npart broken\npack Loose\npart |SOUNDS\nsound hit_1.aif\n"
+
+priv fn browsing() -> App {
+    let a = ready()
+    let _ = a.key('B', true)
+    let _ = a.key('L', true)
+    assert a.banking && a.browsing && std.mem.replace(mut a.library.wanted, false)
+    a.take_library(TWO_PACKS)
+    a
+}
+
+priv fn a_gong() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in ZERO..60000 { out.push((std.f64.sin(i.to_f64() * 0.05) * std.f64.exp(0.0 - i.to_f64() / 20000.0) * 0.5).to_f32()) }
+    out
+}
+
+/// Clicks the middle of the first place on the screen that means this.
+priv fn click_on(mut a: App, want: LibraryHit) {
+    let o = a.centre()
+    for y in ZERO..380 {
+        for x in ZERO..640 {
+            if a.library.at(x, y) != want { continue }
+            a.mouse_down((x + 3 + o.x).to_f64(), (y + 3 + o.y).to_f64(), false)
+            a.mouse_up()
+            return
+        }
+    }
+    assert false
+}
+
+test "the library sorts sounds in groups, and leaves out what it can't use" {
+    let a = browsing()
+    let l: view Library = a.library
+    assert l.topics.len() == 8 && l.topics[0].title == "The Lab" && l.topics[0].credit == "Recorded by the lab."
+    assert l.count(0) == 4 && l.count(1) == 3 && l.count(2) == 2 && l.count(7) == 1
+    assert l.topics[1].place == "Bali" && l.topics[1].text == ["Made of bamboo."] && l.topics[2].sounds == ["do-1.wav", "re-1.wav"]
+    assert l.inside(0) == [1u64, 4] && l.inside(1) == [2u64, 3] && l.inside(6) == [7u64]
+    // Only what is open shows its inside.
+    assert l.rows() == [0u64, 1, 4, 6]
+    a.choose_topic(3)
+    assert a.library.rows() == [0u64, 1, 2, 3, 4, 6]
+    a.choose_topic(6)
+    assert a.library.rows() == [0u64, 6, 7]
+    // The same place stays open when the folders are read again.
+    a.take_library("${TWO_PACKS}pack More\n")
+    assert a.library.topics.len() == 9 && a.library.chosen == 6
+    a.take_library("")
+    assert a.library.topics.is_empty() && a.library.at(20, 40) == .Nothing
+    let _ = a.draw(DESK_W, DESK_H)
+}
+
+test "a path of the library stays inside it" {
+    for bad in ["a.wav", "/a/b.wav", "a/../b.wav", "a/./b.wav", "a//b.wav", "a/.b.wav", "a/b.txt", "a/b:c.wav", "a\\b/c.wav", "../a/b.wav", "a/b.wav\n"] { assert !library_path(bad) }
+    assert library_path("Sonic Lab/IDSA/INA/AUDIO/do-1.wav") && library_path("a/B.AIFF")
+    assert library_name("Sonic Lab/IDSA/UNER_RUA/AUDIO/do-1.wav") == "UNER RUA DO-1" && library_name("a/kick 2.5.mp3") == "A KICK 2.5"
+    let start = "MANTICORE PATCH 1\n"
+    assert !read_patch("${start}sound 1 0 900 lib ../a/b.wav\n").why.is_empty() && !read_patch("${start}sound 1 0 900 lib a.wav\n").why.is_empty()
+    assert read_patch("${start}sound 1 0 900 lib Lab/a b.wav\n").why.is_empty()
+}
+
+test "a sound of the library is heard, and goes into a free slot and back out" {
+    let a = browsing()
+    assert a.bank.chosen == 12
+    click_on(mut a, .Topic(1))
+    click_on(mut a, .Topic(2))
+    a.use_library(.Put)
+    assert a.bank.slots[12].source.is_empty()
+    click_on(mut a, .Sound(1))
+    let source = "lib Lab/A/ONE/AUDIO/re-1.wav"
+    assert a.bank.wants.len() == 1 && a.bank.wants[0] == source && !a.library_ready()
+    let _ = a.draw(DESK_W, DESK_H)
+    a.take_wav(source, a_gong())
+    assert a.library_ready() && a.cutter_new && !a.cutting
+    if a.cutter is .Some(c) { assert c.playing && c.starts == a.plays }
+    // Once more needs no file, but a new number for the host.
+    let before = a.plays
+    let _ = a.key(' ', true)
+    assert a.plays == before + 1
+    let _ = a.draw(DESK_W, DESK_H)
+    let _ = a.key(13, true)
+    a.step(2.0)
+    assert a.bank.slots[12].source == source && a.bank.slots[12].name() == "ONE RE-1" && a.bank.slots[12].samples.len() > 50000
+    assert a.library.credit_of(source) == "Recorded by the lab."
+    let text = a.patch_text()
+    assert text.contains(source)
+    let _ = a.key(27, true)
+    assert !a.browsing && a.banking
+    let _ = a.draw(DESK_W, DESK_H)
+    assert a.travel(false) && a.bank.slots[12].source.is_empty() && a.travel(true) && a.bank.slots[12].source == source
+    let b = ready()
+    assert b.load_patch("x", text) && b.bank.wants.contains(source)
+    b.take_wav(source, a_gong())
+    assert b.patch_text() == text && !b.bank.slots[12].samples.is_empty()
+}
+
+test "a sound from the library can be cut first, and is for the row that asked" {
+    let a = ready()
+    let id = a.add_box(STEPPER, 40, 40)
+    a.open_bank(.Some((id, 2)))
+    a.open_library()
+    a.take_library(TWO_PACKS)
+    a.choose_topic(5)
+    let _ = a.type_sign(2)
+    assert a.library.source == "lib Lab/B/DRUM/tak.wav"
+    a.take_wav(a.library.source.clone(), a_gong())
+    click_on(mut a, .Slot(14))
+    a.use_library(.Cut)
+    assert a.cutting
+    a.cut(.Use)
+    assert !a.cutting && a.browsing && a.bank.slots[14].source == "lib Lab/B/DRUM/tak.wav" && a.nodes[id].lanes[2].sound == 14
+    // A file that is gone says so, and can't be used.
+    a.choose_topic(2)
+    a.try_sound(0)
+    a.take_wav(a.library.source.clone(), [])
+    assert a.library.lost && !a.library_ready()
+}
+
+test "a second sound in the cutter plays at the first press" {
+    let a = ready()
+    for _ in 0..2 {
+        a.file_slot = .Some(3)
+        assert a.take_file("x", "~/Music/Manticore/x.wav", a_gong())
+        let old = a.plays
+        a.cut(.Play)
+        if a.cutter is .Some(c) { assert c.playing && c.starts == old + 1 }
+        a.cut(.Close)
+    }
+}
+
+test "long texts are broken between words" {
+    assert wrapped("one two three", 7) == ["one two", "three"] && wrapped("abcdefghij kl", 4) == ["abcd", "efgh", "ij", "kl"] && wrapped("", 5).is_empty()
+}
+
+/// A red square of 40 pixels on see-through ground, with a bright stripe.
+priv fn a_photo() -> Vec<u32> {
+    let out: Vec<u32> = []
+    for y in ZERO..60 { for x in ZERO..60 { out.push(if x < 10 || y < 10 || x >= 50 || y >= 50 { 0 } else if x >= 28 && x < 32 { 0xffffffee } else { 0xffaa2010 }) } }
+    out
+}
+
+test "a photo becomes small, with few colours and a line around it" {
+    let p = pixel_art(a_photo(), 60, 60, 32, 32, 6)
+    assert p.w == 32 && p.h == 32
+    let seen: Vec<u32> = []
+    for c in p.px { if c != 0 && !seen.contains(c) { seen.push(c) } }
+    assert seen.len() >= 3 && seen.len() <= 7 && p.px[0] == 0
+    // The same photo is the same picture each time.
+    assert pixel_art(a_photo(), 60, 60, 32, 32, 6).px == p.px
+    let flute: Vec<u32> = Vec.filled(20 * 200, 0xff806040)
+    let lying = pixel_art(flute, 20, 200, 100, 50, 4)
+    assert lying.w == 100 && lying.h == 11
+    let clear: Vec<u32> = Vec.filled(100, 0)
+    assert pixel_art([], 5, 5, 10, 10, 4).w == 0 && pixel_art(clear, 10, 10, 10, 10, 4).px[55] == 0
+}
+
+test "the library asks once for the photos that are in sight" {
+    let a = browsing()
+    a.take_library("pack Lab\npicture Lab/no.png\ngroup A|Bamboo|Bali\npart A/ONE|One\npicture A/one.png\ntext Short.\nsound a.wav\npart A/TWO|Two\npicture ../../two.png\nsound b.wav\n")
+    assert a.library.photos_wanted == ["Lab/A/one.png"]
+    a.choose_topic(2)
+    assert a.library.photos_wanted.len() == 1
+    let _ = a.draw(DESK_W, DESK_H)
+    let before = a.frame().px.clone()
+    a.library.take_photo("Lab/A/one.png", 60, 60, a_photo())
+    a.touched = true
+    let _ = a.draw(DESK_W, DESK_H)
+    assert a.frame().px != before
+    a.library.take_photo("Lab/A/other.png", 60, 60, a_photo())
+}
+
+test "large and small letters have their own widths" {
+    assert words_width("iii") == 5 && words_width("") == 0 && words_width("MW") == 11
+    assert fitting("Kolintang", 1000) == "Kolintang" && words_width(fitting("Kolintang", 20)) <= 20
+}

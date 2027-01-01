@@ -1,0 +1,264 @@
+namespace manticore
+
+/// Gives the sound engine the sounds of the bank, in pieces as the host does.
+priv fn bring_sounds(mut a: App, mut s: Sound) {
+    for i in a.bank.due.clone() {
+        let x = a.bank.slots[i].samples.clone()
+        if x.is_empty() { assert s.take("_", i.to_f32()) }
+        let at: u64 = 0
+        while at < x.len() {
+            let end = std.num.min(at + 8192, x.len())
+            assert s.fill(BANKED + i, x.len(), at, x[at..end])
+            at = end
+        }
+    }
+    a.bank.due.clear()
+}
+
+priv fn flat(x: f32) -> Vec<f32> { Vec.filled(4000, x) }
+
+priv fn one_step(size: u64) -> Vec<f32> { Vec.filled(size, 0.5) }
+
+/// Plays a stepper for some blocks, left only.
+priv fn hear(mut q: Stepper, mut bank: Sampler, blocks: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let line: Vec<f32> = Vec.filled(128, 0.0)
+    for _ in 0..blocks {
+        q.play(mut bank, mut line)
+        for i in 0..64 { out.push(line[i * 2]) }
+    }
+    out
+}
+
+/// Where sound begins after silence.
+priv fn onsets(x: [f32]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..x.len() { if x[i] != 0.0 && (i == 0 || x[i - 1] == 0.0) { out.push(i) } }
+    out
+}
+
+test "steps begin to the sample, and swing makes every second one late" {
+    let bank = Sampler.new()
+    assert bank.fill(2, 100, 0, one_step(100))
+    let q = Stepper.new(7, 0, 44100.0)
+    // 150 beats a minute: a step takes 8820 samples.
+    for m in [("t", 150.0f32), ("a", 255.0), ("e", 2.0), ("z", 1.0)] {
+        let (name, value) = m
+        assert q.set(name.byte(0), value)
+    }
+    assert onsets(hear(mut q, mut bank, 700)) == [0u64, 8820, 17640, 26460, 35280, 44100]
+    assert q.set('z', 0.0) && q.set('w', 0.5) && q.set('a', 131.0) && q.set('z', 1.0)
+    // The second step is a quarter of a step late, and the next one is in time again.
+    assert onsets(hear(mut q, mut bank, 1200)) == [0u64, 11025, 17640 * 3 + 11025, 17640 * 4]
+    assert !q.set('y', 1.0)
+}
+
+test "a row plays one sound at a time, faster when it is tuned up" {
+    let bank = Sampler.new()
+    assert bank.fill(0, 9000, 0, one_step(8192)) && bank.fill(0, 9000, 8192, one_step(808))
+    let line: Vec<f32> = Vec.filled(128, 0.0)
+    bank.strike(1, 0, 0, 1.0, 2.0, 0)
+    let count: u64 = 0
+    while !bank.hits.is_empty() {
+        for i in 0..128 { line[i] = 0.0 }
+        bank.play(1, mut line)
+        for i in 0..64 { if line[i * 2] != 0.0 { count += 1 } }
+    }
+    assert count == 4500
+    // The old one fades out while the new one begins, and another row doesn't disturb it.
+    bank.strike(1, 0, 0, 1.0, 1.0, 0)
+    bank.strike(1, 0, 0, 1.0, 1.0, 10)
+    bank.strike(1, 1, 0, 1.0, 1.0, 0)
+    for _ in 0..4 { bank.play(1, mut line) }
+    assert bank.hits.len() == 2
+    bank.hush(1)
+    for _ in 0..4 { bank.play(1, mut line) }
+    assert bank.hits.is_empty()
+}
+
+test "a sound can be replaced while it plays, and its memory is used again" {
+    let bank = Sampler.new()
+    let line: Vec<f32> = Vec.filled(128, 0.0)
+    assert bank.fill(3, 4000, 0, flat(0.25))
+    bank.strike(1, 0, 3, 1.0, 1.0, 0)
+    bank.play(1, mut line)
+    assert bank.fill(3, 4000, 0, flat(1.0))
+    for i in 0..128 { line[i] = 0.0 }
+    bank.play(1, mut line)
+    bank.tidy()
+    assert line[100] == 0.25 && bank.takes.len() == 2 && bank.spare.is_empty()
+    for _ in 0..70 {
+        bank.play(1, mut line)
+        bank.tidy()
+    }
+    assert bank.hits.is_empty() && bank.spare.len() == 1
+    assert bank.fill(4, 100, 0, one_step(100))
+    assert bank.takes.len() == 2 && bank.spare.is_empty()
+    // A piece that doesn't fit is refused.
+    assert !bank.fill(4, 20000, 8192, one_step(10)) && !bank.fill(99, 10, 0, one_step(10))
+    bank.empty(4)
+    bank.strike(1, 0, 4, 1.0, 1.0, 0)
+    assert bank.hits.is_empty()
+}
+
+test "the sounds of the kit are loud enough, and end softly" {
+    for n in 0..KIT {
+        let x = one_shot(kit_sound(n), 0, kit_length(n))
+        let top: f32 = 0.0
+        let power: f64 = 0.0
+        for v in x {
+            top = std.f32.max(top, std.f32.abs(v))
+            power += (v * v).to_f64()
+        }
+        assert x.len().to_i64() == kit_length(n) && top > 0.5 && top < 0.601 && std.f32.abs(x[x.len() - 1]) < 0.004
+        assert std.f64.sqrt(power / x.len().to_f64()) > 0.02
+    }
+}
+
+test "a sequencer plays the bank through Pure Data, and its lights follow" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    a.act(.Clear)
+    a.act(.Clear)
+    let id = a.add_box(STEPPER, 20, 30)
+    let amp = a.add_box(AMP, 400, 30)
+    assert a.connect(id, amp, 0, 0)
+    bring_sounds(mut a, mut s)
+    let _ = a.draw(DESK_W, DESK_H)
+    assert play(mut a, mut s, 700) < 0.001
+    assert a.key(' ', true) && a.nodes[id].on
+    assert play(mut a, mut s, 900) > 0.05
+    a.read_log(s.engine.log)
+    assert a.nodes[id].beat >= 0
+    assert a.key(' ', true) && !a.nodes[id].on
+    assert play(mut a, mut s, 900) < 0.001
+    // Taken away while it plays, nothing is left behind.
+    assert a.key(' ', true)
+    let _ = play(mut a, mut s, 20)
+    a.remove_box(id)
+    let _ = play(mut a, mut s, 200)
+    assert s.steppers.is_empty() && s.sampler.hits.is_empty()
+}
+
+test "dragging over the steps sets all of them, and it is one step for undo" {
+    let a = ready()
+    let id = a.add_box(STEPPER, 1300, 20)
+    a.scroll(-2000.0)
+    a.step(2.0)
+    a.history.present = a.scene()
+    let _ = a.draw(DESK_W, DESK_H)
+    let o = Spot { x: a.centre().x - a.pan, y: a.centre().y }
+    let x = (a.nodes[id].x + o.x + beat_x(0) + 5).to_f64()
+    let y = (a.nodes[id].y + o.y + lane_y(3) + 5).to_f64()
+    assert a.nodes[id].lanes[3].steps == 136
+    a.mouse_down(x, y, false)
+    for i in 1..7 { a.mouse_move(x + (i * 13).to_f64(), y, false) }
+    a.mouse_up()
+    assert a.nodes[id].lanes[3].steps == 255
+    a.step(3.0)
+    assert a.travel(false) && a.nodes[id].lanes[3].steps == 136
+    assert a.travel(true) && a.nodes[id].lanes[3].steps == 255
+}
+
+test "a row takes the sound that is clicked in the bank" {
+    let a = ready()
+    let id = a.add_box(STEPPER, 20, 20)
+    a.open_bank(.Some((id, 1)))
+    assert a.bank.chosen == 1
+    a.out.clear()
+    // The ninth slot.
+    a.mouse_down(40.0, 200.0, false)
+    a.mouse_up()
+    assert a.nodes[id].lanes[1].sound == 8 && sent(a, "*") == .Some(8.0) && sent(a, "~f${a.nodes[id].serial}") == .Some(8.0)
+    assert a.sounds_used()[8] == 1
+    assert a.draw(DESK_W, DESK_H)
+    a.step(2.0)
+    assert a.travel(false) && a.nodes[id].lanes[1].sound == 1
+    let _ = a.key(27, true)
+    assert !a.banking
+}
+
+test "a file goes through the cutter into the bank, and a saved desk finds it again" {
+    let a = ready()
+    let sound: Vec<f32> = Vec.filled(100000, 0.0)
+    for i in 30000..50000 { sound[i] = (std.f64.sin(i.to_f64() * 0.05) * 0.2).to_f32() }
+    let _ = a.key('B', true)
+    assert a.banking && a.drop_file(40.0, 300.0) && a.file_slot == .Some(12)
+    assert a.take_file("My Sound", "~/Music/Manticore/My  Sound.wav", sound)
+    assert a.cutting
+    // It skips the silence.
+    if a.cutter is .Some(c) { assert c.start > 29000 && c.start <= 30000 && c.end == 100000 }
+    let _ = a.draw(DESK_W, DESK_H)
+    let _ = a.key(' ', true)
+    if a.cutter is .Some(c) { assert c.playing && c.starts == 1 }
+    let _ = a.key(13, true)
+    a.step(2.0)
+    assert !a.cutting && a.banking && a.bank.slots[12].source == "wav My  Sound.wav" && a.bank.due.contains(12)
+    let long = a.bank.slots[12].samples.len()
+    assert long == (a.bank.slots[12].end - a.bank.slots[12].start).to_u64()
+    let text = a.patch_text()
+    assert text.contains("wav My  Sound.wav\n")
+    // Undo takes it out, and redo still has it without the file.
+    assert a.travel(false) && a.bank.slots[12].source.is_empty()
+    assert a.travel(true) && a.bank.slots[12].samples.len() == long && a.bank.wants.is_empty()
+    // Another day, the host reads the file again.
+    let b = ready()
+    assert b.load_patch("x", text) && b.bank.slots[12].samples.is_empty() && b.bank.wants == ["wav My  Sound.wav"]
+    b.take_wav("wav My  Sound.wav", sound)
+    assert b.bank.slots[12].samples.len() == long && b.patch_text() == text
+    let c = ready()
+    assert c.load_patch("x", text)
+    c.take_wav("wav My  Sound.wav", [])
+    assert c.bank.slots[12].lost
+}
+
+test "a slot can be cut again, emptied and put back" {
+    let a = ready()
+    let _ = a.key('B', true)
+    a.cut_sound(8)
+    assert a.cutting && a.cutter_new
+    if std.mem.take(mut a.cutter) is .Some(open) {
+        let c = open
+        c.choose(1000, 21000)
+        a.cutter = .Some(c)
+    }
+    a.cut(.Use)
+    assert a.bank.slots[8].source == "kit 8" && a.bank.slots[8].samples.len() == (a.bank.slots[8].end - a.bank.slots[8].start).to_u64() && a.bank.slots[8].end < 22000
+    a.use_bank(.Empty)
+    assert a.bank.slots[8].source.is_empty() && a.patch_text().contains("sound 8 0 0\n")
+    a.cut_sound(8)
+    assert !a.cutting
+    a.use_bank(.Reset)
+    assert a.bank.slots[8].untouched(8) && !a.patch_text().contains("sound ")
+}
+
+test "a file can't name sounds outside our folder" {
+    let start = "MANTICORE PATCH 1\n"
+    for bad in ["sound 16 0 0", "sound 1 0 5", "sound 1 5 5 kit 1", "sound 1 0 99999999 kit 1", "sound 1 0 900 kit 12", "sound 1 0 900 wav ../a.wav", "sound 1 0 900 wav /etc/a.wav", "sound 1 0 900 wav .a.wav", "sound 1 0 900 wav a.mp3", "sound 1 0 9000000 wav a.wav", "sound 1 0 0\nsound 1 0 0", "box sequencer 0 0\nlane 4 0 0", "box sequencer 0 0\nlane 0 16 0", "box sequencer 0 0\nlane 0 0 256", "box warm 0 0\nlane 0 0 0"] {
+        assert !read_patch("$start$bad\n").why.is_empty()
+    }
+    assert read_patch("${start}sound 1 5 900 wav a b.wav\nbox sequencer 0 0\nlane 3 15 255\n").why.is_empty()
+}
+
+test "the menu of a cable shows which cable it is for" {
+    let a = ready()
+    for r in mut a.ropes { r.still = true }
+    let _ = a.draw(DESK_W, DESK_H)
+    let points = a.ropes[0].points()
+    let q = points[points.len() / 2]
+    let o = Spot { x: a.centre().x - a.pan, y: a.centre().y }
+    a.right_click((q.x + o.x).to_f64(), (q.y + o.y).to_f64())
+    let .Some(t) = a.tag else {
+        assert false
+        return
+    }
+    let _ = a.draw(DESK_W, DESK_H)
+    let white: u64 = 0
+    for k in a.ropes[t.cable].points() {
+        for i in ZERO..7 { if a.shown.px[((k.y + o.y - 3 + i) * DESK_W + k.x + o.x).to_u64()] == WHITE { white += 1 } }
+    }
+    assert white > 40
+}

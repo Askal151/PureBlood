@@ -49,6 +49,7 @@ priv fn skin(id: u64) -> [u32; 5] {
         TESLA => [0xff231a10, 0xff3c2d1a, 0xff5e4826, 0xff8f7038, 0xffe8cf86]
         LOOPER => [0xff43101a, 0xff701a24, 0xff9c2a30, 0xffc8463e, 0xfff09a78]
         KALIMBA => [0xff3a1c12, 0xff5e301c, 0xff8a4c2a, 0xffb06c3c, 0xffe0a468]
+        STEPPER => [0xff57503f, 0xff9a9078, 0xffc4baa0, 0xffddd5bd, 0xfff6f0dc]
         HALO => [0xff2b2347, 0xff443a6e, 0xff655a98, 0xff8f86c0, 0xffc3bce0]
         _ => [0xff6e5a48, 0xffa08863, 0xffcdb68a, 0xffe9d8b0, 0xfffff2d2]
     }
@@ -151,7 +152,7 @@ priv fn draw_tray(mut p: Picture, shelf: u64) {
     p.dither(left - 23, y + 6, 17, 41, STEEL1, { _, j => j / 44.0 })
     let word: [str; 5] = ["T", "O", "O", "L", "S"]
     for i in 0..5 { p.text(word[i], left - 16, y + 9 + i.to_i64() * 7, INK) }
-    let labels: [str; 20] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "STICKER", "JNB", "BENGAWAN"]
+    let labels: [str; 21] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "SEQUENCER", "STICKER", "JNB", "BENGAWAN"]
     let count = slots(w)
     for side in ZERO..2 {
         if if side == 0 { shelf == 0 } else { shelf + count >= KINDS } { continue }
@@ -220,6 +221,18 @@ priv fn draw_icon(mut p: Picture, kind: u64, x: i64, y: i64) {
         for j in 0..3 { for i in 0..words[j].len() {
             let at = from[j] + i.to_i64() * 4
             p.text(words[j][i..i + 1], x + at, y - 8 + j.to_i64() * 7 - (at + 17) / 10, WHITE)
+        } }
+        return
+    }
+    if kind == STEPPER {
+        p.soft(x - 18, y - 13, 37, 28, INK)
+        p.box(x - 17, y - 12, 35, 25, s[2])
+        p.box(x - 17, y - 12, 35, 1, s[4])
+        p.box(x - 15, y - 10, 31, 4, 0xff231d26)
+        p.box(x - 14, y - 9, 7, 2, LCD_GLOW)
+        for row in 0..4 { for i in 0..8 {
+            let lit = (row * 5 + i * 3) % 7 < 3
+            p.box(x - 15 + i.to_i64() * 4, y - 4 + row.to_i64() * 4, 3, 3, if lit { BEAT_ON[row] } else { s[0] })
         } }
         return
     }
@@ -443,6 +456,7 @@ pub fn draw_still(n: Node) -> Stamp {
         .Fog => still_fog(mut p, n)
         .Tesla => still_tesla(mut p, n)
         .Looper => still_looper(mut p, n)
+        .Stepper => still_stepper(mut p, n)
         .Kalimba => still_kalimba(mut p, n)
         .Sticker => if id == JNB { still_jnb(mut p) } else if id == BENGAWAN { still_bengawan(mut p) } else { still_sticker(mut p) }
     }
@@ -964,6 +978,77 @@ priv fn still_looper(mut p: Picture, n: Node) {
     p.disc(75, 30, 17, 0xff17141c)
     jack(mut p, 5, 42)
     jack(mut p, 144, 30)
+}
+
+/// The colours of the step keys, one for each row.
+priv const BEAT_ON: [u32; 4] = [0xffe5483a, 0xfff08a2c, 0xfff2c544, 0xfff4ecd8]
+priv const BEAT_OFF: [u32; 4] = [0xff6e2c28, 0xff7a4a20, 0xff776327, 0xff7c776a]
+priv const LCD_GLOW: u32 = 0xffff8a3a
+
+/// A drum machine in a bone-coloured plastic case: a dark strip with the names of the sounds, and a field of keys.
+priv fn still_stepper(mut p: Picture, n: Node) {
+    let s = skin(STEPPER)
+    p.soft(0, 0, n.w, n.h, INK)
+    p.soft(1, 1, n.w - 2, n.h - 2, s[2])
+    p.dither(2, 2, n.w - 4, n.h - 4, s[3], { i, j => 0.85 - i / 330.0 - j / 190.0 })
+    p.dither(2, 2, n.w - 4, n.h - 4, s[1], { i, j => i / 420.0 + j / 300.0 - 0.45 })
+    p.box(2, 1, n.w - 4, 1, s[4])
+    p.box(1, 2, 1, n.h - 4, s[4])
+    p.box(2, n.h - 2, n.w - 4, 1, s[1])
+    p.text("SEQUENCER", 8, 5, s[0], 2)
+    p.text("8 STEPS", 84, 9, s[0])
+    p.box(118, 6, 86, 1, 0xffe5483a)
+    p.box(118, 8, 86, 1, 0xfff08a2c)
+    p.box(118, 10, 86, 1, 0xfff2c544)
+    p.text("SOUND", 8, 19, s[0])
+    p.centered("TUNE", 71, 17, s[0])
+    p.centered("LEVEL", 92, 17, s[0])
+    for i in 0..BEATS { p.text("${i + 1}", beat_x(i) + 4, 17, if i % 4 == 0 { 0xffb02c24 } else { s[0] }) }
+    // The keys sit in one deep black plate.
+    p.soft(beat_x(0) - 3, lane_y(0) - 3, 106, 84, INK)
+    p.box(beat_x(0) - 2, lane_y(3) + 17, 104, 1, s[4])
+    for row in 0..ROWS {
+        p.soft(6, lane_y(row) - 1, 53, 16, INK)
+        p.box(7, lane_y(row) + 15, 51, 1, s[4])
+    }
+    p.box(6, 109, n.w - 12, 1, s[1])
+    p.box(6, 110, n.w - 12, 1, s[4])
+    for k in 8..11 { p.centered(n.knobs[k].label, n.knobs[k].x + 1, n.knobs[k].y + 12, s[0]) }
+    p.soft(136, 116, 50, 26, INK)
+    jack(mut p, 203, 129)
+    p.text("OUT", 197, 138, s[0])
+}
+
+/// The keys glow in the colour of their row, and the step that is heard is bright.
+priv fn moving_stepper(mut p: Picture, n: Node) {
+    for row in 0..ROWS { for i in 0..BEATS {
+        let on = (n.lanes[row].steps >> i) & 1 == 1
+        let now = n.on && n.beat == i.to_i64()
+        let x = beat_x(i)
+        let y = lane_y(row)
+        let down: i64 = if on { 1 } else { 0 }
+        p.soft(x, y + down, 11, 14 - down, if on { if now { WHITE } else { BEAT_ON[row] } } else if now { 0xff8d8494 } else { 0xff4b4352 })
+        p.box(x + 1, y + down, 9, 1, if on { WHITE } else { 0xff73697c })
+        p.box(x + 3, y + 9 + down, 5, 2, if on { if now { BEAT_ON[row] } else { BEAT_OFF[row] } } else { INK })
+        if now && on { p.dither_even(x - 1, y - 2, 13, 2, BEAT_ON[row], 0.5) }
+    } }
+    let down: i64 = if n.pressed is .Some(.Switch) { 1 } else { 0 }
+    p.soft(138, 118 + down, 46, 21 - down, if n.on { GREEN } else { 0xffb02c24 })
+    p.box(139, 118 + down, 44, 1, WHITE)
+    p.centered(if n.on { "STOP" } else { "PLAY" }, 162, 126 + down, if n.on { INK } else { WHITE })
+}
+
+/// The names of the sounds on the small displays of a sequencer. A display flashes when its sound starts.
+pub fn draw_lanes(mut p: Picture, n: Node, bank: Bank, over: Option<u64>) {
+    for row in 0..ROWS {
+        let y = n.y + lane_y(row)
+        let s = n.lanes[row].sound
+        let hit = n.on && n.beat >= 0 && (n.lanes[row].steps >> std.num.max(n.beat, 0).to_u64()) & 1 == 1
+        p.soft(n.x + 7, y, 51, 14, if hit { 0xff5a2410 } else { 0xff2a1210 })
+        if over == .Some(row) { p.box(n.x + 8, y + 13, 49, 1, LCD_GLOW) }
+        p.text("${(s + 1) / 10}${(s + 1) % 10}", n.x + 10, y + 5, if hit { WHITE } else { 0xffb0542a })
+        p.text(short_name(bank.slots[s].name(), 35), n.x + 21, y + 5, if hit { WHITE } else { LCD_GLOW })
+    }
 }
 
 /// A rubber plate with ribs on a hinge. Under a foot it sinks.
@@ -1582,6 +1667,7 @@ pub fn draw_moving(mut p: Picture, n: Node, step: i64) {
         .Fog => moving_fog(mut p, n, step)
         .Tesla => moving_tesla(mut p, n, step)
         .Looper => moving_looper(mut p, n, step)
+        .Stepper => moving_stepper(mut p, n)
         .Kalimba => moving_kalimba(mut p, n, step)
         .Sticker => {}
         .Mixer => {
@@ -1805,11 +1891,21 @@ priv fn moving_walkman(mut p: Picture, n: Node, id: u64, step: i64) {
 @derive(Copy)
 pub struct End { pub x: i64, pub y: i64, pub dx: i64, pub dy: i64, pub reach: i64 }
 
-/// Round rubber: lit where it runs across the lamp's light, with a soft shadow on the desk.
-pub fn draw_cable(mut p: Picture, points: [Spot], color: u64) {
+/// Round rubber: lit where it runs across the lamp's light, with a shadow on what is under it.
+pub fn draw_cable(mut p: Picture, points: [Spot], color: u64, chosen: bool = false) {
     let count = points.len()
-    for q in points { if (q.x + q.y) & 1 == 1 { p.box(q.x + 3, q.y + 5, 2, 2, INK) } }
-    for q in points { p.box(q.x, q.y + 2, 3, 2, INK) }
+    if chosen {
+        // A bright edge with a soft glow around it.
+        for q in points { p.dither_even(q.x - 5, q.y - 5, 11, 11, GOLD, 0.25) }
+        for q in points {
+            p.box(q.x - 3, q.y - 2, 7, 5, WHITE)
+            p.box(q.x - 2, q.y - 3, 5, 7, WHITE)
+        }
+    }
+    if !chosen {
+        for q in points { p.shade(q.x, q.y + 1, 4, 4) }
+        for q in points { p.settle(q.x, q.y + 1, 4, 4) }
+    }
     for q in points {
         p.box(q.x - 2, q.y - 1, 5, 3, INK)
         p.box(q.x - 1, q.y - 2, 3, 5, INK)
@@ -1875,21 +1971,59 @@ pub fn draw_target(mut p: Picture, x: i64, y: i64, near: bool) {
     }
 }
 
+/// The small menu on a cable, from its upper left corner.
+@derive(Copy)
+pub struct Tag { pub cable: u64, pub x: i64, pub y: i64 }
+
+priv const TAG_W: i64 = 92
+priv const TAG_H: i64 = 15
+
+/// A menu next to a click on a cable, but between `left` and `right` and above `low`.
+pub fn Tag.new(cable: u64, x: i64, y: i64, left: i64, right: i64, low: i64) -> Tag {
+    let below = if y + 8 + TAG_H > low { y - 8 - TAG_H } else { y + 8 }
+    Tag { cable, x: std.num.max(left + 3, std.num.min(x - TAG_W / 2, right - TAG_W - 3)), y: below }
+}
+
+priv fn tag_button(i: u64) -> (i64, i64) { if i == 0 { (2, 24) } else if i == 1 { (28, 28) } else { (58, 32) } }
+
+/// The button at a place on the desk.
+pub fn Tag.button_at(t: Tag, x: i64, y: i64) -> Option<u64> {
+    if y < t.y || y >= t.y + TAG_H { return .None }
+    for i in 0..3 {
+        let (from, wide) = tag_button(i)
+        if x >= t.x + from && x < t.x + from + wide { return .Some(i) }
+    }
+    .None
+}
+
+/// `laid` is false for a cable that hangs already.
+pub fn Tag.draw(t: Tag, mut p: Picture, over: Option<u64>, laid: bool) {
+    p.soft(t.x, t.y, TAG_W, TAG_H, INK)
+    let labels: [str; 3] = ["TIDY", "LOOSE", "UNPLUG"]
+    for i in 0..3 {
+        let (from, wide) = tag_button(i)
+        let lit = over == .Some(i)
+        p.soft(t.x + from, t.y + 2, wide, 11, if lit { STEEL1 } else { STEEL })
+        p.box(t.x + from + 1, t.y + 2, wide - 2, 1, STEEL1)
+        p.text(labels[i], t.x + from + (wide - text_width(labels[i])) / 2, t.y + 5, if i == 1 && !laid { STEEL1 } else if lit { WHITE } else { CREAM })
+    }
+}
+
 /// The colour of a cable, seen from far away.
 pub fn cable_color(color: u64) -> u32 { CABLE_MAIN[color] }
 
 /// Where a button of the bar is, counted from the right edge, and its width.
 priv fn errand_place(i: u64) -> (i64, i64) {
-    let from: [i64; 7] = [124, 98, 60, 34, 158, 192, 176]
-    let wide: [i64; 7] = [24, 36, 24, 28, 32, 14, 14]
+    let from: [i64; 8] = [124, 98, 60, 34, 158, 192, 176, 218]
+    let wide: [i64; 8] = [24, 36, 24, 28, 32, 14, 14, 24]
     (from[i], wide[i])
 }
 
-priv fn errand_of(i: u64) -> Errand { if i == 0 { .Save } else if i == 1 { .SaveAs } else if i == 2 { .Load } else if i == 3 { .Clear } else if i == 4 { .Tables } else if i == 5 { .Undo } else { .Redo } }
+priv fn errand_of(i: u64) -> Errand { if i == 0 { .Save } else if i == 1 { .SaveAs } else if i == 2 { .Load } else if i == 3 { .Clear } else if i == 4 { .Tables } else if i == 5 { .Undo } else if i == 6 { .Redo } else { .Bank } }
 
 /// The button of the bar at a column of the window.
 pub fn errand_at(w: i64, x: i64) -> Option<Errand> {
-    for i in 0..7 {
+    for i in 0..8 {
         let (from, wide) = errand_place(i)
         if x >= w - from && x < w - from + wide { return .Some(errand_of(i)) }
     }
@@ -1898,15 +2032,15 @@ pub fn errand_at(w: i64, x: i64) -> Option<Errand> {
 
 /// The buttons at the right of the bar. One that waits for a second click is red. `steps` is whether there is something to undo and to redo.
 pub fn draw_errands(mut p: Picture, over: Option<Errand>, armed: Option<Errand>, steps: [bool; 2]) {
-    let labels: [str; 5] = ["SAVE", "SAVE AS", "LOAD", "CLEAR", "TABLES"]
-    for i in 0..7 {
+    let labels: [str; 8] = ["SAVE", "SAVE AS", "LOAD", "CLEAR", "TABLES", "", "", "BANK"]
+    for i in 0..8 {
         let (from, wide) = errand_place(i)
         let d: Option<Errand> = .Some(errand_of(i))
         let x = p.w - from
         let y = p.h - BAR + 2
         p.soft(x, y, wide, 11, if armed == d { RED } else if over == d { STEEL1 } else { STEEL })
         p.box(x + 1, y, wide - 2, 1, if armed == d { 0xffff8a6b } else { STEEL1 })
-        if i >= 5 {
+        if i == 5 || i == 6 {
             // An arrow that bends back, or forward.
             let color = if !steps[i - 5] { STEEL1 } else if over == d { WHITE } else { CREAM }
             let rows: [str; 6] = ["  X    ", " XXXX  ", "XXXXXX ", " XXXXXX", "  X  XX", "   XXX "]
@@ -1924,3 +2058,6 @@ pub fn draw_bar(mut p: Picture, left: str, named: bool = true) {
     let right = "PUREBLOOD: PD WRITTEN IN BLOOD"
     p.text(right, p.w - text_width(right) - 6, p.h - 9, TAN)
 }
+
+/// The same bar with letters that are easier to read, for a screen with much text.
+pub fn draw_line(mut p: Picture, left: str) { p.words(left, 6, p.h - 10, CREAM) }

@@ -1,0 +1,598 @@
+/// The soundbank: sixteen short sounds that all boxes share. A box only keeps the number of a slot, so any box can use the
+/// bank, and a sound that is changed here changes everywhere.
+///
+/// `Bank` belongs to the program: it knows where each sound comes from, and which part of it is used. `Sampler` belongs to the
+/// audio thread, and plays the sounds. A box strikes a slot there with `strike`, and fetches what it hears with `play`.
+namespace manticore
+
+pub const SOUNDS: u64 = 16
+/// How many sounds Manticore makes by itself. They are in the first slots.
+pub const KIT: u64 = 12
+/// On the way to the sound engine, numbers from here on mean a slot and not a box.
+pub const BANKED: u64 = 1000000000
+/// How many columns the small picture of a sound has.
+pub const SKETCH: u64 = 138
+/// How many sounds from files are kept after they left the bank, for UNDO. The others are read again.
+priv const REMEMBERED: u64 = 24
+
+pub struct Slot {
+    /// `kit 3` is made by Manticore, `wav NAME.wav` is in the folder Manticore in Music, `lib FOLDER/NAME.wav` is in the library there, and
+    /// an empty slot has nothing here.
+    pub source: str
+    /// The part that plays, in samples of the whole sound.
+    pub start: i64
+    pub end: i64
+    /// Only that part, ready to play. It is empty as long as the file isn't read.
+    pub samples: Vec<f32>
+    pub sketch: Vec<f32>
+    /// The file can't be read.
+    pub lost: bool
+}
+
+pub struct Bank {
+    pub slots: Vec<Slot>
+    pub chosen: u64
+    /// Slots that the sound engine doesn't know yet.
+    pub due: Vec<u64>
+    /// Files that the host has to read.
+    pub wants: Vec<str>
+    priv known: Vec<Slot>
+}
+
+priv fn kit_name(n: u64) -> str {
+    let names: [str; 12] = ["KICK", "SNARE", "CLAP", "HAT", "OPEN HAT", "TOM", "RIM", "COWBELL", "GONG", "KENDANG", "ZAP", "STATIC"]
+    names[n].clone()
+}
+
+/// How many samples a sound of the kit has.
+pub fn kit_length(n: u64) -> i64 {
+    let ms: [i64; 12] = [450, 260, 300, 70, 420, 420, 60, 350, 3200, 320, 300, 500]
+    ms[n] * RATE / 1000
+}
+
+priv fn hiss(i: i64) -> f64 { grit(i, 7001) * 2.0 - 1.0 }
+
+/// A square wave.
+priv fn square(t: f64, hz: f64) -> f64 { if t * hz - std.f64.floor(t * hz) < 0.5 { 1.0 } else { -1.0 } }
+
+priv fn sine(turns: f64) -> f64 { std.f64.sin(turns * 2.0 * std.f64.PI) }
+
+priv fn fading(t: f64, speed: f64) -> f64 { std.f64.exp(0.0 - t * speed) }
+
+/// One moment of a drum, from simple waves and noise that fade.
+priv fn drum(n: u64, i: i64) -> f64 {
+    let t = i.to_f64() / RATE.to_f64()
+    // Noise without its low end.
+    let bright = (hiss(i) - hiss(i - 1)) * 0.6
+    match n {
+        0 => sine(46.0 * t + 130.0 / 35.0 * (1.0 - fading(t, 35.0))) * fading(t, 7.0) + hiss(i) * fading(t, 400.0) * 0.3
+        1 => sine(185.0 * t) * fading(t, 22.0) * 0.6 + hiss(i) * fading(t, 18.0) * 0.7
+        2 => {
+            // Several hands that don't clap at quite the same time.
+            let hands: f64 = 0.0
+            for k in ZERO..3 {
+                let late = t - k.to_f64() * 0.011
+                if late >= 0.0 { hands += std.f64.exp(0.0 - late * 170.0) }
+            }
+            bright * (hands + (if t > 0.022 { std.f64.exp(0.0 - (t - 0.022) * 15.0) * 0.6 } else { 0.0 }))
+        }
+        3 => bright * fading(t, 75.0)
+        4 => (bright + (square(t, 3270.0) + square(t, 4160.0) + square(t, 5410.0)) * 0.12) * fading(t, 9.0)
+        5 => sine(92.0 * t + 70.0 / 20.0 * (1.0 - fading(t, 20.0))) * fading(t, 9.0)
+        6 => (sine(1720.0 * t) + sine(480.0 * t) * 0.7) * fading(t, 95.0)
+        7 => (square(t, 540.0) + square(t, 800.0)) * (fading(t, 60.0) * 0.5 + fading(t, 11.0) * 0.5)
+        // Two low tones that are almost the same beat slowly against each other.
+        8 => (sine(82.0 * t) + sine(83.4 * t)) * fading(t, 1.1) + sine(165.9 * t) * fading(t, 1.8) * 0.6 + sine(212.7 * t) * fading(t, 3.0) * 0.5 + sine(301.3 * t) * fading(t, 5.0) * 0.4 + sine(447.1 * t) * fading(t, 9.0) * 0.3
+        9 => sine(196.0 * t + 90.0 / 32.0 * (1.0 - fading(t, 32.0))) * fading(t, 13.0) + sine(311.0 * t) * fading(t, 26.0) * 0.5 + hiss(i) * fading(t, 220.0) * 0.5
+        10 => sine(3200.0 / 16.0 * (1.0 - fading(t, 16.0)) + 50.0 * t) * fading(t, 9.0)
+        _ => if grit(i / 1700, 7002) > 0.45 { grit(i / (4 + (grit(i / 1700, 7003) * 60.0).to_i64()), 7004) * 2.0 - 1.0 } else { bright * 0.1 } * fading(t, 3.0)
+    }
+}
+
+/// A whole sound of the kit.
+pub fn kit_sound(n: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in ZERO..kit_length(n) { out.push((drum(n, i) * 0.4).to_f32()) }
+    out
+}
+
+/// What to multiply a sound with, so that it is as loud as the others of the bank.
+pub fn level_of(samples: [f32]) -> f32 {
+    let top: f32 = 0.0
+    for x in samples { top = std.f32.max(top, std.f32.abs(x)) }
+    if top > 0.0 { std.f32.min(0.6 / top, 8.0) } else { 1.0 }
+}
+
+/// A part of a sound that plays once: with soft ends, and as loud as the other sounds of the bank. What is very quiet stays rather quiet,
+/// so that noise doesn't get loud.
+pub fn one_shot(samples: [f32], start: i64, end: i64) -> Vec<f32> {
+    let total = samples.len().to_i64()
+    let from = std.num.clamp(start, 0, total)
+    let to = std.num.clamp(end, from, std.num.min(total, from + LONGEST))
+    let out = samples[from.to_u64()..to.to_u64()].to_vec()
+    let size = out.len()
+    let gain = level_of(out)
+    for i in 0..size {
+        let soft = std.f32.min((i + 1).to_f32() / 16.0, (size - i).to_f32() / 256.0)
+        out[i] = out[i] * gain * std.f32.min(soft, 1.0)
+    }
+    out
+}
+
+/// How loud each column of the small picture is.
+pub fn sketch_of(samples: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if samples.is_empty() { return out }
+    for i in 0..SKETCH {
+        let from = i * samples.len() / SKETCH
+        let top: f32 = 0.0
+        for k in from..std.num.max(from + 1, (i + 1) * samples.len() / SKETCH) { top = std.f32.max(top, std.f32.abs(samples[k])) }
+        out.push(top)
+    }
+    out
+}
+
+/// The number in the source of a sound that Manticore makes.
+priv fn kit_of(source: str) -> Option<u64> {
+    for n in 0..KIT { if source == "kit $n" { return .Some(n) } }
+    .None
+}
+
+/// Whether a file may say this about a slot. It may name a file in our own folder or in the library, and no other.
+pub fn good_sound(source: str, start: i64, end: i64) -> bool {
+    if source.is_empty() { return start == 0 && end == 0 }
+    if start < 0 || end <= start || end - start > LONGEST { return false }
+    if kit_of(source) is .Some(n) { return end <= kit_length(n) }
+    (source.starts_with("wav ") && plain_name(source[4..])) || (source.starts_with("lib ") && library_path(source[4..]))
+}
+
+priv fn plain_name(name: str) -> bool {
+    if name.len() < 5 || name.len() > 200 || name.byte(0) == '.' || !name.ends_with(".wav") { return false }
+    for i in 0..name.len() { if name.byte(i) < 32 || name.byte(i) > 126 || name.byte(i) == '/' || name.byte(i) == ':' { return false } }
+    true
+}
+
+/// What to call the sound of a WAV that the host wrote, or nothing if it couldn't.
+pub fn wav_source(path: str) -> str {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1].clone()
+    if parts.len() > 1 && plain_name(name) { "wav $name" } else { "" }
+}
+
+/// What is in a slot before the player changes it.
+priv fn first_source(i: u64) -> str { if i < KIT { "kit $i" } else { "" } }
+
+priv fn first_end(i: u64) -> i64 { if i < KIT { kit_length(i) } else { 0 } }
+
+priv fn Slot.is(s: Slot, source: str, start: i64, end: i64) -> bool { s.source == source && s.start == start && s.end == end }
+
+/// Whether it is as it was at the beginning. Files don't mention such a slot.
+pub fn Slot.untouched(s: Slot, i: u64) -> bool { s.is(first_source(i), 0, first_end(i)) }
+
+pub fn Slot.name(s: Slot) -> str {
+    if kit_of(s.source) is .Some(n) { return kit_name(n) }
+    if s.source.starts_with("lib ") { return library_name(s.source[4..]) }
+    if s.source.len() > 8 { s.source[4..s.source.len() - 4].upper() } else { "EMPTY" }
+}
+
+pub fn Bank.new() -> Bank {
+    let b = Bank { slots: [], chosen: 0, due: [], wants: [], known: [] }
+    for i in 0..SOUNDS {
+        b.slots.push(Slot { source: "", start: 0, end: 0, samples: [], sketch: [], lost: false })
+        b.reset(i)
+    }
+    b
+}
+
+/// Puts a sound in a slot that is ready to play.
+pub fn Bank.set(mut b: Bank, i: u64, source: str, start: i64, end: i64, move samples: Vec<f32>) {
+    let sketch = sketch_of(samples)
+    let old = std.mem.replace(mut b.slots[i], Slot { source: source.clone(), start, end, samples, sketch, lost: false })
+    if kit_of(old.source) is .None && !old.source.is_empty() && !old.samples.is_empty() {
+        b.known.push(move old)
+        if b.known.len() > REMEMBERED { let _ = b.known.remove(0) catch { NotFound {} => return } }
+    }
+    b.due.retain { k => k != i }
+    b.due.push(i)
+}
+
+/// Puts a sound in a slot by what a file says about it. If it comes from a WAV, the host may have to read that first.
+pub fn Bank.fetch(mut b: Bank, i: u64, source: str, start: i64, end: i64) {
+    if b.slots[i].is(source, start, end) { return }
+    let samples: Vec<f32> = []
+    if kit_of(source) is .Some(n) { samples = one_shot(kit_sound(n), start, end) }
+    for k in b.known { if k.is(source, start, end) { samples = k.samples.clone() } }
+    if samples.is_empty() && !source.is_empty() { b.ask(source) }
+    b.set(i, source, start, end, move samples)
+}
+
+pub fn Bank.ask(mut b: Bank, source: str) { if !b.wants.contains(source) { b.wants.push(source.clone()) } }
+
+/// Puts back what was in a slot at the beginning.
+pub fn Bank.reset(mut b: Bank, i: u64) { b.fetch(i, first_source(i), 0, first_end(i)) }
+
+/// The host read a file that was asked for. No samples means that it couldn't.
+pub fn Bank.take(mut b: Bank, source: str, samples: [f32]) {
+    for i in 0..SOUNDS {
+        if b.slots[i].source != source || !b.slots[i].samples.is_empty() { continue }
+        let start = b.slots[i].start
+        let end = b.slots[i].end
+        let part = one_shot(samples, start, end)
+        if part.is_empty() { b.slots[i].lost = true } else { b.set(i, source, start, end, move part) }
+    }
+}
+
+// ---- the sounds on the audio thread ----
+
+/// A sound in pieces, because asking for all its memory at once would take too long.
+priv struct Take { parts: Vec<Vec<f32>>, size: u64, used: bool, old: bool }
+
+/// A sound that plays. `stop` is how many samples it goes on before it fades out, or -1.
+@derive(Copy)
+priv struct Strike { owner: u64, row: u64, take: u64, at: f64, step: f64, gain: f32, wait: u64, stop: i64, fade: f32 }
+
+priv const PART: u64 = 8192
+/// The most sounds at once. More are left out.
+priv const HITS: u64 = 96
+/// How much a sound that has to end gets quieter in each sample.
+priv const QUIETER: f32 = 0.0078125
+
+pub struct Sampler {
+    priv takes: Vec<Take>
+    /// Which of those each slot has.
+    priv slots: Vec<Option<u64>>
+    pub hits: Vec<Strike>
+    /// Pieces of sounds that are gone, for the next ones.
+    priv spare: Vec<Vec<f32>>
+    priv coming: u64
+}
+
+pub fn Sampler.new() -> Sampler {
+    let s = Sampler { takes: [], slots: Vec.filled(SOUNDS, .None), hits: Vec.with_capacity(HITS), spare: [], coming: 0 }
+    s
+}
+
+/// Takes in a piece of a sound of `size` samples. Pieces come in order, and all but the last have `PART` samples. What plays from the slot
+/// at the moment goes on with the old sound.
+pub fn Sampler.fill(mut s: Sampler, slot: u64, size: u64, at: u64, samples: [f32]) -> bool {
+    if slot >= SOUNDS || samples.is_empty() || samples.len() > PART { return false }
+    if at == 0 {
+        s.coming = s.takes.len()
+        for i in 0..s.takes.len() { if !s.takes[i].used { s.coming = i } }
+        if s.coming == s.takes.len() { s.takes.push(Take { parts: [], size: 0, used: true, old: false }) }
+        s.takes[s.coming].used = true
+        s.takes[s.coming].old = false
+        s.takes[s.coming].size = 0
+    }
+    if s.coming >= s.takes.len() || s.takes[s.coming].size != at { return false }
+    let part = s.spare.pop() ?? Vec.filled(PART, 0.0)
+    for i in 0..samples.len() { part[i] = samples[i] }
+    s.takes[s.coming].parts.push(move part)
+    s.takes[s.coming].size += samples.len()
+    if s.takes[s.coming].size >= size {
+        s.empty(slot)
+        s.slots[slot] = .Some(s.coming)
+        s.coming = s.takes.len()
+    }
+    true
+}
+
+/// Takes the sound out of a slot.
+pub fn Sampler.empty(mut s: Sampler, slot: u64) {
+    if slot >= SOUNDS { return }
+    if s.slots[slot] is .Some(k) { s.takes[k].old = true }
+    s.slots[slot] = .None
+}
+
+/// Plays a slot, `wait` samples after the start of this block. The last sound of the same row ends there.
+pub fn Sampler.strike(mut s: Sampler, owner: u64, row: u64, slot: u64, gain: f32, step: f64, wait: u64) {
+    for i in 0..s.hits.len() { if s.hits[i].owner == owner && s.hits[i].row == row && s.hits[i].stop < 0 { s.hits[i].stop = wait.to_i64() } }
+    if slot >= SOUNDS || s.hits.len() >= HITS { return }
+    let .Some(take) = s.slots[slot] else { return }
+    s.hits.push(Strike { owner, row, take, at: 0.0, step, gain, wait, stop: -1, fade: 1.0 })
+}
+
+/// Ends everything that a box plays.
+pub fn Sampler.hush(mut s: Sampler, owner: u64) { for i in 0..s.hits.len() { if s.hits[i].owner == owner && s.hits[i].stop < 0 { s.hits[i].stop = 0 } } }
+
+/// Forgets a box that is gone.
+pub fn Sampler.leave(mut s: Sampler, owner: u64) { s.hits.retain { h => h.owner != owner } }
+
+@inline
+priv fn Take.sample(t: Take, i: u64) -> f32 { if i < t.size { t.parts[i / PART][i % PART] } else { 0.0 } }
+
+/// The sound between two samples, on a smooth curve through four of them.
+@inline
+priv fn Take.read(t: Take, at: f64) -> f32 {
+    let i = at.to_u64()
+    let part = (at - i.to_f64()).to_f32()
+    let b = t.sample(i)
+    if part == 0.0 { return b }
+    let a = if i > 0 { t.sample(i - 1) } else { 0.0 }
+    let c = t.sample(i + 1)
+    let d = t.sample(i + 2)
+    b + 0.5 * part * (c - a + part * (2.0 * a - 5.0 * b + 4.0 * c - d + part * (3.0 * (b - c) + d - a)))
+}
+
+/// Adds what a box plays to the left and right of `line`.
+pub fn Sampler.play(mut s: Sampler, owner: u64, mut line: [f32], side: f32 = 0.0) {
+    let count = line.len() / 2
+    for k in 0..s.hits.len() {
+        if s.hits[k].owner != owner { continue }
+        let h = s.hits[k]
+        let size = s.takes[h.take].size.to_f64()
+        for i in h.wait..count {
+            if h.at >= size || h.fade <= 0.0 { break }
+            if h.stop == 0 { h.fade -= QUIETER } else if h.stop > 0 { h.stop -= 1 }
+            let x = s.takes[h.take].read(h.at) * h.gain * std.f32.max(h.fade, 0.0)
+            line[i * 2] += x
+            line[i * 2 + 1] += x * side
+            h.at += h.step
+        }
+        h.wait = 0
+        if h.at >= size { h.fade = 0.0 }
+        s.hits[k] = h
+    }
+    s.hits.retain { h => h.fade > 0.0 }
+}
+
+/// Keeps the memory of sounds that nobody plays any more for the next ones. One piece at a time is enough.
+pub fn Sampler.tidy(mut s: Sampler) {
+    for i in 0..s.takes.len() {
+        if !s.takes[i].old || !s.takes[i].used { continue }
+        let busy = false
+        for h in s.hits { if h.take == i { busy = true } }
+        if busy { continue }
+        let part: Option<Vec<f32>> = try s.takes[i].parts.pop()
+        if move part is .Some(p) { s.spare.push(move p) } else {
+            s.takes[i].used = false
+            s.takes[i].size = 0
+        }
+        return
+    }
+}
+
+// ---- the screen ----
+
+@derive(Copy, Eq)
+pub enum BankTool { Cut, Open, Library, Reset, Empty, Close }
+
+@derive(Copy, Eq)
+pub enum BankHit { Nothing, Sound(u64), Do(BankTool) }
+
+priv struct BankPad { priv tool: BankTool, priv label: str, priv x: i64, priv y: i64, priv w: i64, priv h: i64 }
+
+priv fn bank_pads() -> Vec<BankPad> {
+    [
+        BankPad { tool: .Close, label: "CLOSE", x: 582, y: 4, w: 50, h: 14 }, BankPad { tool: .Cut, label: "CUT THIS SOUND", x: 322, y: 334, w: 150, h: 24 }
+        BankPad { tool: .Open, label: "OPEN A SOUND FILE", x: 478, y: 334, w: 150, h: 24 }, BankPad { tool: .Reset, label: "ORIGINAL SOUND", x: 322, y: 364, w: 98, h: 16 }
+        BankPad { tool: .Empty, label: "EMPTY", x: 426, y: 364, w: 46, h: 16 }, BankPad { tool: .Library, label: "LIBRARY", x: 478, y: 364, w: 150, h: 16 }
+    ]
+}
+
+priv const SOUND_W: i64 = 150
+priv const SOUND_H: i64 = 66
+
+priv fn sound_place(i: u64) -> Spot { Spot { x: 10 + (i % 4).to_i64() * 156, y: 36 + (i / 4).to_i64() * 72 } }
+
+pub fn bank_at(x: i64, y: i64) -> BankHit {
+    for q in bank_pads() { if x >= q.x && y >= q.y && x < q.x + q.w && y < q.y + q.h { return .Do(q.tool) } }
+    for i in 0..SOUNDS {
+        let s = sound_place(i)
+        if x >= s.x && y >= s.y && x < s.x + SOUND_W && y < s.y + SOUND_H { return .Sound(i) }
+    }
+    .Nothing
+}
+
+/// As much of a name as fits in `w` pixels.
+pub fn short_name(name: str, w: i64) -> str { name[0..std.num.min(name.len(), ((w + 1) / 4).to_u64())].clone() }
+
+/// Draws all slots as rubber pads with the sound on them. `used` is how often the boxes on the desk use each one.
+pub fn Bank.draw(b: Bank, mut p: Picture, over: BankHit, used: [u64], what_for: str, credit: str) {
+    p.text("SOUNDBANK", 9, 7, INK, 2)
+    p.text("SOUNDBANK", 8, 6, GOLD, 2)
+    p.text(what_for, 90, 9, CREAM)
+    p.text("THESE SOUNDS ARE THERE FOR EVERY BOX THAT PLAYS SAMPLES.", 10, 23, TAN)
+    for i in 0..SOUNDS {
+        let at = sound_place(i)
+        let s: view Slot = b.slots[i]
+        let chosen = b.chosen == i
+        let here = over == .Sound(i)
+        p.soft(at.x - 1, at.y - 1, SOUND_W + 2, SOUND_H + 2, if chosen { GOLD } else if here { CREAM } else { INK })
+        p.soft(at.x, at.y, SOUND_W, SOUND_H, if chosen { 0xff5a2228 } else { 0xff33202c })
+        p.box(at.x + 2, at.y, SOUND_W - 4, 1, if chosen { 0xffd56b43 } else { 0xff5a3a4c })
+        p.text("${(i + 1) / 10}${(i + 1) % 10}", at.x + 6, at.y + 5, if chosen { GOLD } else { TAN }, 2)
+        p.text(short_name(s.name(), 88), at.x + 26, at.y + 8, if s.source.is_empty() { TAN } else { WHITE })
+        p.box(at.x + 6, at.y + 19, SKETCH.to_i64(), 34, 0xff0c0508)
+        if !s.source.is_empty() { p.box(at.x + 6, at.y + 36, SKETCH.to_i64(), 1, WOOD3) }
+        for k in 0..s.sketch.len() {
+            let high = round(s.sketch[k].to_f64() * 26.0)
+            p.box(at.x + 6 + k.to_i64(), at.y + 36 - high, 1, high * 2 + 1, if chosen { GOLD } else { ORANGE })
+        }
+        if s.samples.is_empty() && !s.source.is_empty() { p.centered(if s.lost { "THE FILE IS MISSING" } else { "READING THE FILE" }, at.x + SOUND_W / 2, at.y + 34, CREAM) }
+        if s.source.is_empty() { p.centered("DROP A SOUND FILE HERE", at.x + SOUND_W / 2, at.y + 34, TAN) } else {
+            let long = (s.end - s.start) * 100 / RATE
+            p.text("${long / 100}.${long / 10 % 10}${long % 10} S", at.x + 6, at.y + 57, TAN)
+        }
+        if used[i] > 0 {
+            let word = if used[i] == 1 { "IN USE" } else { "${used[i]} TIMES IN USE" }
+            p.text(word, at.x + SOUND_W - 6 - text_width(word), at.y + 57, GREEN)
+        }
+    }
+    let s: view Slot = b.slots[b.chosen]
+    p.text("${b.chosen + 1}: ${short_name(s.name(), 260)}", 10, 334, GOLD)
+    if s.source.starts_with("lib ") {
+        let y: i64 = 345
+        for line in wrapped(if credit.is_empty() { "FROM THE LIBRARY." } else { credit }, 76) {
+            if y < 360 { p.text(line, 10, y, CREAM) }
+            y += 8
+        }
+    } else { p.text(if s.source.starts_with("wav ") { "FROM THE FOLDER MANTICORE IN YOUR MUSIC." } else if s.source.is_empty() { "M4A, MP3, WAV, AIFF, OR THE SOUND OF AN MP4." } else { "MADE BY MANTICORE, FROM WAVES AND NOISE." }, 10, 345, CREAM) }
+    p.text("CLICK: HEAR IT.  TWICE: CUT IT.  A CHANGED SOUND", 10, 364, TAN)
+    p.text("CHANGES IN EVERY BOX THAT USES ITS SLOT.", 10, 373, TAN)
+    for q in bank_pads() {
+        let here = over == .Do(q.tool)
+        p.soft(q.x - 1, q.y - 1, q.w + 2, q.h + 2, if here { WHITE } else { INK })
+        p.soft(q.x, q.y, q.w, q.h, if q.tool is .Close | .Cut | .Open | .Library { RED } else { SHADE })
+        p.centered(q.label, q.x + q.w / 2, q.y + q.h / 2 - 2, WHITE)
+    }
+}
+
+// ---- the player at the bank ----
+
+/// Opens the bank, for a row of a box or only to look.
+pub fn App.open_bank(mut a: App, row: Option<(u64, u64)>) {
+    a.release_all()
+    a.writing = .None
+    a.sheet = .None
+    a.tag = .None
+    a.notice = ""
+    a.hover = .Nothing
+    a.banking = true
+    a.bank_for = row
+    a.bank_hover = .Nothing
+    if row is .Some(there) {
+        let (id, which) = there
+        a.bank.chosen = a.nodes[id].lanes[which].sound
+    }
+    a.touched = true
+}
+
+pub fn App.close_bank(mut a: App) {
+    a.banking = false
+    a.bank_for = .None
+    a.notice = ""
+    a.base_old = true
+    a.touched = true
+}
+
+/// How often the boxes on the desk use each slot.
+pub fn App.sounds_used(a: App) -> Vec<u64> {
+    let used: Vec<u64> = Vec.filled(SOUNDS, 0)
+    for id in a.order { for l in a.nodes[id].lanes { used[l.sound] += 1 } }
+    used
+}
+
+/// Chooses a slot and plays it. If the bank was opened for a row, that row takes it.
+pub fn App.choose_sound(mut a: App, i: u64) {
+    a.bank.chosen = i
+    a.notice = ""
+    a.send("*", i.to_f64())
+    if a.bank_for is .Some(there) {
+        let (id, row) = there
+        a.nodes[id].lanes[row].sound = i
+        send_lane(mut a.out, a.nodes[id], row)
+    }
+}
+
+/// Opens the cutter with the sound of a slot. A file has to be read again first.
+pub fn App.cut_sound(mut a: App, i: u64) {
+    let source = a.bank.slots[i].source.clone()
+    if source.is_empty() {
+        a.notice = "THIS SLOT IS EMPTY: OPEN A SOUND FILE, OR DROP ONE ON IT"
+        return
+    }
+    if a.cutter is .Some(c) {
+        if c.slot == .Some(i) && c.source == source {
+            a.cutting = true
+            return
+        }
+    }
+    if kit_of(source) is .Some(n) { a.show_cut(i, source, "MADE BY MANTICORE", kit_sound(n)) } else {
+        a.cut_for = .Some(i)
+        a.bank.ask(source)
+    }
+}
+
+priv fn App.show_cut(mut a: App, i: u64, source: str, path: str, move samples: Vec<f32>) {
+    let c = Cutter.new(0, a.bank.slots[i].name(), path, move samples, .Some(i))
+    c.source = source.clone()
+    c.choose(a.bank.slots[i].start, a.bank.slots[i].end)
+    a.cutter = .Some(c)
+    a.cutter_new = true
+    a.cutting = true
+}
+
+/// The host read a file of the bank. No samples means that it couldn't.
+pub fn App.take_wav(mut a: App, source: str, samples: [f32]) {
+    a.touched = true
+    a.bank.take(source, samples)
+    a.hear_library(source, samples)
+    if a.cut_for is .Some(i) {
+        if a.bank.slots[i].source != source { return }
+        a.cut_for = .None
+        if samples.is_empty() {
+            a.notice = "THE FILE OF THIS SOUND IS MISSING"
+            return
+        }
+        if a.banking && !a.cutting { a.show_cut(i, source, if source.starts_with("lib ") { "LIBRARY/${source[4..]}" } else { "MANTICORE/${source[4..]}" }, samples.to_vec()) }
+    }
+}
+
+/// The mouse went down in the bank.
+pub fn App.bank_mouse(mut a: App, twice: bool) {
+    match a.bank_hover {
+        .Nothing => {}
+        .Sound(i) => if twice && a.bank.chosen == i { a.cut_sound(i) } else { a.choose_sound(i) }
+        .Do(tool) => a.use_bank(tool)
+    }
+}
+
+pub fn App.use_bank(mut a: App, tool: BankTool) {
+    let i = a.bank.chosen
+    a.notice = ""
+    a.touched = true
+    match tool {
+        .Cut => a.cut_sound(i)
+        .Open => {
+            a.file_slot = .Some(i)
+            a.wants_file = true
+        }
+        .Library => a.open_library()
+        .Reset => {
+            a.bank.reset(i)
+            if i >= KIT { a.notice = "THIS SLOT WAS EMPTY AT THE BEGINNING" }
+        }
+        .Empty => a.bank.fetch(i, "", 0, 0)
+        .Close => a.close_bank()
+    }
+}
+
+pub fn App.bank_hint(a: App) -> str {
+    if !a.notice.is_empty() { return a.notice.clone() }
+    if a.cut_for is .Some(_) { return "READING THE FILE" }
+    match a.bank_hover {
+        .Sound(i) => if a.bank.slots[i].source.is_empty() { "EMPTY: DROP A SOUND FILE HERE: M4A, MP3, WAV" } else if a.bank_for is .Some(_) { "${a.bank.slots[i].name()}  CLICK: HEAR IT, AND USE IT FOR THIS ROW.  TWICE: CUT IT" } else { "${a.bank.slots[i].name()}  CLICK: HEAR IT.  TWICE: CUT IT.  DROP A FILE TO REPLACE IT" }
+        .Do(tool) => match tool {
+            .Cut => "CHOOSE WHICH PART OF THE SOUND PLAYS"
+            .Open => "PUTS A SOUND FROM A FILE IN THIS SLOT. FIRST YOU CUT IT"
+            .Library => "CHOOSE FROM THE SOUNDS OF REAL INSTRUMENTS, IN GROUPS, WITH WHAT THEY ARE AND WHO RECORDED THEM"
+            .Reset => "PUTS BACK WHAT WAS IN THIS SLOT AT THE BEGINNING"
+            .Empty => "TAKES THE SOUND OUT OF THIS SLOT. THE FILE STAYS"
+            .Close => "BACK TO THE DESK"
+        }
+        .Nothing => "KEYS 1 TO 8 AND Q TO I PLAY THE SOUNDS.  L: LIBRARY.  ENTER: CUT.  CMD Z: UNDO.  ESC: BACK TO THE DESK"
+    }
+}
+
+/// A key in the bank: two rows of keys for the sixteen slots.
+pub fn App.bank_key(mut a: App, letter: u8) {
+    let keys = "12345678QWERTYUI"
+    for i in 0..SOUNDS { if keys.byte(i) == letter { a.choose_sound(i) } }
+    if letter == 13 { a.cut_sound(a.bank.chosen) }
+    if letter == 'L' { a.open_library() }
+    if letter == 27 || letter == 'B' { a.close_bank() }
+}
+
+/// Brings the bank to what a file says. Slots that it doesn't mention are as they were at the beginning.
+pub fn App.show_sounds(mut a: App, sounds: [Sample]) {
+    for i in 0..SOUNDS {
+        let named = false
+        for q in sounds {
+            if q.slot != i { continue }
+            a.bank.fetch(i, q.source, q.start, q.end)
+            named = true
+        }
+        if !named { a.bank.reset(i) }
+    }
+}

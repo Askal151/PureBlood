@@ -1,4 +1,5 @@
-/// How a cable moves: a chain of beads that falls, swings and comes to rest between two plugs.
+/// How a cable lies. A loose one is a chain of beads that falls, swings and comes to rest between two plugs. The other kind
+/// lies along a route that the player drew.
 namespace manticore
 
 priv const BEADS: u64 = 18
@@ -8,8 +9,24 @@ priv const STIFF: u64 = 2
 @derive(Copy)
 priv struct Bead { priv x: f64, priv y: f64, priv old_x: f64, priv old_y: f64 }
 
+/// A place on a route. If it is `held`, the player has put it there, and changes at other places leave it alone.
+@derive(Copy, Eq)
+pub struct Pin { pub x: f64, pub y: f64, pub held: bool }
+
+pub fn pin(x: f64, y: f64) -> Pin { Pin { x, y, held: false } }
+
+/// The most places of a route, and how far they are apart if there are fewer.
+pub const ROUTE_MOST: u64 = 96
+priv const APART: f64 = 12.0
+/// How far a cable leaves its plug before it bends.
+priv const LEAD: f64 = 5.0
+
 pub struct Rope {
     priv beads: Vec<Bead>
+    /// Where a cable lies between its plugs. Empty for a loose one.
+    pub route: Vec<Pin>
+    /// The same places as they are seen. They glide to the route.
+    priv lies: Vec<Pin>
     /// The cable's own length. It gives a little when boxes are pulled apart.
     priv long: f64
     priv from: End
@@ -21,7 +38,7 @@ pub struct Rope {
 
 /// A cable that hangs between two plugs and is already at rest.
 pub fn Rope.new(from: End, to: End) -> Rope {
-    let r = Rope { beads: [], long: 0.0, from, to, calm: 0, still: false }
+    let r = Rope { beads: [], route: [], lies: [], long: 0.0, from, to, calm: 0, still: false }
     let x0 = (from.x + from.dx * from.reach).to_f64()
     let y0 = (from.y + from.dy * from.reach).to_f64()
     let x1 = (to.x + to.dx * to.reach).to_f64()
@@ -53,6 +70,19 @@ priv fn Rope.pin(mut r: Rope, i: u64, e: End, out: f64) {
 pub fn Rope.step(mut r: Rope, from: End, to: End) -> bool {
     let pulled = !same_end(from, r.from) || !same_end(to, r.to)
     if r.still && !pulled { return false }
+    if r.laid() {
+        r.follow(from, to)
+        let most = 0.0
+        for i in 0..r.route.len() {
+            let dx = r.route[i].x - r.lies[i].x
+            let dy = r.route[i].y - r.lies[i].y
+            most = std.f64.max(most, std.f64.abs(dx) + std.f64.abs(dy))
+            r.lies[i] = pin(r.lies[i].x + dx * 0.25, r.lies[i].y + dy * 0.25)
+        }
+        r.still = most < 0.2
+        if r.still { r.lies = r.route.clone() }
+        return true
+    }
     r.from = from
     r.to = to
     if pulled {
@@ -121,11 +151,14 @@ priv fn same_end(a: End, b: End) -> bool { a.x == b.x && a.y == b.y && a.dx == b
 /// Every pixel along the cable, as a smooth curve through the beads.
 pub fn Rope.points(r: Rope) -> Vec<Spot> {
     let out: Vec<Spot> = []
-    for i in 0..BEADS - 1 {
-        let a = r.beads[if i == 0 { 0 } else { i - 1 }]
-        let b = r.beads[i]
-        let c = r.beads[i + 1]
-        let d = r.beads[std.num.min(i + 2, BEADS - 1)]
+    let pins: Vec<Pin> = []
+    if r.laid() { pins = line_of(r.from, r.to, r.lies) } else { for b in r.beads { pins.push(pin(b.x, b.y)) } }
+    let last = pins.len() - 1
+    for i in 0..last {
+        let a = pins[if i == 0 { 0 } else { i - 1 }]
+        let b = pins[i]
+        let c = pins[i + 1]
+        let d = pins[std.num.min(i + 2, last)]
         let n = std.f64.max(std.f64.ceil(std.f64.hypot(c.x - b.x, c.y - b.y) * 1.2), 1.0)
         for k in 0..n.to_u64() {
             let t = k.to_f64() / n
@@ -141,3 +174,342 @@ pub fn Rope.points(r: Rope) -> Vec<Spot> {
 priv fn bend(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 {
     b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
 }
+
+// ---- routes ----
+
+pub fn Rope.laid(r: Rope) -> bool { !r.route.is_empty() }
+
+/// Where the cable comes out of a plug, or a bit further on.
+priv fn out_of(e: End, further: f64) -> Pin {
+    pin(e.x.to_f64() + e.dx.to_f64() * (e.reach.to_f64() + further), e.y.to_f64() + e.dy.to_f64() * (e.reach.to_f64() + further))
+}
+
+/// The whole line from plug to plug, with a short straight piece at both ends.
+priv fn line_of(from: End, to: End, route: [Pin]) -> Vec<Pin> {
+    let out: Vec<Pin> = [out_of(from, 0.0), out_of(from, LEAD)]
+    for q in route { out.push(q) }
+    out.push(out_of(to, LEAD))
+    out.push(out_of(to, 0.0))
+    out
+}
+
+priv fn far(a: Pin, b: Pin) -> f64 { std.f64.hypot(a.x - b.x, a.y - b.y) }
+
+/// Whether a place is far enough from a jack and its plug.
+priv fn clears(e: End, q: Pin) -> bool { far(q, out_of(e, 0.0)) > LEAD * 2.0 && far(q, pin(e.x.to_f64(), e.y.to_f64())) > e.reach.to_f64() + LEAD * 2.0 }
+
+/// Places at equal distances along a line from plug to plug, for a route. There is at least one. Places that are held stay.
+pub fn even_route(from: End, to: End, points: [Pin]) -> Vec<Pin> {
+    let line: Vec<Pin> = [out_of(from, LEAD)]
+    // What is inside the plugs would make the cable turn back.
+    for q in points { if q.held || (clears(from, q) && clears(to, q)) { line.push(q) } }
+    line.push(out_of(to, LEAD))
+    let long = 0.0
+    for i in 1..line.len() { long += far(line[i - 1], line[i]) }
+    let apart = std.f64.max(APART, long / (ROUTE_MOST / 2).to_f64())
+    let out: Vec<Pin> = []
+    // Each part between two places that are held is divided for itself.
+    let first: u64 = 0
+    for last in 1..line.len() {
+        if !line[last].held && last + 1 < line.len() { continue }
+        let part = 0.0
+        for i in first + 1..last + 1 { part += far(line[i - 1], line[i]) }
+        let count = (part / apart).to_u64()
+        if count == 0 && out.is_empty() && last + 1 == line.len() { count = 1 }
+        let piece = part / (count + 1).to_f64()
+        let i = first + 1
+        let gone = 0.0
+        for k in 1..count + 1 {
+            let want = piece * k.to_f64()
+            while i < last && gone + far(line[i - 1], line[i]) < want {
+                gone += far(line[i - 1], line[i])
+                i += 1
+            }
+            let t = std.f64.clamp((want - gone) / std.f64.max(far(line[i - 1], line[i]), 0.001), 0.0, 1.0)
+            out.push(pin(line[i - 1].x + (line[i].x - line[i - 1].x) * t, line[i - 1].y + (line[i].y - line[i - 1].y) * t))
+        }
+        if line[last].held && out.len() < ROUTE_MOST { out.push(line[last]) }
+        first = last
+    }
+    if out.len() > ROUTE_MOST { out.truncate(ROUTE_MOST) }
+    out
+}
+
+/// Evens out the bends. Each place goes towards the middle of its neighbours, so many times. Nothing is held any more.
+pub fn smooth_route(from: End, to: End, route: [Pin], times: u64) -> Vec<Pin> {
+    let line = line_of(from, to, route)
+    for _ in 0..times {
+        let old = line.clone()
+        for i in 2..line.len() - 2 { line[i] = pin(old[i].x * 0.5 + (old[i - 1].x + old[i + 1].x) * 0.25, old[i].y * 0.5 + (old[i - 1].y + old[i + 1].y) * 0.25) }
+    }
+    line[2..line.len() - 2].to_vec()
+}
+
+/// Puts the cable on a route. It glides there, if it lay on one before.
+pub fn Rope.lay(mut r: Rope, from: End, to: End, route: [Pin], at_once: bool = false) {
+    r.from = from
+    r.to = to
+    if at_once || r.lies.len() != route.len() { r.lies = route.to_vec() }
+    r.route = route.to_vec()
+    r.still = false
+}
+
+/// The cable as it lies now, as a route.
+pub fn Rope.to_route(r: Rope) -> Vec<Pin> {
+    if r.laid() { return r.route.clone() }
+    let pins: Vec<Pin> = []
+    for b in r.beads { pins.push(pin(b.x, b.y)) }
+    even_route(r.from, r.to, pins)
+}
+
+/// Lets the cable hang again, from where it lies.
+pub fn Rope.hang(mut r: Rope) {
+    if !r.laid() { return }
+    let points = r.points()
+    for i in 0..BEADS {
+        let q = points[i * (points.len() - 1) / (BEADS - 1)]
+        let x = q.x.to_f64()
+        let y = q.y.to_f64()
+        r.beads[i] = Bead { x, y, old_x: x, old_y: y }
+    }
+    r.route.clear()
+    r.lies.clear()
+    r.long = 0.0
+    r.calm = 0
+    r.still = false
+}
+
+/// A route goes along with its plugs: near each plug all the way, and less the further away. Places that are held only move
+/// if both plugs do the same, as when a whole table moves.
+pub fn Rope.follow(mut r: Rope, from: End, to: End) {
+    if !r.laid() || (same_end(from, r.from) && same_end(to, r.to)) { return }
+    let a = out_of(r.from, 0.0)
+    let b = out_of(from, 0.0)
+    let c = out_of(r.to, 0.0)
+    let d = out_of(to, 0.0)
+    let together = b.x - a.x == d.x - c.x && b.y - a.y == d.y - c.y
+    let count = r.route.len()
+    // How many places go along with each plug.
+    let head = count + 1
+    let tail = count + 1
+    if !together {
+        for i in 0..count {
+            if !r.route[i].held { continue }
+            if head > count { head = i + 1 }
+            tail = count - i
+        }
+    }
+    for i in 0..count {
+        let near = std.f64.max(0.0, 1.0 - (i + 1).to_f64() / head.to_f64())
+        let late = std.f64.max(0.0, 1.0 - (count - i).to_f64() / tail.to_f64())
+        let dx = (b.x - a.x) * near + (d.x - c.x) * late
+        let dy = (b.y - a.y) * near + (d.y - c.y) * late
+        r.route[i] = Pin { x: r.route[i].x + dx, y: r.route[i].y + dy, held: r.route[i].held }
+        r.lies[i] = pin(r.lies[i].x + dx, r.lies[i].y + dy)
+    }
+    r.from = from
+    r.to = to
+    r.still = false
+}
+
+// ---- two fingers on a cable ----
+
+/// How much of the cable behind the fingers is pulled taut, and how much of it comes along to a side, in places of a route.
+priv const TAUT: f64 = 9.0
+priv const ALONG: f64 = 7.0
+/// How far the fingers can be from the cable before they pull it along.
+priv const SLACK: f64 = 5.0
+/// A place that was pulled further than this is held from then on.
+priv const MEANT: f64 = 10.0
+
+/// Two fingers that hold a cable, and run along it as if they smoothed a thread.
+pub struct Fingers {
+    /// The whole line of the cable. Its first and last two places belong to the plugs.
+    priv line: Vec<Pin>
+    /// Where the fingers are along the line, and on the desk.
+    pub at: f64
+    priv x: f64
+    priv y: f64
+    /// Which way they ran last: 1 to the input, -1 to the output, and 0 if they haven't yet.
+    priv way: f64
+    /// The place that is under the fingers and moves with them, although it was held or will be.
+    priv mine: Option<u64>
+    /// Where that place was held.
+    priv home: Pin
+    /// The line when they came, or when they held a place last.
+    priv old: Vec<Pin>
+}
+
+pub fn Fingers.new(from: End, to: End, route: [Pin], x: f64, y: f64) -> Fingers {
+    let line = line_of(from, to, route)
+    let f = Fingers { line: line.clone(), at: 1.0, x, y, way: 0.0, mine: .None, home: pin(0.0, 0.0), old: line }
+    f.find(f.line.len().to_f64())
+    // A place that is held can be taken again.
+    for i in 2..f.line.len() - 2 { if f.line[i].held && std.f64.abs(i.to_f64() - f.at) < 1.3 && f.mine is .None { f.mine = .Some(i) } }
+    if f.mine is .Some(i) {
+        f.line[i].held = false
+        f.home = f.line[i]
+    }
+    f
+}
+
+/// The place of the cable between the fingers.
+pub fn Fingers.place(f: Fingers) -> Pin {
+    let i = std.num.min(f.at.to_u64(), f.line.len() - 2)
+    let t = f.at - i.to_f64()
+    pin(f.line[i].x + (f.line[i + 1].x - f.line[i].x) * t, f.line[i].y + (f.line[i + 1].y - f.line[i].y) * t)
+}
+
+/// The nearest place that stays where it is, from the fingers to the input or with `back` to the output.
+priv fn Fingers.fixed(f: Fingers, back: bool) -> f64 {
+    if back {
+        let i = std.num.min(std.f64.ceil(f.at).to_u64(), f.line.len() - 2)
+        while i > 1 && !(f.line[i].held && i.to_f64() < f.at) { i -= 1 }
+        return i.to_f64()
+    }
+    let i = std.num.max(f.at.to_u64(), 1)
+    while i < f.line.len() - 2 && !(f.line[i].held && i.to_f64() > f.at) { i += 1 }
+    i.to_f64()
+}
+
+/// How far a place is from the fingers, if 1 is where their pull ends: after `reach` places, or at a fixed one.
+priv fn Fingers.apart(f: Fingers, i: u64, reach: f64, low: f64, high: f64) -> f64 {
+    let d = i.to_f64() - f.at
+    if d < 0.0 { (0.0 - d) / std.f64.max(std.f64.min(reach, f.at - low), 0.01) } else { d / std.f64.max(std.f64.min(reach, high - f.at), 0.01) }
+}
+
+/// Holds the place under the fingers from now on, if they have pulled it somewhere. They can still take it along.
+pub fn Fingers.hold(mut f: Fingers) {
+    if f.mine is .Some(_) { return }
+    let p = f.place()
+    for i in 1..f.old.len() { if beside(f.old[i - 1], f.old[i], p) < MEANT { return } }
+    let i = std.num.max(2, std.num.min(round(f.at).to_u64(), f.line.len() - 3))
+    if f.line[i].held { return }
+    f.line[i] = p
+    f.at = i.to_f64()
+    f.mine = .Some(i)
+    f.home = p
+}
+
+/// The fingers let go. What they pulled stays there.
+pub fn Fingers.release(mut f: Fingers) {
+    f.hold()
+    f.leave()
+}
+
+priv fn Fingers.leave(mut f: Fingers) {
+    if f.mine is .Some(i) {
+        f.line[i].held = true
+        f.old = f.line.clone()
+    }
+    f.mine = .None
+}
+
+/// Goes to the nearest place on the cable, but not further than `reach` along it. So the fingers don't jump where a cable crosses itself.
+priv fn Fingers.find(mut f: Fingers, reach: f64) {
+    let middle = f.at
+    let here = pin(f.x, f.y)
+    let best = far(f.place(), here)
+    let best_at = f.at
+    let steps = (reach * 8.0).to_i64()
+    for k in 0 - steps..steps + 1 {
+        f.at = std.f64.clamp(middle + k.to_f64() / 8.0, 1.0, (f.line.len() - 2).to_f64())
+        let d = far(f.place(), here)
+        if d < best - 0.001 {
+            best = d
+            best_at = f.at
+        }
+    }
+    f.at = best_at
+}
+
+/// The fingers move on. Along the cable they slide, and to a side they take it along.
+pub fn Fingers.move_to(mut f: Fingers, x: f64, y: f64) {
+    let from_x = f.x
+    let from_y = f.y
+    let steps = std.f64.max(1.0, std.f64.ceil(std.f64.hypot(x - from_x, y - from_y) / 4.0)).to_u64()
+    for i in 1..steps + 1 {
+        let t = i.to_f64() / steps.to_f64()
+        f.x = from_x + (x - from_x) * t
+        f.y = from_y + (y - from_y) * t
+        let was = f.at
+        f.find(0.75)
+        if f.at > was + 0.1 { f.way = 1.0 } else if f.at < was - 0.1 { f.way = -1.0 }
+        if f.mine is .Some(i) { if std.f64.abs(f.at - i.to_f64()) > 1.5 {
+            // They have slid off, so it was meant to stay. It went along a bit before that.
+            if far(f.line[i], f.home) < 24.0 { f.line[i] = f.home }
+            f.leave()
+        } }
+        f.pull()
+        f.smooth(0.05)
+    }
+    f.refine()
+}
+
+/// Brings the cable to the fingers. Its neighbourhood comes along softly.
+priv fn Fingers.pull(mut f: Fingers) {
+    let p = f.place()
+    let d = far(p, pin(f.x, f.y))
+    if d <= SLACK { return }
+    let dx = (f.x - p.x) * (d - SLACK) / d
+    let dy = (f.y - p.y) * (d - SLACK) / d
+    let low = f.fixed(true)
+    let high = f.fixed(false)
+    for i in 2..f.line.len() - 2 {
+        let t = f.apart(i, ALONG, low, high)
+        if t >= 1.0 || f.line[i].held { continue }
+        let w = (1.0 + std.f64.cos(t * 3.14159)) * 0.5
+        f.line[i] = pin(f.line[i].x + dx * w, f.line[i].y + dy * w)
+    }
+    // Rubber has no sharp corners.
+    for _ in 0..2 {
+        let old = f.line.clone()
+        for i in 2..f.line.len() - 2 {
+            let t = f.apart(i, ALONG + 3.0, low, high)
+            if t >= 1.0 || f.line[i].held { continue }
+            let w = 0.12 * (1.0 - t)
+            f.line[i] = pin(old[i].x + (old[i - 1].x + old[i + 1].x - old[i].x * 2.0) * w, old[i].y + (old[i - 1].y + old[i + 1].y - old[i].y * 2.0) * w)
+        }
+    }
+}
+
+/// Pulls the cable taut behind the fingers, as far as the next place that is held: what is there goes towards a straight line.
+pub fn Fingers.smooth(mut f: Fingers, much: f64) {
+    if f.way == 0.0 { return }
+    let end = if f.way > 0.0 { std.f64.max(f.at - TAUT, f.fixed(true)) } else { std.f64.min(f.at + TAUT, f.fixed(false)) }
+    let a = f.place()
+    let b = f.line[round(end).to_u64()]
+    let count = std.f64.abs(f.at - round(end).to_f64())
+    if count < 1.0 { return }
+    for i in 2..f.line.len() - 2 {
+        let t = (f.at - i.to_f64()) * f.way / count
+        if t <= 0.0 || t >= 1.0 || f.line[i].held { continue }
+        let w = much * std.f64.sin(t * 3.14159)
+        f.line[i] = pin(f.line[i].x + (a.x + (b.x - a.x) * t - f.line[i].x) * w, f.line[i].y + (a.y + (b.y - a.y) * t - f.line[i].y) * w)
+    }
+}
+
+/// Puts a place in the middle of each piece that has become too long.
+priv fn Fingers.refine(mut f: Fingers) {
+    let i: u64 = 1
+    while i + 2 < f.line.len() && f.line.len() < ROUTE_MOST + 4 {
+        let a = f.line[i]
+        let b = f.line[i + 1]
+        if far(a, b) > APART * 1.9 {
+            f.line.insert(i + 1, pin((a.x + b.x) * 0.5, (a.y + b.y) * 0.5)) ?? ()
+            if f.mine is .Some(m) { if m > i { f.mine = .Some(m + 1) } }
+            if f.at >= (i + 1).to_f64() { f.at += 1.0 } else if f.at > i.to_f64() { f.at = i.to_f64() + (f.at - i.to_f64()) * 2.0 }
+        }
+        i += 1
+    }
+}
+
+/// How far a place is from a piece of a line.
+priv fn beside(a: Pin, b: Pin, q: Pin) -> f64 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let t = std.f64.clamp(((q.x - a.x) * dx + (q.y - a.y) * dy) / std.f64.max(dx * dx + dy * dy, 0.001), 0.0, 1.0)
+    far(q, pin(a.x + dx * t, a.y + dy * t))
+}
+
+pub fn Fingers.route(f: Fingers) -> Vec<Pin> { f.line[2..f.line.len() - 2].to_vec() }

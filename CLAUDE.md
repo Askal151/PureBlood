@@ -78,10 +78,18 @@ The tool tray scrolls: its arrows and the wheel change `App.shelf`, so more kind
 
 Undo (`history.blood`) compares the whole desk, in the words of `save.blood`, after each action of the player. A new setting can be undone as soon as `save.blood` writes and reads it, and nothing else is needed. A new way for the player to change the desk must call `App.begin`. Many small actions that should be one step need their own `Grip`. A box whose sound can't be made again belongs in `holds_sound`.
 
+A cable is a `Rope` (`rope.blood`): loose and swinging, or `laid` along a route, which is saved and goes along when its boxes move. Whoever changes a box's place by other means than the mouse needs `App.follow_plugs` before the desk is compared or saved.
+
 In tests, `click` uses places on the desk as if it hadn't moved. A box at the far right between y 150 and 190 lies under the tab at the window's edge, which takes the click. Move the box to a free place first.
 
 A device should look like the thing itself, standing on the desk, not like a picture of it on a panel. A box may have any shape: leave pixels at 0 and the desk shows there and takes the clicks. Such a box needs its own shape in `draw_shadow`.
 
 Sound that leaves Pure Data for Blood and comes back is one block late each way. What a player adds to a loop has to be written where the loop was when it was heard (`LATE` in `looper.blood`).
+
+The soundbank (`bank.blood`) is for every box that plays samples. Such a box keeps only slot numbers, in `Node.lanes` if it has rows, so that the bank's screen counts and sets them. Its button for a sound has the action `Pick`, which opens the bank and takes dropped files. On the audio thread it calls `Sampler.strike(serial, row, slot, ...)` and `Sampler.play(serial, line)`, and `Sampler.leave` when it goes; `stepper.blood` is the example. `Sampler.strike` with 0 as the owner is the player trying a sound out.
+
+A slot says where its sound comes from: `kit 3`, `wav NAME.wav` in our folder in Music, or `lib FOLDER/PATH` in the library there. Desk files and undo only have that and the cut. The host reads a file again when `Bank.wants` names it.
+
+The library (`library.blood`) lies over the bank's screen. `read_library` in `mac/host.m` makes one text of all folders, from their `library.txt` or from the names of the files. The sound that is tried out sits in the cutter, so that cutting needs nothing more. `photo.blood` turns photos into pixel art when the host has read them. Recordings of others, their photos, pictures made from those, and texts about them stay out of Git, also in `docs/`: put them in `Music/Manticore/Library` with a `credit`.
 
 Freeing much memory on the audio thread is as slow as asking for it. The host keeps loopers of removed boxes for the next ones.

@@ -1,10 +1,12 @@
-/// The loop cutter: shows a sound from a file, and lets the player choose the part that goes on a tape.
+/// The cutter: shows a whole sound, and lets the player choose the part that goes round on a tape, or that plays once from the soundbank.
 namespace manticore
 
 pub const RATE: i64 = 44100
 /// The shortest and the longest loop.
 pub const SHORTEST: i64 = 2205
 pub const LONGEST: i64 = 1323000
+/// The shortest sound of the bank.
+priv const SHORTEST_HIT: i64 = 441
 /// How many samples the end of a loop fades into what came before its start, so that the seam doesn't click.
 priv const SEAM: i64 = 256
 priv const PEAK: i64 = 256
@@ -30,6 +32,9 @@ priv struct Peak { priv low: f32, priv high: f32 }
 pub struct Cutter {
     /// The tape that it cuts for.
     pub node: u64
+    /// The slot of the soundbank that it cuts for, if it isn't for a tape, and where its sound comes from.
+    pub slot: Option<u64>
+    pub source: str
     pub name: str
     /// Where the converted file is.
     pub path: str
@@ -42,6 +47,8 @@ pub struct Cutter {
     pub from: i64
     pub size: i64
     pub playing: bool
+    /// How often PLAY was pressed.
+    pub starts: u64
     /// Where the sound is at the moment.
     pub place: i64
     priv grab: Grab
@@ -49,9 +56,9 @@ pub struct Cutter {
     priv old: bool
 }
 
-pub fn Cutter.new(node: u64, name: str, path: str, move samples: Vec<f32>) -> Cutter {
+pub fn Cutter.new(node: u64, name: str, path: str, move samples: Vec<f32>, slot: Option<u64> = .None) -> Cutter {
     let size = samples.len().to_i64()
-    let c = Cutter { node, name: name.clone(), path: path.clone(), samples, peaks: [], start: 0, end: std.num.min(size, RATE * 4), from: 0, size, playing: false, place: 0, grab: .Nothing, paper: Picture.new(0, 0), old: true }
+    let c = Cutter { node, slot, source: "", name: name.clone(), path: path.clone(), samples, peaks: [], start: 0, end: std.num.min(size, RATE * 4), from: 0, size, playing: false, starts: 0, place: 0, grab: .Nothing, paper: Picture.new(0, 0), old: true }
     let at: u64 = 0
     while at < c.samples.len() {
         let peak = Peak { low: 1000.0, high: -1000.0 }
@@ -62,9 +69,35 @@ pub fn Cutter.new(node: u64, name: str, path: str, move samples: Vec<f32>) -> Cu
         c.peaks.push(peak)
         at += PEAK.to_u64()
     }
+    if slot is .Some(_) { c.find_start() }
     c.end = c.snap(c.end)
     c
 }
+
+/// Skips the silence before the first sound, and takes two seconds, or everything if there isn't much more.
+priv fn Cutter.find_start(mut c: Cutter) {
+    let top: f32 = 0.0
+    for q in c.peaks { top = std.f32.max(top, std.f32.max(q.high, 0.0 - q.low)) }
+    for i in 0..c.peaks.len() {
+        if std.f32.max(c.peaks[i].high, 0.0 - c.peaks[i].low) < top * 0.05 { continue }
+        c.start = i.to_i64() * PEAK
+        break
+    }
+    c.end = if c.total() - c.start <= RATE * 4 { c.total() } else { c.start + RATE * 2 }
+    c.set_loop(c.start, c.end)
+}
+
+/// Draws everything again next time.
+pub fn Cutter.refresh(mut c: Cutter) { c.old = true }
+
+/// Chooses a part, and brings it in sight.
+pub fn Cutter.choose(mut c: Cutter, start: i64, end: i64) {
+    c.set_loop(start, end)
+    c.use_tool(.Closer)
+}
+
+/// The shortest part that makes sense here.
+priv fn Cutter.least(c: Cutter) -> i64 { if c.slot is .Some(_) { SHORTEST_HIT } else { SHORTEST } }
 
 pub fn Cutter.total(c: Cutter) -> i64 { c.samples.len().to_i64() }
 
@@ -105,7 +138,7 @@ priv fn Cutter.set_loop(mut c: Cutter, start: i64, end: i64, keep_end: bool = fa
     let total = c.total()
     let a = std.num.max(0, std.num.min(start, total))
     let b = std.num.max(0, std.num.min(end, total))
-    let least = std.num.min(SHORTEST, total)
+    let least = std.num.min(c.least(), total)
     if keep_end {
         a = std.num.max(0, std.num.min(std.num.max(a, b - LONGEST), b - least))
         if b - a < least { b = a + least }
@@ -138,8 +171,9 @@ priv fn Cutter.sample_at(c: Cutter, x: i64) -> i64 { c.from + std.num.max(0, std
 
 pub fn Cutter.pixel(c: Cutter, at: i64) -> i64 { LEFT + (at - c.from) * WIDE / std.num.max(c.size, 1) }
 
-/// The loop as it goes on the tape: with a soft seam, and not louder than what the other boxes play.
+/// The part as it is used. A sound of the bank has soft ends, and a loop goes on the tape with a soft seam, and not louder than what the other boxes play.
 pub fn Cutter.cut(c: Cutter) -> Vec<f32> {
+    if c.slot is .Some(_) { return one_shot(c.samples, c.start, c.end) }
     let out = c.samples[c.start.to_u64()..c.end.to_u64()].to_vec()
     let count = std.num.min(SEAM, c.end - c.start)
     for i in ZERO..count {
@@ -230,7 +264,7 @@ pub fn Cutter.let_go(mut c: Cutter) {
 pub fn Cutter.use_tool(mut c: Cutter, tool: Tool) {
     let long = c.end - c.start
     match tool {
-        .Half => { if long / 2 >= SHORTEST { c.set_loop(c.start, c.start + long / 2) } }
+        .Half => { if long / 2 >= c.least() { c.set_loop(c.start, c.start + long / 2) } }
         .Double => { if long * 2 <= LONGEST && c.start + long * 2 <= c.total() { c.set_loop(c.start, c.start + long * 2) } }
         .Closer => c.look(c.start - long / 10, long + long / 5)
         .Wider => c.look(c.from - c.size / 2, c.size * 2)
@@ -241,6 +275,7 @@ pub fn Cutter.use_tool(mut c: Cutter, tool: Tool) {
 
 /// A help text for what is under the mouse.
 pub fn Cutter.tip(c: Cutter, x: i64, y: i64) -> str {
+    if c.slot is .Some(slot) { return c.tip_once(x, y, slot) }
     if tool_at(x, y) is .Some(tool) {
         return match tool {
             .Play => "HEAR THE LOOP. SPACE DOES THE SAME"
@@ -261,6 +296,31 @@ pub fn Cutter.tip(c: Cutter, x: i64, y: i64) -> str {
         .New { .. } => "DRAG TO CHOOSE A NEW LOOP. SCROLL TO ZOOM"
         .Map => "THE WHOLE FILE: CLICK TO GO THERE"
         .Nothing => "CHOOSE A LOOP IN THE WAVE.  SPACE: PLAY   ENTER: PUT IT ON THE TAPE   ESC: BACK"
+    }
+}
+
+/// The same for a sound of the bank.
+priv fn Cutter.tip_once(c: Cutter, x: i64, y: i64, slot: u64) -> str {
+    if tool_at(x, y) is .Some(tool) {
+        return match tool {
+            .Play => "HEAR THIS PART ONCE. SPACE DOES THE SAME"
+            .Use => "SLOT ${slot + 1} PLAYS THIS PART FROM NOW ON, IN EVERY BOX THAT USES IT. ENTER DOES THE SAME"
+            .Half => "MOVES THE END: HALF AS LONG"
+            .Double => "MOVES THE END: TWICE AS LONG"
+            .Closer => "FILLS THE VIEW WITH THIS PART"
+            .Wider => "SHOWS MORE OF THE FILE"
+            .Whole => "SHOWS ALL OF THE FILE"
+            .Open => "OPENS ANOTHER SOUND FILE FOR THIS SLOT"
+            .Close => "BACK TO THE SOUNDBANK. THE SLOT STAYS AS IT IS"
+        }
+    }
+    match if c.grab is .Nothing { c.grab_at(x, y) } else { c.grab } {
+        .Start => "DRAG THE START OF THE SOUND"
+        .End => "DRAG THE END OF THE SOUND"
+        .Move { .. } => "DRAG TO MOVE THIS PART. ITS LENGTH STAYS"
+        .New { .. } => "DRAG TO CHOOSE ANOTHER PART. SCROLL TO ZOOM"
+        .Map => "THE WHOLE FILE: CLICK TO GO THERE"
+        .Nothing => "CHOOSE A PART OF THE WAVE.  SPACE: PLAY   ENTER: PUT IT IN SLOT ${slot + 1}   ESC: BACK"
     }
 }
 
@@ -297,7 +357,8 @@ priv fn Cutter.draw_paper(c: Cutter, w: i64, h: i64, ox: i64, oy: i64) -> Pictur
     let p = Picture.new(w, h)
     paper(mut p, w, h)
     p.move_to(ox, oy)
-    let title = "LOOP: ${c.name[0..std.num.min(c.name.len(), 60)]}"
+    let once = c.slot is .Some(_)
+    let title = "${if c.slot is .Some(i) { "SOUND ${i + 1}" } else { "LOOP" }}: ${c.name[0..std.num.min(c.name.len(), 60)]}"
     p.text(title, 9, 7, INK, 2)
     p.text(title, 8, 6, CREAM, 2)
     p.soft(LEFT - 2, MAP_Y - 2, WIDE + 4, MAP_H + 4, INK)
@@ -345,19 +406,25 @@ priv fn Cutter.draw_paper(c: Cutter, w: i64, h: i64, ox: i64, oy: i64) -> Pictur
     let y = WAVE_Y + WAVE_H + 18
     p.text("START ${clock_text(c.start)}", LEFT, y, CREAM)
     p.text("END ${clock_text(c.end)}", LEFT + 80, y, CREAM)
-    p.text("LOOP ${clock_text(c.end - c.start)}", LEFT, y + 9, GOLD, 2)
-    p.text("WAV: ${c.path}", 330, y, TAN)
+    p.text("${if once { "LONG" } else { "LOOP" }} ${clock_text(c.end - c.start)}", LEFT, y + 9, GOLD, 2)
+    p.text(if c.source.starts_with("kit ") { c.path.clone() } else { "WAV: ${c.path}" }, 330, y, TAN)
     // The seam: the last 10 ms of the loop, and its first 10 ms.
-    p.text("THE SEAM: END OF THE LOOP, THEN ITS START AGAIN", LEFT, SEAM_Y - 8 + 2, PAPER)
+    p.text(if once { "HOW IT STARTS, AND HOW IT ENDS" } else { "THE SEAM: END OF THE LOOP, THEN ITS START AGAIN" }, LEFT, SEAM_Y - 8 + 2, PAPER)
     p.soft(LEFT - 2, SEAM_Y, SEAM_W + 4, 76, INK)
     p.box(LEFT, SEAM_Y + 2, SEAM_W, 72, WELL)
     p.box(LEFT, SEAM_Y + 38, SEAM_W, 1, WOOD3)
     let half = SEAM_W / 2
-    c.wave(mut p, LEFT, SEAM_Y + 2, half, 72, c.end - 441, 441, { _ => ORANGE })
-    c.wave(mut p, LEFT + half, SEAM_Y + 2, half, 72, c.start, 441, { _ => GOLD })
+    if once {
+        // 5 ms on both sides of each end.
+        c.wave(mut p, LEFT, SEAM_Y + 2, half, 72, c.start - 220, 441, { at => if at >= c.start && at < c.end { GOLD } else { DIM } })
+        c.wave(mut p, LEFT + half, SEAM_Y + 2, half, 72, c.end - 220, 441, { at => if at >= c.start && at < c.end { ORANGE } else { DIM } })
+    } else {
+        c.wave(mut p, LEFT, SEAM_Y + 2, half, 72, c.end - 441, 441, { _ => ORANGE })
+        c.wave(mut p, LEFT + half, SEAM_Y + 2, half, 72, c.start, 441, { _ => GOLD })
+    }
     p.box(LEFT + half, SEAM_Y + 2, 1, 72, WHITE)
-    p.text("A SHORT FADE HIDES THE SEAM. THE TAPE IS MONO, AND HOLDS UP TO 30 SECONDS.", LEFT, SEAM_Y + 84, TAN)
-    p.text("THIS IS THE SOUND ITSELF. SPEED, WOW AND AGE OF THE WALKMAN COME AFTER IT.", LEFT, SEAM_Y + 93, TAN)
+    p.text(if once { "SHORT FADES KEEP IT FROM CLICKING. SOUNDS ARE MONO, AND UP TO 30 SECONDS LONG." } else { "A SHORT FADE HIDES THE SEAM. THE TAPE IS MONO, AND HOLDS UP TO 30 SECONDS." }, LEFT, SEAM_Y + 84, TAN)
+    p.text(if once { "IN THE BANK ALL SOUNDS ARE ABOUT EQUALLY LOUD." } else { "THIS IS THE SOUND ITSELF. SPEED, WOW AND AGE OF THE WALKMAN COME AFTER IT." }, LEFT, SEAM_Y + 93, TAN)
     p.move_to(0, 0)
     p
 }
@@ -374,7 +441,7 @@ pub fn Cutter.draw(mut c: Cutter, mut p: Picture, ox: i64, oy: i64, x: i64, y: i
         let here = x >= q.x && y >= q.y && x < q.x + q.w && y < q.y + q.h
         p.soft(q.x - 1, q.y - 1, q.w + 2, q.h + 2, if here { WHITE } else { INK })
         p.soft(q.x, q.y, q.w, q.h, if main { if q.tool is .Play && c.playing { GOLD } else { RED } } else { SHADE })
-        let label = if q.tool is .Play && c.playing { "STOP" } else { q.label }
+        let label = if q.tool is .Play && c.playing { "STOP" } else if q.tool is .Use && c.slot is .Some(_) { "PUT IT IN THE SOUNDBANK" } else if q.tool is .Closer && c.slot is .Some(_) { "ZOOM TO IT" } else { q.label }
         p.centered(label, q.x + q.w / 2, q.y + q.h / 2 - 2, if q.tool is .Play && c.playing { INK } else { WHITE })
     }
     if c.playing {

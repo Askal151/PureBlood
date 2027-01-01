@@ -37,7 +37,7 @@ test "every kind of change can be undone and done again" {
             // WARM itself.
             1 => drag_to(mut a, 264, 130, 264, 133)
             // Its switch, and the cable in its input.
-            2 => tap_at(mut a, 265, 160)
+            2 => tap_at(mut a, 258, 158)
             3 => drag_to(mut a, 238, 134, 330, 20)
             4 => tap_at(mut a, slot_x(DESK_W, WARM) + 20, DESK_H - BAR - 20)
             // BACKSPACE over the keyboard. The new box may have moved the desk.

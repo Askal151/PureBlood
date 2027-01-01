@@ -59,6 +59,33 @@ pub fn Picture.dot(mut p: Picture, x: i64, y: i64, color: u32) {
     if px >= p.left && px < p.right && py >= p.top && py < p.bottom { p.px[(py * p.w + px).to_u64()] = color }
 }
 
+/// A shadow on nothing. It is see-through, and darkens what it is put on.
+pub const SHADOW: u32 = 0x60000000
+
+/// A colour in a shadow.
+pub fn in_shadow(c: u32) -> u32 { (c & 0xff000000) | ((c >> 16 & 255) * 9 / 16) << 16 | ((c >> 8 & 255) * 9 / 16) << 8 | (c & 255) * 9 / 16 }
+
+/// Puts a shadow on a box. Until `Picture.settle`, what is dark already doesn't get darker, so the boxes of one shadow can overlap.
+pub fn Picture.shade(mut p: Picture, x: i64, y: i64, w: i64, h: i64) {
+    for row in std.num.max(p.top, y + p.dy)..std.num.min(p.bottom, y + p.dy + h) {
+        for column in std.num.max(p.left, x + p.dx)..std.num.min(p.right, x + p.dx + w) {
+            let at = (row * p.w + column).to_u64()
+            let c = p.px[at]
+            if c == 0 { p.px[at] = SHADOW } else if c >> 24 == 255 { p.px[at] = (in_shadow(c) & 0xffffff) | 0xfe000000 }
+        }
+    }
+}
+
+/// Ends the shadow on a box.
+pub fn Picture.settle(mut p: Picture, x: i64, y: i64, w: i64, h: i64) {
+    for row in std.num.max(p.top, y + p.dy)..std.num.min(p.bottom, y + p.dy + h) {
+        for column in std.num.max(p.left, x + p.dx)..std.num.min(p.right, x + p.dx + w) {
+            let at = (row * p.w + column).to_u64()
+            if p.px[at] >> 24 == 254 { p.px[at] |= 0xff000000 }
+        }
+    }
+}
+
 /// A box without its corner pixels.
 pub fn Picture.soft(mut p: Picture, x: i64, y: i64, w: i64, h: i64, color: u32) {
     p.box(x + 1, y, w - 2, h, color)
@@ -128,6 +155,48 @@ pub fn Picture.text(mut p: Picture, s: str, x: i64, y: i64, color: u32, size: i6
             if (rows >> shift.to_u32()) & 1 == 1 { p.box(x + (n.to_i64() * 4 + column) * size, y + row * size, size, size, color) }
         }
     }
+}
+
+/// Letters that are easy to read in long texts, from the space on: how wide the letter is, and then nine rows of five pixels. Seven rows
+/// stand on the line, and two hang below it.
+priv const LETTERS: [u64; 95] = [
+    0x400000000000, 0x308421004000, 0x74a000000000, 0xaa57d5f52800, 0x8874182e1000, 0x929118894800, 0x88a5116a2800, 0x308000000000
+    0x488421082000, 0x504210844000, 0x60a2388a0000, 0x600011c40000, 0x400000042200, 0x600001c00000, 0x200000004000, 0x821108884000
+    0x8c95b5293000, 0x68c210847000, 0x8c9088887800, 0x8c9098293000, 0x846529e21000, 0x9e8704293000, 0x8c8439293000, 0x9e1088442000
+    0x8c9499293000, 0x8c949c213000, 0x200400080000, 0x400200042200, 0x602220820000, 0x600701c00000, 0x608208880000, 0x8c9088802000
+    0xae8deb683800, 0x8c94bd294800, 0x9c94b9297000, 0x8c9421093000, 0x9c94a5297000, 0x9e8439087800, 0x9e8439084000, 0x8c942d293800
+    0x9294bd294800, 0x7c4210847000, 0x861084293000, 0x929531494800, 0x908421087800, 0xb1dd6b18c400, 0x92d6ad694800, 0x8c94a5293000
+    0x9c94b9084000, 0x8c94a52a2800, 0x9c94b9494800, 0x8e8418217000, 0xbf2108421000, 0x9294a5293000, 0xb18c62a51000, 0xb18c6b5dc400
+    0x929499294800, 0xb18a88421000, 0x9e1118887800, 0x588421086000, 0x908210410800, 0x584210846000, 0x68a000000000, 0x8000000003c0
+    0x504000000000, 0x800304e93800, 0x908725297000, 0x600321083000, 0x8213a5293800, 0x800325e83800, 0x6c8721084000, 0x8003a529384c
+    0x908725294800, 0x300421084000, 0x480210842110, 0x9084a98a4800, 0x508421082000, 0xa007ab5ad400, 0x800725294800, 0x800325293000
+    0x800725297210, 0x8003a5293842, 0x600531084000, 0x8003a0c17000, 0x708721083000, 0x8004a5293800, 0xa00462a51000, 0xa0056b5aa800
+    0x8004a4c94800, 0x8004a529384c, 0x800784c87800, 0x6c4220843000, 0x308421084200, 0x784208846000, 0xa0001b600000
+]
+
+priv fn letter(byte: u8) -> u64 { LETTERS[if byte >= 32 && byte < 127 { (byte - 32).to_u64() } else { 31 }] }
+
+pub fn words_width(s: str) -> i64 {
+    let wide: i64 = 0
+    for n in 0..s.len() { wide += (letter(s.byte(n)) >> 45).to_i64() + 1 }
+    std.num.max(wide - 1, 0)
+}
+
+/// Draws text with large and small letters. `y` is the top of the large ones.
+pub fn Picture.words(mut p: Picture, s: str, x: i64, y: i64, color: u32, size: i64 = 1) {
+    let at = x
+    for n in 0..s.len() {
+        let rows = letter(s.byte(n))
+        for bit in ZERO..45 { if (rows >> (44 - bit).to_u64()) & 1 == 1 { p.box(at + bit % 5 * size, y + bit / 5 * size, size, size, color) } }
+        at += ((rows >> 45).to_i64() + 1) * size
+    }
+}
+
+/// As much of a text as fits in `w` pixels.
+pub fn fitting(s: str, w: i64) -> str {
+    let end = s.len()
+    while end > 0 && words_width(s[0..end]) > w { end -= 1 }
+    s[0..end].clone()
 }
 
 /// Seven rows of five pixels, two digits for each row: what a formula needs, in a size that is easy to read. Other signs answer 0.

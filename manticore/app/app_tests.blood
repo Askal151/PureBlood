@@ -55,8 +55,8 @@ test "every kind of box opens without errors" {
     for kind in 0..KINDS { let _ = a.add_box(kind, 0, 0) }
     a.start()
     pass_on(mut a, mut s)
-    // Only the Benjolins, the FOGs and the loopers say something, for their displays.
-    for line in s.engine.log.split("\n") { assert line.is_empty() || line.starts_with("b-") || line.starts_with("g-") || line.starts_with("l-") }
+    // Only the Benjolins, the FOGs, the loopers and the sequencers say something, for their displays.
+    for line in s.engine.log.split("\n") { assert line.is_empty() || line.starts_with("b-") || line.starts_with("g-") || line.starts_with("l-") || line.starts_with("q-") }
     assert s.engine.missing.len() == 0
 }
 

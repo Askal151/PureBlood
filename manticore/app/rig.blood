@@ -27,18 +27,20 @@ pub const TESLA: u64 = 14
 pub const LOOPER: u64 = 15
 /// A thumb piano with a pickup in its box.
 pub const KALIMBA: u64 = 16
+/// A step sequencer that plays the soundbank.
+pub const STEPPER: u64 = 17
 /// How many kinds make or change sound. They come first.
-pub const DEVICES: u64 = 17
+pub const DEVICES: u64 = 18
 // The rest are stickers. They make no sound, and stick to the box that they're dropped on.
-pub const STICKER: u64 = 17
+pub const STICKER: u64 = 18
 /// Of the Jogja Noise Bombing festival.
-pub const JNB: u64 = 18
+pub const JNB: u64 = 19
 /// Of the Bengawan Noise Syndicate.
-pub const BENGAWAN: u64 = 19
-pub const KINDS: u64 = 20
+pub const BENGAWAN: u64 = 20
+pub const KINDS: u64 = 21
 
 @derive(Copy, Eq)
-pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Sticker }
+pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Sticker }
 
 /// A rotary knob, or a fader if `travel` isn't 0. A fader's place is the top of its slot.
 pub struct Knob {
@@ -72,6 +74,8 @@ pub enum Action {
     Loop
     /// The FOG's: starts one grain or what its mode has instead, the next mode, and 8 bits or 16.
     Seed, Mode, Rough
+    /// The step sequencer's: one step of a row, and the sound of a row.
+    Beat { row: u64, at: u64 }, Pick(u64)
 }
 
 @derive(Copy)
@@ -140,9 +144,16 @@ pub struct Node {
     /// How far back each grain of a FOG is, or how loud its pitches are, or how far each tine of a kalimba swings, from 0 to 1.
     pub dots: Vec<f64>
     pub reel: Reel
+    /// The rows of a step sequencer, and the step that is heard, or -1.
+    pub lanes: Vec<Lane>
+    pub beat: i64
     /// The box that a sticker sticks to.
     pub stuck: Option<u64>
 }
+
+/// A row of a step sequencer: a slot of the soundbank, and its steps as bits.
+@derive(Copy)
+pub struct Lane { pub sound: u64, pub steps: u64 }
 
 /// What a looper does, as its sound says: a state like `PLAYING`, the place from 0 to 1, whether the last layer is undone,
 /// how many layers there are, and the length in seconds.
@@ -187,7 +198,7 @@ priv fn node(kind: u64, title: str, model: Model, w: i64, h: i64, move knobs: Ve
         kind, serial: 0, title: title.clone(), model, x: 0, y: 0, w, h, knobs, buttons: [], inputs: [], output: .None, on: true, record: false, pressed: .None
         spin: 0.0, turn: 0.0, lid: 0.0, tape: 0, level: 0.0, needle: 0.0, parts: [0.0; 4], mute: [false; 4], held: [], voices: []
         board: Board { formulas: [], which: 0, program: read_formula("").program, why: "", at: 0, one_bit: false, show: 0, clock: 0.0, lights: [0.0; 8], hue: 0.0 }
-        hold: false, mode: GRAIN, rough: false, taps: 0, first_tap: 0.0, last_tap: 0.0, sound: "", frames: empty_tape(kind), next: [], steps: [], dots: [], reel: Reel { state: EMPTY, place: 0.0, undone: false, layers: 0, seconds: 0.0 }, stuck: .None
+        hold: false, mode: GRAIN, rough: false, taps: 0, first_tap: 0.0, last_tap: 0.0, sound: "", frames: empty_tape(kind), next: [], steps: [], dots: [], reel: Reel { state: EMPTY, place: 0.0, undone: false, layers: 0, seconds: 0.0 }, lanes: [], beat: -1, stuck: .None
     }
 }
 
@@ -207,6 +218,11 @@ priv fn pedal(kind: u64, title: str, move knobs: Vec<Knob>) -> Node {
     n.output = .Some(Spot { x: 57, y: 50 })
     n
 }
+
+/// Where the steps and the rows of the step sequencer are.
+pub fn beat_x(i: u64) -> i64 { 104 + i.to_i64() * 12 + (if i >= 4 { 4 } else { 0 }) }
+
+pub fn lane_y(row: u64) -> i64 { 27 + row.to_i64() * 21 }
 
 /// Where the parts of an oscillator of the drone box are.
 pub fn drone_x(i: u64) -> i64 { 24 + i.to_i64() * 24 }
@@ -325,6 +341,23 @@ pub fn make_node(kind: u64) -> Node {
             for i in 0..4 { n.knobs.push(knob(names[i], 46 + i.to_i64() * 29, 130, values[i])) }
             n.dots = Vec.filled(TINES, 0.0)
             n.output = .Some(Spot { x: 143, y: 104 })
+            n
+        }
+        STEPPER => {
+            let n = node(kind, "SEQUENCER", .Stepper, 212, 150, [])
+            for row in 0..ROWS { n.knobs.push(knob("TUNE", 70, lane_y(row) + 6, 0.0, -12.0, 12.0)) }
+            let loud: [f64; 4] = [0.8, 0.7, 0.4, 0.6]
+            for row in 0..ROWS { n.knobs.push(knob("LEVEL", 91, lane_y(row) + 6, loud[row])) }
+            n.knobs.push(knob("TEMPO", 20, 124, 120.0, 40.0, 300.0))
+            n.knobs.push(knob("SWING", 45, 124, 0.0))
+            n.knobs.push(knob("VOL", 70, 124, 0.6))
+            for row in 0..ROWS { for i in 0..BEATS { n.buttons.push(Button { action: .Beat { row, at: i }, x: beat_x(i), y: lane_y(row) - 1, w: 12, h: 16 }) } }
+            for row in 0..ROWS { n.buttons.push(Button { action: .Pick(row), x: 7, y: lane_y(row), w: 51, h: 14 }) }
+            n.buttons.push(Button { action: .Switch, x: 138, y: 118, w: 46, h: 22 })
+            // It doesn't start by itself.
+            n.on = false
+            n.lanes = [Lane { sound: 0, steps: 49 }, Lane { sound: 1, steps: 68 }, Lane { sound: 3, steps: 255 }, Lane { sound: 9, steps: 136 }]
+            n.output = .Some(Spot { x: 203, y: 129 })
             n
         }
         LOOPER => {
@@ -451,6 +484,14 @@ pub fn fade_time(v: f64) -> f64 { curve(0.15, 6.0, v) }
 
 priv fn put(mut out: Vec<Message>, name: str, key: str, value: f64) { out.push(Message { name: "$name-$key", value: value.to_f32() }) }
 
+/// What a row of a step sequencer plays, and when.
+pub fn send_lane(mut out: Vec<Message>, n: Node, row: u64) {
+    let steps: [str; 4] = ["a", "b", "c", "d"]
+    let sounds: [str; 4] = ["e", "f", "g", "h"]
+    out.push(Message { name: "~${steps[row]}${n.serial}", value: n.lanes[row].steps.to_f32() })
+    out.push(Message { name: "~${sounds[row]}${n.serial}", value: n.lanes[row].sound.to_f32() })
+}
+
 /// What a knob sends at its present value.
 pub fn send_knob(mut out: Vec<Message>, n: Node, which: u64) {
     let v = n.knobs[which].value
@@ -536,6 +577,11 @@ pub fn send_knob(mut out: Vec<Message>, n: Node, which: u64) {
                 out.push(Message { name: "~s${n.serial}", value: loop_speed(v).to_f32() })
                 out.push(Message { name: "~b${n.serial}", value: if n.hold { 1.0 } else { 0.0 } })
             }
+        }
+        .Stepper => {
+            let letters: [str; 10] = ["m", "n", "o", "p", "i", "j", "k", "l", "t", "w"]
+            let value = if which < 4 { std.f64.pow(2.0, round(v).to_f64() / 12.0) } else if which < 8 { v * 1.25 } else if which == 8 { round(v).to_f64() } else { v }
+            if which == 10 { put(mut out, name, "level", v) } else { out.push(Message { name: "~${letters[which]}${n.serial}", value: value.to_f32() }) }
         }
         .Tesla => match which {
             0 => {
@@ -681,7 +727,9 @@ pub fn show_knob(n: Node, which: u64) -> str {
     if id == LOOPER && which == 0 { return "${round(v * 125.0)}%" }
     if id == LOOPER && which == 1 { return if v < 0.005 { "OLD LAYERS STAY" } else { "OLD LAYERS ${round(v * 100.0)}% QUIETER EACH TIME ROUND" } }
     if id == LOOPER && which == 2 { return "${if n.hold { "REVERSE " } else { "" }}${decimal(loop_speed(v), 2)}X" }
-    if id == KALIMBA && which == 0 { return "${if v >= 0.5 { "+" } else if v < -0.5 { "-" } else { "" }}${round(std.f64.abs(v))} KEYS" }
+    if id == STEPPER && which == 8 { return "${round(v)} BPM" }
+    if id == STEPPER && which == 9 { return if v < 0.005 { "STRAIGHT" } else { "${round(50.0 + v * 25.0)}% : ${round(50.0 - v * 25.0)}%" } }
+    if (id == KALIMBA && which == 0) || (id == STEPPER && which < 4) { return "${if v >= 0.5 { "+" } else if v < -0.5 { "-" } else { "" }}${round(std.f64.abs(v))} KEYS" }
     if id == KALIMBA && which == 1 { return "${decimal(ring_time(v), 2)} S" }
     if id == TESLA && which == 0 && n.hold { return "NOT USED" }
     let hz = if id == TESLA && which == 0 { spark_rate(v) } else if id == TESLA && which == 3 { spark_ring(v) } else if id == DRONE && which == 8 { curve(80.0, 12000.0, v) } else if id == DELAY && which == 2 { curve(400.0, 16000.0, v) } else if id == NEO && which == 0 { clock_rate(v) } else if id == KEYS && which == 0 { curve(250.0, 6000.0, v) } else if id == WARM && which == 1 { curve(500.0, 7000.0, v) } else if id == MIXER && which < 8 && which % 2 == 0 { curve(200.0, 16000.0, v) } else { 0.0 }

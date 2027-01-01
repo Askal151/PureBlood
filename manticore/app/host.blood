@@ -34,7 +34,7 @@ pub fn host_draw(handle: u64, w: u32, h: u32, stride: u64, mut out: [u32]) -> bo
     })
 }
 
-/// 0 is mouse down, 1 is a second click, 2 is a move, 3 is a move with Shift, 4 is mouse up and 5 opens or closes a schematic.
+/// 0 is mouse down, 1 is a second click, 2 is a move, 3 is a move with Shift, 4 is mouse up and 5 is the right button.
 @export("mtc_mouse")
 pub fn host_mouse(handle: u64, kind: u32, x: f64, y: f64) {
     with_app(handle, (), { mut a =>
@@ -43,10 +43,7 @@ pub fn host_mouse(handle: u64, kind: u32, x: f64, y: f64) {
             1 => a.mouse_down(x, y, true)
             2 => a.mouse_move(x, y, false)
             3 => a.mouse_move(x, y, true)
-            5 => {
-                a.mouse_move(x, y, false)
-                a.toggle_sheet()
-            }
+            5 => a.right_click(x, y)
             _ => a.mouse_up()
         }
     })
@@ -90,7 +87,7 @@ pub fn host_wants_errand(handle: u64) -> u32 {
             .SaveAs => 2
             .Load => 3
             .Clear => 4
-            .Tables | .Undo | .Redo => 0
+            .Tables | .Undo | .Redo | .Bank => 0
         }
     })
 }
@@ -135,18 +132,95 @@ pub fn host_take_file(handle: u64, name: [u8], path: [u8], samples: [f32]) -> bo
     with_app(handle, false, { mut a => a.take_file(std.text.from_utf8_lossy(name.to_vec()), std.text.from_utf8_lossy(path.to_vec()), samples) })
 }
 
+/// The size of the sound in the cutter, once after another one came in. Otherwise 0.
+@export("mtc_clip_size")
+pub fn host_clip_size(handle: u64) -> u64 {
+    with_app(handle, 0, { mut a =>
+        if !std.mem.replace(mut a.cutter_new, false) { return 0 }
+        if a.cutter is .Some(c) { c.samples.len() } else { 0 }
+    })
+}
+
+/// Copies the sound in the cutter, so that the audio thread can play it. For the soundbank it is as loud as it will be there.
+@export("mtc_copy_clip")
+pub fn host_copy_clip(handle: u64, mut out: [f32]) -> bool {
+    with_app(handle, false, { mut a =>
+        let .Some(c) = a.cutter else { return false }
+        let size = c.samples.len()
+        if out.len() != size { return false }
+        let _ = std.slice.copy_from(mut out[0..size], c.samples)
+        if c.slot is .Some(_) {
+            let gain = level_of(c.samples)
+            for i in 0..size { out[i] = std.f32.clamp(out[i] * gain, -1.0, 1.0) }
+        }
+        true
+    })
+}
+
+/// A sound file that the soundbank or the library needs, once: `wav NAME` is in our folder in Music, and `lib PATH` in the library there.
+/// Answers the size of the text, or 0.
+@export("mtc_wants_wav")
+pub fn host_wants_wav(handle: u64, mut name: [u8]) -> u64 {
+    with_app(handle, 0, { mut a =>
+        if a.bank.wants.is_empty() { return 0 }
+        let source = a.bank.wants.remove(0) catch { NotFound {} => return 0 }
+        if source.len() > name.len() { return 0 }
+        for i in 0..source.len() { name[i] = source.byte(i) }
+        source.len()
+    })
+}
+
+/// The sound of that file, or nothing if it can't be read.
+@export("mtc_take_wav")
+pub fn host_take_wav(handle: u64, name: [u8], samples: [f32]) { with_app(handle, (), { mut a => a.take_wav(std.text.from_utf8_lossy(name.to_vec()), samples) }) }
+
+/// True once when somebody has to look what is in the folder of the library.
+@export("mtc_wants_library")
+pub fn host_wants_library(handle: u64) -> bool { with_app(handle, false, { mut a => std.mem.replace(mut a.library.wanted, false) }) }
+
+/// What is in the folder of the library, as `library.blood` describes it.
+@export("mtc_take_library")
+pub fn host_take_library(handle: u64, text: [u8]) { with_app(handle, (), { mut a => a.take_library(std.text.from_utf8_lossy(text.to_vec())) }) }
+
+/// A photo that the library needs, once, as its path in the folder of the library. Answers the size of the text, or 0.
+@export("mtc_wants_photo")
+pub fn host_wants_photo(handle: u64, mut path: [u8]) -> u64 {
+    with_app(handle, 0, { mut a =>
+        if a.library.photos_wanted.is_empty() { return 0 }
+        let want = a.library.photos_wanted.remove(0) catch { NotFound {} => return 0 }
+        if want.len() > path.len() { return 0 }
+        for i in 0..want.len() { path[i] = want.byte(i) }
+        want.len()
+    })
+}
+
+/// The pixels of that photo, `0xAARRGGBB` with the colours multiplied with how solid they are, or nothing if it can't be read.
+@export("mtc_take_photo")
+pub fn host_take_photo(handle: u64, path: [u8], w: u32, h: u32, pixels: [u32]) {
+    with_app(handle, (), { mut a =>
+        a.library.take_photo(std.text.from_utf8_lossy(path.to_vec()), w.to_i64(), h.to_i64(), pixels)
+        a.touched = true
+    })
+}
+
+/// True once when the player wants to see that folder.
+@export("mtc_wants_folder")
+pub fn host_wants_folder(handle: u64) -> bool { with_app(handle, false, { mut a => std.mem.replace(mut a.library.show_folder, false) }) }
+
 @export("mtc_refuse_file")
 pub fn host_refuse_file(handle: u64, why: [u8]) { with_app(handle, (), { mut a => a.refuse_file(std.text.from_utf8_lossy(why.to_vec())) }) }
 
-/// Whether the loop cutter plays, and the first and last sample of its loop.
+/// Whether the cutter plays, the first and last sample of its part, whether that plays only once, and how often it was started.
 @export("mtc_preview")
 pub fn host_preview(handle: u64, mut range: [u64]) -> bool {
     with_app(handle, false, { mut a =>
         let .Some(c) = a.cutter else { return false }
-        if range.len() < 2 { return false }
+        if range.len() < 4 { return false }
         range[0] = c.start.to_u64()
         range[1] = c.end.to_u64()
-        c.playing && a.cutting
+        range[2] = if c.slot is .Some(_) { 1 } else { 0 }
+        range[3] = c.starts
+        c.playing && (a.cutting || a.browsing)
     })
 }
 
@@ -157,19 +231,41 @@ pub fn host_preview_at(handle: u64, at: u64) {
         if std.mem.take(mut a.cutter) is .Some(open) {
             let c = open
             c.place = at.to_i64()
+            if c.slot is .Some(_) && c.place >= c.end { c.playing = false }
             a.cutter = .Some(c)
         }
     })
 }
 
-/// The size of a loop that waits for the sound engine, or 0.
+/// The size of a loop or of a sound of the bank that waits for the sound engine, or 0.
 @export("mtc_load_size")
-pub fn host_load_size(handle: u64) -> u64 { with_app(handle, 0, { mut a => if a.load is .Some(l) { l.samples.len() } else { 0 } }) }
+pub fn host_load_size(handle: u64) -> u64 {
+    with_app(handle, 0, { mut a =>
+        if a.load is .Some(l) { return l.samples.len() }
+        // An empty slot of the bank needs no samples, only a word.
+        while !a.bank.due.is_empty() {
+            let i = a.bank.due[0]
+            if !a.bank.slots[i].samples.is_empty() { return a.bank.slots[i].samples.len() }
+            a.send("_", i.to_f64())
+            a.bank.due.retain { k => k != i }
+        }
+        0
+    })
+}
 
-/// Takes the waiting loop, and answers the number of its box.
+/// Takes what is waiting, and answers the number of its box. For the soundbank that is `BANKED` and the slot.
 @export("mtc_take_load")
 pub fn host_take_load(handle: u64, mut out: [f32]) -> u64 {
     with_app(handle, 0, { mut a =>
+        if a.load is .None {
+            if a.bank.due.is_empty() { return 0 }
+            let i = a.bank.due[0]
+            let size = a.bank.slots[i].samples.len()
+            if size == 0 || out.len() < size { return 0 }
+            let _ = std.slice.copy_from(mut out[0..size], a.bank.slots[i].samples)
+            a.bank.due.retain { k => k != i }
+            return BANKED + i
+        }
         let .Some(l) = std.mem.take(mut a.load) else { return 0 }
         if out.len() < l.samples.len() { return 0 }
         let _ = std.slice.copy_from(mut out[0..l.samples.len()], l.samples)
@@ -208,7 +304,7 @@ pub fn host_read_log(handle: u64, text: [u8]) { with_app(handle, (), { mut a => 
 
 // The sound engine has a handle of its own, and only the audio thread uses it once it plays.
 
-/// Pure Data's inputs: the microphone, and one for each NEO, FOG and looper. The last two have an output too, after the two
+/// Pure Data's inputs: the microphone, and one for each NEO, FOG, looper and step sequencer. FOGs and loopers have an output too, after the two
 /// for the speakers. All of these are there twice: first for the sum of left and right, then for how they differ.
 pub const CHIPS: u64 = 24
 priv const INS: u64 = 1 + CHIPS * 2
@@ -223,6 +319,8 @@ pub struct Sound {
     priv loopers: Vec<Looper>
     /// Loopers of boxes that are gone. Giving back their memory would take too long here, so the next ones use it.
     priv spare: Vec<Looper>
+    priv steppers: Vec<Stepper>
+    pub sampler: Sampler
     priv air: Air
     priv inputs: Vec<f32>
     priv outputs: Vec<f32>
@@ -236,7 +334,7 @@ pub struct Sound {
 }
 
 pub fn Sound.new(sample_rate: f32) -> Sound {
-    let s = Sound { engine: pd.Engine.new(INS, OUTS, sample_rate), patches: Map.new(), chips: [], fogs: [], loopers: [], spare: [], air: Air.new(sample_rate.to_f64()), inputs: Vec.filled(INS * pd.BLOCK, 0.0), outputs: Vec.filled(OUTS * pd.BLOCK, 0.0), line: Vec.filled(pd.BLOCK * 2, 0.0), frames: 0, blocks: 0, began: 0 }
+    let s = Sound { engine: pd.Engine.new(INS, OUTS, sample_rate), patches: Map.new(), chips: [], fogs: [], loopers: [], spare: [], steppers: [], sampler: Sampler.new(), air: Air.new(sample_rate.to_f64()), inputs: Vec.filled(INS * pd.BLOCK, 0.0), outputs: Vec.filled(OUTS * pd.BLOCK, 0.0), line: Vec.filled(pd.BLOCK * 2, 0.0), frames: 0, blocks: 0, began: 0 }
     for i in 0..CHIPS { s.chips.push(Chip.new(0)) }
     let _ = s.engine.open_text(silence_patch())
     s.engine.set_dsp(true)
@@ -258,6 +356,11 @@ priv fn Sound.chip(s: Sound, serial: u64) -> Option<u64> {
 
 priv fn Sound.looper(s: Sound, serial: u64) -> Option<u64> {
     for i in 0..s.loopers.len() { if s.loopers[i].serial == serial { return .Some(i) } }
+    .None
+}
+
+priv fn Sound.stepper(s: Sound, serial: u64) -> Option<u64> {
+    for i in 0..s.steppers.len() { if s.steppers[i].serial == serial { return .Some(i) } }
     .None
 }
 
@@ -285,8 +388,17 @@ pub fn Sound.tick(mut s: Sound, mic: [f32], mut out: [f32]) {
         for i in 0..pd.BLOCK { for k in 0..2 { s.inputs[i * INS + 1 + place + k * CHIPS] = s.line[i * 2 + k] } }
         if s.loopers[k].report() is .Some(text) { s.engine.log.push(text) }
     }
+    for k in 0..s.steppers.len() {
+        let place = s.steppers[k].place
+        s.steppers[k].play(mut s.sampler, mut s.line)
+        for i in 0..pd.BLOCK { for k in 0..2 { s.inputs[i * INS + 1 + place + k * CHIPS] = s.line[i * 2 + k] } }
+        if s.steppers[k].report() is .Some(text) { s.engine.log.push(text) }
+    }
     s.engine.tick(s.inputs, mut s.outputs)
     for i in 0..pd.BLOCK { for side in 0..2 { out[i * 2 + side] = s.outputs[i * OUTS + side] } }
+    // What the player tries out in the soundbank goes straight to the speakers.
+    s.sampler.play(0, mut out, 1.0)
+    s.sampler.tidy()
     s.blocks += 1
 }
 
@@ -294,9 +406,10 @@ pub fn Sound.tick(mut s: Sound, mic: [f32], mut out: [f32]) {
 /// and a loop that is there earlier would keep that as a hole.
 pub const SETTLE: u64 = 40
 
-/// Puts a piece of a loop of `size` samples on the tape of a box. Pieces come in order. Each has to be
+/// Puts a piece of a loop of `size` samples on the tape of a box, or a piece of a sound in the soundbank. Pieces come in order. Each has to be
 /// longer than the sound that is computed before the next one, or the tape comes round first. Answers false if the tape isn't there.
 pub fn Sound.fill(mut s: Sound, serial: u64, size: u64, at: u64, samples: [f32]) -> bool {
+    if serial >= BANKED { return s.sampler.fill(serial - BANKED, size, at, samples) }
     if at == 0 { s.began = s.blocks }
     // The tape moves on while the pieces arrive.
     let age = size - at + (s.blocks - s.began) * pd.BLOCK
@@ -305,6 +418,7 @@ pub fn Sound.fill(mut s: Sound, serial: u64, size: u64, at: u64, samples: [f32])
 
 /// Passes on a number from the program. `+3` opens a patch of kind 3 with the number as its serial, and `-` closes one.
 /// `=`, `.` and `!` bring a formula for the box with that serial, and `~r7` is the setting `r` of the chip or the grains of box 7.
+/// `*` plays a slot of the soundbank, and `_` empties one.
 pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
     if name.len() == 0 { return false }
     let serial = value.to_u64()
@@ -312,14 +426,23 @@ pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
         s.frames = value.to_u64()
         return true
     }
+    if name[0] == '*' {
+        s.sampler.strike(0, 0, serial, 1.0, 1.0, 0)
+        return true
+    }
+    if name[0] == '_' {
+        s.sampler.empty(serial)
+        return true
+    }
     if name[0] == '+' && name.len() > 1 {
         let kind = digits(name, 1)
         let channel: u64 = 1
-        if kind == NEO || kind == FOG || kind == LOOPER {
+        if kind == NEO || kind == FOG || kind == LOOPER || kind == STEPPER {
             let .Some(free) = s.chip(0) else { return false }
             channel = free + 2
-            // For a FOG or a looper, the chip only keeps the place. It is never switched on.
+            // For the others, the chip only keeps the place. It is never switched on.
             s.chips[free] = Chip.new(serial)
+            if kind == STEPPER { s.steppers.push(Stepper.new(serial, free, s.engine.sample_rate.to_f64())) }
             if kind == FOG { s.fogs.push(Fog.new(serial, free)) }
             if kind == LOOPER {
                 let l = s.spare.pop() ?? Looper.new(s.engine.sample_rate.to_u64())
@@ -337,6 +460,10 @@ pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
         s.engine.close_patch(patch)
         if s.chip(serial) is .Some(i) { s.chips[i] = Chip.new(0) }
         if s.fog(serial) is .Some(i) { let _ = s.fogs.swap_remove(i) ?? Fog.new(0, 0) }
+        if s.stepper(serial) is .Some(i) {
+            let _ = s.steppers.swap_remove(i) ?? Stepper.new(0, 0, 1.0)
+            s.sampler.leave(serial)
+        }
         if s.looper(serial) is .Some(i) { s.spare.push(s.loopers.swap_remove(i) ?? Looper.new(0)) }
         return true
     }
@@ -348,6 +475,7 @@ pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
     if name[0] == '~' && name.len() > 2 {
         if s.fog(digits(name, 2)) is .Some(i) { return s.fogs[i].set(name[1], value) }
         if s.looper(digits(name, 2)) is .Some(i) { return s.loopers[i].set(name[1], value) }
+        if s.stepper(digits(name, 2)) is .Some(i) { return s.steppers[i].set(name[1], value) }
         let .Some(i) = s.chip(digits(name, 2)) else { return false }
         return s.chips[i].set(name[1], value)
     }

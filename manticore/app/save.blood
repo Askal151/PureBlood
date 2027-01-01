@@ -4,20 +4,29 @@ namespace manticore
 priv const TITLE: str = "MANTICORE PATCH"
 
 /// What a file says. `why` is empty if it can be used.
-pub struct Saved { pub nodes: Vec<Node>, pub cables: Vec<Cable>, pub tables: Vec<Table>, pub why: str }
+pub struct Saved { pub nodes: Vec<Node>, pub cables: Vec<Cable>, pub routes: Vec<Vec<Pin>>, pub tables: Vec<Table>, pub why: str, pub sounds: Vec<Sample> }
+
+/// What a slot of the soundbank has.
+pub struct Sample { pub slot: u64, pub source: str, pub start: i64, pub end: i64 }
 
 /// The name of a kind in files. Unlike its number, it must never change.
 pub fn kind_word(kind: u64) -> str {
-    let words: [str; 20] = ["keys", "line", "tape-a", "tape-b", "mixer", "warm", "echo", "halo", "amp", "neo", "delay", "drone", "benjolin", "fog", "tesla", "looper", "kalimba", "noise-fest", "jnb", "bengawan"]
+    let words: [str; 21] = ["keys", "line", "tape-a", "tape-b", "mixer", "warm", "echo", "halo", "amp", "neo", "delay", "drone", "benjolin", "fog", "tesla", "looper", "kalimba", "sequencer", "noise-fest", "jnb", "bengawan"]
     words[kind].clone()
 }
 
 priv fn flag(on: bool) -> str { if on { "1" } else { "0" } }
 
-/// Writes the boxes from the lowest to the topmost. Cables and stickers count them in this order.
-pub fn write_patch(nodes: [Node], order: [u64], cables: [Cable], tables: [Table]) -> str {
+/// Writes the boxes from the lowest to the topmost. Cables and stickers count them in this order. Each cable has a route, which
+/// is empty if it hangs.
+pub fn write_patch(nodes: [Node], order: [u64], cables: [Cable], routes: [Vec<Pin>], tables: [Table], bank: Bank) -> str {
     let out = "$TITLE 1\n"
     for t in tables { out.push("table ${t.wide} ${t.look} ${t.x} ${t.y} ${t.turn} ${t.marks}\n") }
+    for i in 0..SOUNDS {
+        let s: view Slot = bank.slots[i]
+        if s.untouched(i) { continue }
+        out.push("sound $i ${s.start} ${s.end}${if s.source.is_empty() { "" } else { " " }}${s.source}\n")
+    }
     let place: Vec<u64> = Vec.filled(nodes.len(), 0)
     for i in 0..order.len() { place[order[i]] = i }
     for id in order {
@@ -39,20 +48,31 @@ pub fn write_patch(nodes: [Node], order: [u64], cables: [Cable], tables: [Table]
             for h in n.held { out.push(" ${flag(h)}") }
             out.push("\n")
         }
+        for i in 0..n.lanes.len() { out.push("lane $i ${n.lanes[i].sound} ${n.lanes[i].steps}\n") }
         if n.kind == NEO {
             out.push("board ${n.board.which} ${flag(n.board.one_bit)} ${n.board.show}\n")
             for i in 0..n.board.formulas.len() { out.push("formula $i ${n.board.formulas[i]}\n") }
         }
         if n.stuck is .Some(to) { out.push("stuck ${place[to]}\n") }
     }
-    for c in cables { out.push("cable ${place[c.from]} ${place[c.to]} ${c.port} ${c.color}\n") }
+    for i in 0..cables.len() {
+        let c = cables[i]
+        out.push("cable ${place[c.from]} ${place[c.to]} ${c.port} ${c.color}\n")
+        if routes[i].is_empty() { continue }
+        out.push("route")
+        for q in routes[i] { out.push(" ${round(q.x)} ${round(q.y)}") }
+        out.push("\n")
+        let held = ""
+        for k in 0..routes[i].len() { if routes[i][k].held { held.push(" $k") } }
+        if !held.is_empty() { out.push("held$held\n") }
+    }
     out
 }
 
 /// A number in a sensible range, or nothing. This also keeps NaN out.
 priv fn real(word: str) -> Option<f64> {
     let v = std.num.parse_f64(word) catch { std.Malformed { .. } => return .None }
-    if v >= -1000000.0 && v <= 1000000.0 { .Some(v) } else { .None }
+    if v >= -1000000000.0 && v <= 1000000000.0 { .Some(v) } else { .None }
 }
 
 /// The numbers after the first word, or nothing if there aren't `count` of them, or one isn't a number.
@@ -72,7 +92,7 @@ priv fn index(v: f64, end: u64) -> Option<u64> {
 /// Reads a file. It may come from anywhere, so nothing in it is trusted. The settings go on top of the boxes in `from`, or
 /// else on new ones.
 pub fn read_patch(text: str, from: [Option<Node>] = []) -> Saved {
-    let s = Saved { nodes: [], cables: [], tables: [], why: "" }
+    let s = Saved { nodes: [], cables: [], routes: [], tables: [], why: "", sounds: [] }
     let lines = text.replace("\r", "").split("\n")
     if lines[0] != "$TITLE 1" {
         s.why = if lines[0].starts_with(TITLE) { "IT WAS MADE BY A NEWER MANTICORE" } else { "IT ISN'T A MANTICORE PATCH" }
@@ -113,6 +133,19 @@ priv fn Saved.read_line(mut s: Saved, line: str, base: [Option<Node>]) -> bool {
         }
         return false
     }
+    if words[0] == "sound" {
+        if words.len() < 4 { return false }
+        let .Some(v) = numbers(words[0..4], 3) else { return false }
+        let .Some(slot) = index(v[0], SOUNDS) else { return false }
+        let .Some(start) = index(v[1], 1000000000) else { return false }
+        let .Some(end) = index(v[2], 1000000000) else { return false }
+        let head = 9 + words[1].len() + words[2].len() + words[3].len()
+        let source = if line.len() > head { line[head..].clone() } else { "" }
+        if !good_sound(source, start.to_i64(), end.to_i64()) { return false }
+        for q in s.sounds { if q.slot == slot { return false } }
+        s.sounds.push(Sample { slot, source, start: start.to_i64(), end: end.to_i64() })
+        return true
+    }
     if words[0] == "table" {
         let .Some(v) = numbers(words, 6) else { return false }
         let .Some(wide) = index(v[0], 1641) else { return false }
@@ -137,6 +170,31 @@ priv fn Saved.read_line(mut s: Saved, line: str, base: [Option<Node>]) -> bool {
         if from == to || s.nodes[from].output is .None { return false }
         for c in s.cables { if c.to == to && c.port == port { return false } }
         s.cables.push(Cable { from, to, port, color })
+        s.routes.push([])
+        return true
+    }
+    // The way of the last cable.
+    if words[0] == "route" {
+        let count = words.len() - 1
+        if s.cables.is_empty() || count == 0 || count % 2 == 1 || count > ROUTE_MOST * 2 { return false }
+        let .Some(v) = numbers(words, count) else { return false }
+        let route: Vec<Pin> = []
+        for i in 0..count / 2 {
+            if std.f64.abs(v[i * 2]) > 10000.0 || std.f64.abs(v[i * 2 + 1]) > 10000.0 { return false }
+            route.push(pin(v[i * 2], v[i * 2 + 1]))
+        }
+        s.routes[s.cables.len() - 1] = move route
+        return true
+    }
+    // The places of this route that the player has fixed.
+    if words[0] == "held" {
+        if s.cables.is_empty() || words.len() < 2 { return false }
+        let last = s.cables.len() - 1
+        let .Some(v) = numbers(words, words.len() - 1) else { return false }
+        for k in v {
+            let .Some(i) = index(k, s.routes[last].len()) else { return false }
+            s.routes[last][i].held = true
+        }
         return true
     }
     // Everything else is about the last box.
@@ -162,6 +220,14 @@ priv fn Saved.read_line(mut s: Saved, line: str, base: [Option<Node>]) -> bool {
             let .Some(v) = numbers(words, 4) else { return false }
             for i in 0..4 { s.nodes[id].mute[i] = v[i] != 0.0 }
             kind == MIXER
+        }
+        "lane" => {
+            let .Some(v) = numbers(words, 3) else { return false }
+            let .Some(row) = index(v[0], s.nodes[id].lanes.len()) else { return false }
+            let .Some(sound) = index(v[1], SOUNDS) else { return false }
+            let .Some(steps) = index(v[2], 256) else { return false }
+            s.nodes[id].lanes[row] = Lane { sound, steps }
+            true
         }
         "voices" => {
             if kind != DRONE { return false }

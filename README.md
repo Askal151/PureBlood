@@ -32,7 +32,8 @@ While you play, the tables stand in a row from left to right. The photo in the c
 
 ## Play
 
-- Drag a cable from an OUT jack to an IN jack. An input takes one cable, an output several. Click a cable to unplug it.
+- Drag a cable from an OUT jack to an IN jack. An input takes one cable, an output several. A new cable hangs freely.
+- Hold a cable with the mouse and run along it, as you smooth a thread between two fingers: the slower or the more often, the straighter it gets. Pull to a side to lay it somewhere else: where you let go, or rest for a moment, it stays, whatever you do with the rest of the cable. TIDY and LOOSE give these places up. Right click it for a small menu: TIDY evens out its bends, a bit more each time, LOOSE lets it hang, and UNPLUG takes it away.
 - Click a tool in the tray to put it on the desk, or drag it there. Drag a box back to the tray to put it away.
 - Drag knobs up and down, or turn the mouse wheel over them.
 - The desk goes on to the right. Drag it, or click the tab at the edge.
@@ -41,6 +42,8 @@ While you play, the tables stand in a row from left to right. The photo in the c
 |---|---|
 | `A` to `L`, and `W E T Y U O P` | Play the keyboard |
 | `1` `2` `3` | The looper: record, play or add a layer; stop (hold it to clear the loop); undo |
+| `Space` | Start all sequencers together, or stop them |
+| `B` | Open the soundbank |
 | `M` | Make the photo of the setup large, hide it, or make it small |
 | `I` | Show how the box under the mouse works |
 | `Delete` | Put away the box under the mouse |
@@ -52,6 +55,42 @@ Cmd Z undoes up to 200 steps, and Shift Cmd Z does them again: boxes, cables, kn
 The buttons at the lower right save the desk in a `.manticore` file, load one, or clear the desk. The file has the tables, boxes, knobs, formulas, stickers and cables, but not the sounds on tapes and in loopers.
 
 Click a cassette to load a sound file (M4A, MP3 or WAV) and choose the part that loops.
+
+## The soundbank
+
+![The step sequencer](docs/sequencer.png)
+
+![The soundbank, with sixteen slots](docs/soundbank.png)
+
+Sixteen short sounds that every box can use. Twelve are there from the start, made from waves and noise. Open the bank with BANK, `B`, or a click on a sound's name in the sequencer: then the sound that you click goes to that row. Keys `1` to `8` and `Q` to `I` play the slots.
+
+Drop a sound file on a slot, or on a row of the sequencer, and choose the part that plays, as with a cassette. Click a slot twice to cut its sound again. A changed sound changes in every box that uses its slot.
+
+A `.manticore` file remembers each slot and its cut. The sounds themselves are WAVs in `Music/Manticore`, so bring those along if you take a desk to another Mac.
+
+### The library
+
+`L` in the soundbank, or its button LIBRARY, opens the library: folders full of sounds, in groups, with a text about each instrument and who recorded it. Click a sound to hear it, choose a slot, and put it there. The arrow keys work too.
+
+Every folder in `Music/Manticore/Library` is a part of it. The folders inside become groups and instruments. To tell more about them, put a file `library.txt` in the folder:
+
+```
+name My recordings
+about What these sounds are.
+credit Recorded by somebody, 2026
+group bamboo|Bamboo|Bali
+text About the whole group.
+part bamboo/rindik|Rindik
+picture bamboo/rindik/photo.jpg
+text About this instrument.
+more Small print.
+sound do-1.wav
+sound re-1.wav
+```
+
+Paths begin at that folder, and every line is one paragraph. Manticore turns the photo into pixel art by itself; one without a background looks best. Without a `library.txt`, it takes the first picture in the folder of an instrument. The credit is always in sight, also in the soundbank when a slot has one of these sounds. Desks only keep the place of a file, so the sounds have to stay in the library.
+
+Manticore comes without recordings. Living Sonic Lab of ISI Yogyakarta has notes of many Indonesian instruments to listen to at [sonic-lab.isi.ac.id](https://sonic-lab.isi.ac.id). The site states no licence, so ask there before you publish something with its sounds.
 
 ## The boxes
 
@@ -70,6 +109,7 @@ Click a cassette to load a sound file (M4A, MP3 or WAV) and choose the part that
 | TESLA | A Tesla coil that plays notes with sparks, by itself or following its input |
 | LOOPER | Two pedals, layers, undo, reverse and variable speed |
 | KALIMBA | A thumb piano with a pickup and a preamp: pluck the tines, or drag across them |
+| SEQUENCER | Four rows of eight steps that play the soundbank, with swing, and tuning and level for each row |
 | STICKER, JNB, BENGAWAN | Merchandise, no sound: drop a sticker on a box and it moves with the box |
 | AMP | The speakers |
 
@@ -98,6 +138,7 @@ Two programs compare the ports with the originals:
 
 ## Credits
 
+- The library was made for the recordings, texts and photos of [Living Sonic Lab](https://sonic-lab.isi.ac.id), Etnomusikologi ISI Yogyakarta, led by Dr. Citra Aryandari. They aren't part of this project
 - Pure Data by Miller Puckette and others ([license](pd-blood/LICENSE-PD.txt))
 - Clouds by Emilie Gillet, Mutable Instruments ([license](manticore/LICENSE-CLOUDS.txt))
 - The Benjolin by Rob Hordijk, and the 8Bit Mixtape Neo, were models for the boxes here. None of these makers is connected with this project.
