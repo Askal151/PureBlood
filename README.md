@@ -24,6 +24,12 @@ open build/Manticore.app
 
 If Blood can't find a suitable clang, set `BLOOD_CC` to the path of one.
 
+## Prepare the tables
+
+After the first screen you set up the floor of your gig: up to four tables, small or long, moved and turned into a row, an L or a U, with school wood, clean wood, black cloth or a flight case on top. School wood comes with the scratches and the correction fluid of whoever sat there before. The TABLES button brings you back at any time, and the sound goes on.
+
+While you play, the tables stand in a row from left to right. The photo in the corner shows how they really stand, and a yellow line marks the part that you see. Click a table in it to go there.
+
 ## Play
 
 - Drag a cable from an OUT jack to an IN jack. An input takes one cable, an output several. Click a cable to unplug it.
@@ -35,9 +41,13 @@ If Blood can't find a suitable clang, set `BLOOD_CC` to the path of one.
 |---|---|
 | `A` to `L`, and `W E T Y U O P` | Play the keyboard |
 | `1` `2` `3` | The looper: record, play or add a layer; stop (hold it to clear the loop); undo |
+| `M` | Make the photo of the setup large, hide it, or make it small |
 | `I` | Show how the box under the mouse works |
 | `Delete` | Put away the box under the mouse |
+| `Cmd S`, `Shift Cmd S`, `Cmd O` | Save, save as, load |
 | `Esc` | Back to the first screen |
+
+The buttons at the lower right save the desk in a `.manticore` file, load one, or clear the desk. The file has the tables, boxes, knobs, formulas, stickers and cables, but not the sounds on tapes and in loopers.
 
 Click a cassette to load a sound file (M4A, MP3 or WAV) and choose the part that loops.
 
@@ -57,6 +67,8 @@ Click a cassette to load a sound file (M4A, MP3 or WAV) and choose the part that
 | FOG | After Mutable Instruments Clouds: grains, stretch, looping delay and spectral, in 16 or 8 bit |
 | TESLA | A Tesla coil that plays notes with sparks, by itself or following its input |
 | LOOPER | Two pedals, layers, undo, reverse and variable speed |
+| KALIMBA | A thumb piano with a pickup and a preamp: pluck the tines, or drag across them |
+| STICKER, JNB, BENGAWAN | Merchandise, no sound: drop a sticker on a box and it moves with the box |
 | AMP | The speakers |
 
 Most boxes are small Pure Data patches, made when the box is put on the desk. The NEO's chip, FOG and LOOPER compute their sound in Blood. Press `I` over a box to see its patch:

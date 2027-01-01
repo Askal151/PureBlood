@@ -48,6 +48,7 @@ priv fn skin(id: u64) -> [u32; 5] {
         FOG => [0xff2c3a44, 0xff6f8792, 0xff9fb5bb, 0xffc6d6d6, 0xffeef5ef]
         TESLA => [0xff231a10, 0xff3c2d1a, 0xff5e4826, 0xff8f7038, 0xffe8cf86]
         LOOPER => [0xff43101a, 0xff701a24, 0xff9c2a30, 0xffc8463e, 0xfff09a78]
+        KALIMBA => [0xff3a1c12, 0xff5e301c, 0xff8a4c2a, 0xffb06c3c, 0xffe0a468]
         HALO => [0xff2b2347, 0xff443a6e, 0xff655a98, 0xff8f86c0, 0xffc3bce0]
         _ => [0xff6e5a48, 0xffa08863, 0xffcdb68a, 0xffe9d8b0, 0xfffff2d2]
     }
@@ -69,41 +70,28 @@ priv fn cos(x: f64) -> f64 { std.f64.cos(x) }
 /// How far a place is from the middle of the lamp's light.
 priv fn away(i: f64, j: f64, w: f64, h: f64) -> f64 { std.f64.hypot(i / w - 0.42, j / h - 0.36) }
 
-/// The wooden desk, which can be wider than the window.
-pub fn draw_desk(w: i64, h: i64) -> Picture {
+/// A table top from one broad piece of wood, which can be wider than the window. Each `seed` is another tree.
+pub fn draw_desk(w: i64, h: i64, seed: i64) -> Picture {
     let p = Picture.new(w, h)
-    let plank: i64 = 46
     p.box(0, 0, w, h, WOOD1)
-    for n in 0..h / plank + 1 {
-        let y = n * plank
-        if n % 2 == 1 { p.dither_even(0, y, w, plank, WOOD2, 0.35) }
-        for k in ZERO..13 {
-            let gy = y + 3 + (grit(n, k) * 40.0).to_i64()
-            let from = (grit(k, n + 9) * w.to_f64()).to_i64()
-            let color = if grit(k, n) > 0.45 { WOOD0 } else { WOOD2 }
-            for i in ZERO..30 + (grit(n + 3, k) * 150.0).to_i64() {
-                if grit(i >> 3, k + n * 20) > 0.15 { p.dot((from + i) % w, gy + round(sin((from + i).to_f64() / 23.0 + k.to_f64()) * 1.3), color) }
-            }
+    let s = seed.to_f64() * 1.7
+    let heart = h.to_f64() * (0.3 + grit(seed, 81) * 0.2)
+    // Where branches were.
+    let knots: Vec<(f64, f64)> = []
+    for k in ZERO..w / 320 + 1 { knots.push(((k.to_f64() + 0.15 + grit(k, seed + 82) * 0.7) * 320.0, (0.08 + grit(k, seed + 83) * 0.7) * h.to_f64())) }
+    for y in ZERO..h { for x in ZERO..w {
+        let i = x.to_f64()
+        let j = y.to_f64()
+        // The year rings are cut at a slant: long arches in the middle, and straight lines towards the edges.
+        let ring = std.f64.hypot(j - heart - sin(i / 170.0 + s) * 13.0, 30.0) + i * 0.07 + sin(i / 61.0 + j / 90.0 + s) * 2.4
+        for k in knots {
+            let (kx, ky) = k
+            let far = (i - kx) * (i - kx) / 700.0 + (j - ky) * (j - ky) / 110.0
+            if far < 7.0 { ring += std.f64.exp(0.0 - far) * 24.0 }
         }
-        let kx = grit(n, 77) * w.to_f64()
-        let ky = y.to_f64() + 14.0 + grit(n, 78) * 16.0
-        let rings: [f64; 3] = [5.0, 4.0, 2.0]
-        for r in 0..3 {
-            for a in ZERO..40 {
-                let t = a.to_f64() / 6.4
-                p.dot(round(kx + cos(t) * rings[r] * 2.0), round(ky + sin(t) * rings[r]), if r == 1 { WOOD1 } else { WOOD0 })
-            }
-        }
-        p.box(0, y, w, 1, WOOD3)
-        p.box(0, y + plank - 1, w, 1, SHADE)
-        let seam = ((grit(n, 5) * 0.8 + 0.1) * w.to_f64()).to_i64()
-        p.box(seam, y, 1, plank, SHADE)
-        p.box(seam + 1, y + 1, 1, plank - 2, WOOD3)
-        for side in ZERO..2 {
-            p.box(seam - 5 + side * 10, y + 6, 2, 2, INK)
-            p.box(seam - 5 + side * 10, y + plank - 9, 2, 2, INK)
-        }
-    }
+        let tone = sin(ring / 2.9) + sin(ring / 7.7 + s) * 0.7 + (grit(x >> 3, y + seed * 500) - 0.5) * 0.9
+        if tone > 1.15 { p.dot(x, y, WOOD0) } else if tone < -1.0 { p.dot(x, y, WOOD2) }
+    } }
     // Lamp light from the upper left, and darkness towards the edges.
     p.dither(0, 0, w, h, WOOD3, { i, j => 0.42 - away(i, j, w.to_f64(), h.to_f64()) * 1.5 })
     p.dither(0, 0, w, h, SHADE, { i, j => away(i, j, w.to_f64(), h.to_f64()) * 1.7 - 0.62 })
@@ -163,7 +151,7 @@ priv fn draw_tray(mut p: Picture, shelf: u64) {
     p.dither(left - 23, y + 6, 17, 41, STEEL1, { _, j => j / 44.0 })
     let word: [str; 5] = ["T", "O", "O", "L", "S"]
     for i in 0..5 { p.text(word[i], left - 16, y + 9 + i.to_i64() * 7, INK) }
-    let labels: [str; 16] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER"]
+    let labels: [str; 20] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "STICKER", "JNB", "BENGAWAN"]
     let count = slots(w)
     for side in ZERO..2 {
         if if side == 0 { shelf == 0 } else { shelf + count >= KINDS } { continue }
@@ -191,6 +179,50 @@ priv fn draw_tray(mut p: Picture, shelf: u64) {
 /// A small picture of a box, around its middle.
 priv fn draw_icon(mut p: Picture, kind: u64, x: i64, y: i64) {
     let s = skin(kind)
+    if kind == KALIMBA {
+        p.soft(x - 14, y - 14, 31, 30, INK)
+        p.soft(x - 15, y - 15, 31, 30, INK)
+        p.soft(x - 14, y - 14, 29, 28, s[2])
+        p.box(x - 13, y - 14, 27, 1, s[4])
+        p.disc(x, y + 2, 5, INK)
+        for i in ZERO..7 {
+            let long = 20 - std.num.max(i - 3, 3 - i) * 2
+            p.box(x - 12 + i * 4, y - 13, 2, long + 1, INK)
+            p.box(x - 12 + i * 4, y - 13, 1, long, WHITE)
+            p.box(x - 11 + i * 4, y - 13, 1, long, STEEL2)
+        }
+        p.box(x - 13, y - 10, 27, 2, STEEL1)
+        for i in ZERO..4 { p.disc(x - 9 + i * 6, y + 11, 1, CREAM) }
+        return
+    }
+    if kind == JNB {
+        p.soft(x - 18, y - 14, 37, 29, INK)
+        p.soft(x - 18, y - 15, 37, 29, WHITE)
+        p.soft(x - 17, y - 14, 35, 27, CLOTH)
+        draw_logo(mut p, jnb_small(), x - 16, y - 9)
+        return
+    }
+    if kind == BENGAWAN {
+        p.disc(x, y - 1, 16, INK)
+        p.disc(x, y - 2, 16, WHITE)
+        p.disc(x, y - 2, 15, CLOTH)
+        draw_logo(mut p, bengawan_small(), x - 13, y - 15)
+        return
+    }
+    if kind == STICKER {
+        for i in ZERO..34 {
+            p.box(x - 17 + i, y - 10 - i / 10, 1, 25, INK)
+            p.box(x - 17 + i, y - 11 - i / 10, 1, 25, WHITE)
+            if i > 0 && i < 33 { p.box(x - 17 + i, y - 10 - i / 10, 1, 23, CLOTH) }
+        }
+        let words: [str; 3] = ["NOISE", "FEST IS", "DEAD"]
+        let from: [i64; 3] = [-14, -13, -7]
+        for j in 0..3 { for i in 0..words[j].len() {
+            let at = from[j] + i.to_i64() * 4
+            p.text(words[j][i..i + 1], x + at, y - 8 + j.to_i64() * 7 - (at + 17) / 10, WHITE)
+        } }
+        return
+    }
     if kind == LOOPER {
         p.soft(x - 17, y - 13, 34, 27, INK)
         p.box(x - 16, y - 12, 32, 25, s[2])
@@ -320,6 +352,10 @@ priv fn draw_icon(mut p: Picture, kind: u64, x: i64, y: i64) {
 
 /// Only the part that the box doesn't hide.
 pub fn draw_shadow(mut p: Picture, n: Node) {
+    if n.kind == STICKER {
+        for i in ZERO..n.w { p.box(n.x + i + 1, n.y + banner_top(i) + 1, 1, BANNER_H - BANNER_TILT, INK) }
+        return
+    }
     if n.kind == TESLA {
         p.dither_even(n.x + n.w, n.y + 114, 4, n.h - 109, INK, 0.5)
         p.dither_even(n.x + 4, n.y + n.h, n.w, 5, INK, 0.5)
@@ -328,6 +364,23 @@ pub fn draw_shadow(mut p: Picture, n: Node) {
         p.dither_even(n.x + 27, n.y + 20, 58, 17, INK, 0.5)
         p.dither_even(n.x + 48, n.y + 37, 20, 62, INK, 0.5)
         p.dither_even(n.x + 99, n.y + 50, 3, 48, INK, 0.5)
+        return
+    }
+    if n.kind == BENGAWAN {
+        p.disc(n.x + 61, n.y + 61, 60, INK)
+        return
+    }
+    if n.kind == KALIMBA {
+        for y in ZERO..n.h {
+            let in_by = board_edge(y, n.h)
+            p.box(n.x + in_by + 2, n.y + y + 3, n.w - in_by * 2, 1, INK)
+            p.dither_even(n.x + n.w - in_by + 2, n.y + y + 5, 3, 1, INK, 0.5)
+        }
+        p.dither_even(n.x + 14, n.y + n.h + 3, n.w - 24, 3, INK, 0.5)
+        return
+    }
+    if n.kind == JNB {
+        p.soft(n.x + 1, n.y + 1, n.w, n.h, INK)
         return
     }
     p.dither_even(n.x + n.w, n.y + 5, 4, n.h, INK, 0.5)
@@ -390,10 +443,211 @@ pub fn draw_still(n: Node) -> Stamp {
         .Fog => still_fog(mut p, n)
         .Tesla => still_tesla(mut p, n)
         .Looper => still_looper(mut p, n)
+        .Kalimba => still_kalimba(mut p, n)
+        .Sticker => if id == JNB { still_jnb(mut p) } else if id == BENGAWAN { still_bengawan(mut p) } else { still_sticker(mut p) }
     }
     let marks = if n.model is .Line | .Amp | .Mixer | .Delay | .Benjolin { STEEL3 } else if n.model is .Drone | .Fog { INK } else if n.model is .Keys { skin(id)[0] } else { skin(id)[4] }
     for k in n.knobs { if k.travel == 0 { knob_base(mut p, k, marks) } }
     Stamp.new(move p)
+}
+
+// ---- the kalimba ----
+
+/// How far the round corners of the board go in at a row.
+priv fn board_edge(y: i64, h: i64) -> i64 {
+    let r: i64 = 13
+    let far = if y < r { r - y } else if y >= h - r { y - h + r + 1 } else { 0 }
+    if far == 0 { 0 } else { r - round(std.f64.sqrt((r * r - far * far).to_f64() + 6.0)) }
+}
+
+/// A hand-sized board of hardwood with a hole. The tines are drawn in every frame, because they swing.
+priv fn still_kalimba(mut p: Picture, n: Node) {
+    let s = skin(KALIMBA)
+    for y in ZERO..n.h {
+        let e = std.num.max(0, board_edge(y, n.h))
+        p.box(e, y, n.w - e * 2, 1, INK)
+        if y == 0 || y == n.h - 1 { continue }
+        let wide = n.w - e * 2 - 2
+        p.box(e + 1, y, wide, 1, s[2])
+        // The grain runs along the tines, in slow waves.
+        for x in e + 1..e + 1 + wide {
+            let k = x + round(sin(y.to_f64() / 19.0 + x.to_f64() / 31.0) * 2.5)
+            let g = grit(k, 900)
+            if g > 0.74 { p.dot(x, y, s[3]) } else if g < 0.2 && grit(k, y >> 3) > 0.25 { p.dot(x, y, s[1]) }
+        }
+        p.box(e + 1, y, 1, 1, s[4])
+        p.box(e + wide, y, 1, 1, s[0])
+    }
+    p.box(13, 1, n.w - 26, 1, s[4])
+    p.box(13, n.h - 2, n.w - 26, 1, s[0])
+    p.dither(2, 110, n.w - 4, n.h - 114, s[1], { _, j => j / 90.0 })
+    // The hole, with an inlaid ring.
+    p.disc(75, 76, 23, s[0])
+    p.disc(75, 76, 22, s[4])
+    p.disc(75, 76, 21, s[1])
+    p.disc(75, 76, 19, INK)
+    // The shadows of the tines on the wood.
+    for i in 0..TINES { p.dither_even(tine_x(i) + 3, TINE_Y + 2, 7, tine_end(i) - TINE_Y + 2, INK, 0.5) }
+    // The caps that buzz.
+    for side in ZERO..2 {
+        let x = 9 + side * 132
+        p.disc(x, 62, 4, INK)
+        p.disc(x, 61, 4, GOLD)
+        p.disc(x, 61, 2, ORANGE)
+        p.dot(x - 2, 59, WHITE)
+    }
+    for k in n.knobs { p.centered(k.label, k.x + 1, k.y + 11, CREAM) }
+    p.centered("MANTICORE KALIMBA", n.w / 2 + 1, 153, s[4])
+    p.text("OUT", 131, 92, CREAM)
+    jack(mut p, 143, 104)
+}
+
+priv fn tine_x(i: u64) -> i64 { TINE_X + 2 + i.to_i64() * TINE_W }
+
+priv fn moving_kalimba(mut p: Picture, n: Node, step: i64) {
+    let steel: [u32; 7] = [STEEL1, STEEL3, WHITE, STEEL3, STEEL2, STEEL2, STEEL1]
+    for i in 0..TINES {
+        let end = tine_end(i)
+        let swing = n.dots[i]
+        // Only the free end moves, and more the louder it is.
+        let far: i64 = if swing > 0.4 { 2 } else if swing > 0.06 { 1 } else { 0 }
+        let way = if (step + i.to_i64()) % 2 == 0 { far } else { 0 - far }
+        let x = tine_x(i)
+        p.box(x - 1, TINE_Y - 1, 9, 48, INK)
+        for c in 0..7 { p.box(x + c.to_i64(), TINE_Y, 1, 46, steel[c]) }
+        for y in 58..end + 1 {
+            let move_by = way * (y - 58) / (end - 58)
+            p.box(x - 1 + move_by, y, 9, 1, INK)
+            if y == end { continue }
+            for c in 0..7 { p.dot(x + c.to_i64() + move_by, y, if swing > 0.06 && c > 0 && c < 6 { 0xffffe58a } else { steel[c] }) }
+        }
+        // The tip is beaten flat, and has its note on it.
+        p.box(x + way, end - 2, 7, 2, STEEL1)
+        p.text(tine_name(i)[0..1], x + 2 + way, end - 9, INK)
+    }
+    // Two rods under the tines, and the bar that holds them down.
+    for y in [ZERO + 18, 38] {
+        p.box(11, y - 1, 129, 6, INK)
+        p.box(12, y, 127, 4, 0xff94603f)
+        p.box(12, y, 127, 1, 0xffe0a468)
+    }
+    p.box(11, 26, 129, 7, INK)
+    p.box(12, 27, 127, 5, STEEL1)
+    p.box(12, 27, 127, 1, STEEL3)
+    for i in ZERO..4 {
+        let x = 21 + i * 36
+        p.disc(x, 29, 3, INK)
+        p.disc(x, 29, 2, STEEL3)
+        p.box(x - 2, 29, 5, 1, STEEL0)
+    }
+}
+
+// ---- the stickers ----
+
+pub const BANNER_W: i64 = 118
+pub const BANNER_H: i64 = 53
+/// How much higher its right end is than its left one.
+priv const BANNER_TILT: i64 = 11
+priv const CLOTH: u32 = 0xff14151d
+
+/// The upper edge at a column.
+priv fn banner_top(x: i64) -> i64 { BANNER_TILT - x * BANNER_TILT / (BANNER_W - 1) }
+
+/// A letter cut from a stencil, so that bridges cross its strokes.
+priv fn stencil(letter: u8) -> [str; 13] {
+    match letter {
+        'N' => ["###...###", "####..###", "####..###", "#####.###", "#####.###", "###.#.###", "###.##.##", "###.##.##", "###.#####", "###.#####", "###..####", "###..####", "###...###"]
+        'I' => ["####", "####", "####", "####", "####", "####", "####", "####", "####", "####", "####", "####", "####"]
+        'S' => [".###.###.", "####.####", "####.####", "###...###", "####.....", "######...", ".#######.", "...######", ".....####", "###...###", "####.####", "####.####", ".###.###."]
+        'E' => ["###.####", "###.####", "###.####", "###.....", "###.....", "###.###.", "###.###.", "###.###.", "###.....", "###.....", "###.####", "###.####", "###.####"]
+        'F' => ["###.####", "###.####", "###.####", "###.....", "###.....", "###.###.", "###.###.", "###.###.", "###.....", "###.....", "###.....", "###.....", "###....."]
+        'T' => ["####.####", "####.####", "####.####", ".........", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###..."]
+        'D' => ["###.###..", "###.####.", "###.#####", "###..####", "###...###", "###...###", "###...###", "###...###", "###...###", "###..####", "###.#####", "###.####.", "###.###.."]
+        _ => ["...###...", "...###...", "..#####..", "..#####..", "..##.##..", ".###.###.", ".###.###.", ".###.###.", ".###.###.", "#########", "#########", "###...###", "###...###"]
+    }
+}
+
+/// After a banner at a noise festival: white stencil letters on black cloth that hangs a little crooked.
+priv fn still_sticker(mut p: Picture) {
+    let tall = BANNER_H - BANNER_TILT
+    for x in ZERO..BANNER_W {
+        // The white edge of the sticker, with its corners cut.
+        let cut: i64 = if x == 0 || x == BANNER_W - 1 { 1 } else { 0 }
+        p.box(x, banner_top(x) + cut, 1, tall - cut * 2, WHITE)
+        if x > 0 && x < BANNER_W - 1 { p.box(x, banner_top(x) + 1, 1, tall - 2, CLOTH) }
+    }
+    let y = BANNER_TILT + 5
+    banner_line(mut p, "N", 5, y)
+    banner_line(mut p, "ISE", 34, y)
+    banner_line(mut p, "FEST", 65, y)
+    banner_line(mut p, "IS", 23, y + 17)
+    banner_line(mut p, "DEAD", 46, y + 17)
+    // The crossed-out O, whose strokes go past the ring.
+    let cx: i64 = 24
+    let cy = y + 6 - cx * BANNER_TILT / (BANNER_W - 1)
+    for v in ZERO - 8..9 { for u in ZERO - 8..9 {
+        let r = u * u + v * v
+        if r >= 30 && r <= 56 { p.dot(cx + u, cy + v, WHITE) }
+    } }
+    let fx = cx.to_f64()
+    let fy = cy.to_f64()
+    p.stroke(fx - 6.0, fy + 9.0, fx + 6.0, fy - 9.0, WHITE)
+    p.stroke(fx - 6.0, fy - 7.0, fx + 7.0, fy + 7.0, WHITE)
+    p.stroke(fx - 9.0, fy + 3.0, fx + 9.0, fy + 1.0, WHITE)
+    // Folds in the cloth, over the letters too.
+    for x in ZERO + 1..BANNER_W - 1 {
+        for j in ZERO + 1..tall - 1 {
+            let fold = sin(x.to_f64() * 0.21 + j.to_f64() * 0.09 + sin(x.to_f64() * 0.05) * 2.0)
+            let py = banner_top(x) + j
+            let white = p.px[(py * p.w + x).to_u64()] == WHITE
+            if white { if fold < -0.45 { p.dither_even(x, py, 1, 1, 0xffb9b6b4, (0.0 - fold) * 0.8) } } else if fold > 0.2 { p.dither_even(x, py, 1, 1, 0xff2c3044, fold * 0.7) }
+        }
+    }
+    // Eyelets in the corners.
+    for x in [ZERO + 3, BANNER_W - 4] { for j in [ZERO + 3, tall - 4] { p.dot(x, banner_top(x) + j, STEEL2) } }
+}
+
+/// Black, with a white edge, and the festival's name and date below its logo.
+priv fn still_jnb(mut p: Picture) {
+    p.soft(0, 0, p.w, p.h, WHITE)
+    p.soft(1, 1, p.w - 2, p.h - 2, CLOTH)
+    // Light falls on the upper left corner.
+    p.dither(2, 2, p.w - 4, p.h - 4, 0xff2c3044, { i, j => 0.5 - (i + j) / 110.0 })
+    draw_logo(mut p, jnb_rows(), 4, 4)
+    p.centered("JOGJA NOISE BOMBING FESTIVAL", p.w / 2, p.h - 17, WHITE)
+    p.centered("25-26 JANUARY 2020", p.w / 2, p.h - 9, WHITE)
+}
+
+/// A round one.
+priv fn still_bengawan(mut p: Picture) {
+    p.disc(60, 60, 60, WHITE)
+    p.disc(60, 60, 59, CLOTH)
+    for y in ZERO..121 { for x in ZERO..121 {
+        let light = 0.5 - (x + y).to_f64() / 190.0
+        if light > 0.0 && (x - 60) * (x - 60) + (y - 60) * (y - 60) < 57 * 57 { p.dither_even(x, y, 1, 1, 0xff2c3044, light) }
+    } }
+    draw_logo(mut p, bengawan_rows(), 4, 4)
+}
+
+priv fn draw_logo(mut p: Picture, rows: [str], x: i64, y: i64) {
+    for j in 0..rows.len() { for i in 0..rows[j].len() {
+        let sign = rows[j].byte(i)
+        if sign != ' ' { p.dot(x + i.to_i64(), y + j.to_i64(), if sign == '#' { WHITE } else { 0xff85827c }) }
+    } }
+}
+
+/// Writes along the slope of the banner.
+priv fn banner_line(mut p: Picture, word: str, x: i64, y: i64) {
+    let at = x
+    for k in 0..word.len() {
+        let rows = stencil(word.byte(k))
+        let wide = rows[0].len()
+        for j in 0..13 { for i in 0..wide {
+            let px = at + i.to_i64()
+            if rows[j].byte(i) == '#' { p.dot(px, y + j.to_i64() - px * BANNER_TILT / (BANNER_W - 1), WHITE) }
+        } }
+        at += wide.to_i64() + 2
+    }
 }
 
 priv fn still_walkman(mut p: Picture, n: Node, id: u64) {
@@ -1328,6 +1582,8 @@ pub fn draw_moving(mut p: Picture, n: Node, step: i64) {
         .Fog => moving_fog(mut p, n, step)
         .Tesla => moving_tesla(mut p, n, step)
         .Looper => moving_looper(mut p, n, step)
+        .Kalimba => moving_kalimba(mut p, n, step)
+        .Sticker => {}
         .Mixer => {
             for i in 0..4 {
                 let b = n.buttons[i]
@@ -1619,8 +1875,45 @@ pub fn draw_target(mut p: Picture, x: i64, y: i64, near: bool) {
     }
 }
 
-pub fn draw_bar(mut p: Picture, left: str) {
+/// The colour of a cable, seen from far away.
+pub fn cable_color(color: u64) -> u32 { CABLE_MAIN[color] }
+
+/// Where a button of the bar is, counted from the right edge, and its width.
+priv fn errand_place(i: u64) -> (i64, i64) {
+    let from: [i64; 5] = [124, 98, 60, 34, 158]
+    let wide: [i64; 5] = [24, 36, 24, 28, 32]
+    (from[i], wide[i])
+}
+
+priv fn errand_of(i: u64) -> Errand { if i == 0 { .Save } else if i == 1 { .SaveAs } else if i == 2 { .Load } else if i == 3 { .Clear } else { .Tables } }
+
+/// The button of the bar at a column of the window.
+pub fn errand_at(w: i64, x: i64) -> Option<Errand> {
+    for i in 0..5 {
+        let (from, wide) = errand_place(i)
+        if x >= w - from && x < w - from + wide { return .Some(errand_of(i)) }
+    }
+    .None
+}
+
+/// The buttons at the right of the bar. One that waits for a second click is red.
+pub fn draw_errands(mut p: Picture, over: Option<Errand>, armed: Option<Errand>) {
+    let labels: [str; 5] = ["SAVE", "SAVE AS", "LOAD", "CLEAR", "TABLES"]
+    for i in 0..5 {
+        let (from, wide) = errand_place(i)
+        let d: Option<Errand> = .Some(errand_of(i))
+        let x = p.w - from
+        let y = p.h - BAR + 2
+        p.soft(x, y, wide, 11, if armed == d { RED } else if over == d { STEEL1 } else { STEEL })
+        p.box(x + 1, y, wide - 2, 1, if armed == d { 0xffff8a6b } else { STEEL1 })
+        p.text(labels[i], x + (wide - text_width(labels[i])) / 2, y + 3, if over == d || armed == d { WHITE } else { CREAM })
+    }
+}
+
+/// `named` puts the program's name at the right.
+pub fn draw_bar(mut p: Picture, left: str, named: bool = true) {
     p.text(left, 6, p.h - 9, CREAM)
+    if !named { return }
     let right = "PUREBLOOD: PD WRITTEN IN BLOOD"
     p.text(right, p.w - text_width(right) - 6, p.h - 9, TAN)
 }

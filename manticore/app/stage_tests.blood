@@ -1,0 +1,135 @@
+namespace manticore
+
+priv fn at_play() -> App {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    let _ = a.draw(DESK_W, DESK_H)
+    a
+}
+
+test "the first screen leads to the tables, and they lead to the desk" {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.mouse_down(5.0, 5.0, false)
+    a.mouse_up()
+    assert a.preparing && !a.started
+    assert a.draw(DESK_W, DESK_H)
+    assert a.key(27, true) && !a.preparing && !a.started
+    assert a.key(' ', true) && a.preparing
+    assert a.key(' ', true) && !a.preparing && a.started
+    // Later the first screen leads straight back.
+    a.leave()
+    assert a.key(' ', true) && a.started && !a.preparing
+    a.act(.Tables)
+    assert a.preparing && a.started
+    let _ = a.draw(DESK_W, DESK_H)
+    a.chore(.Go)
+    assert !a.preparing
+}
+
+test "every box stands on a table, and keeps its place there when the tables change" {
+    let a = at_play()
+    for id in a.order { assert table_fit(a.tables, a.nodes[id].x, a.nodes[id].w) == a.nodes[id].x }
+    let x = a.nodes[17].x
+    let y = a.nodes[0].x
+    a.act(.Tables)
+    // The new one comes to stand at the left of the others, so all others move to the right.
+    a.chore(.AddShort)
+    assert a.tables.len() == 3
+    let i = a.chosen
+    a.mouse_down((12 + a.tables[i].x + 3).to_f64(), (30 + a.tables[i].y + 3).to_f64(), false)
+    a.mouse_move(16.0, 300.0, false)
+    a.mouse_up()
+    assert a.chosen == 0 && a.tables[0].wide == SHORT
+    assert a.nodes[17].x == x + SHORT && a.nodes[0].x == y + SHORT
+    for id in a.order { assert table_fit(a.tables, a.nodes[id].x, a.nodes[id].w) == a.nodes[id].x }
+    assert a.draw(DESK_W, DESK_H)
+    // It is empty, so it can go. The others can't.
+    a.chore(.Remove)
+    assert a.tables.len() == 2 && a.nodes[17].x == x && a.nodes[0].x == y
+    a.chore(.Remove)
+    assert a.tables.len() == 2 && !a.notice.is_empty()
+}
+
+test "tables never stand on each other, whatever is done to them" {
+    let a = at_play()
+    a.act(.Tables)
+    for k in 0..60 {
+        let chore: Chore = if k % 4 == 0 { .AddLong } else if k % 4 == 1 { .Turn } else if k % 4 == 2 { .AddShort } else { .Cover }
+        a.chore(chore)
+        let i = k % a.tables.len()
+        a.mouse_down((12 + a.tables[i].x + 2).to_f64(), (30 + a.tables[i].y + 2).to_f64(), false)
+        a.mouse_move((k * 53 % 640).to_f64(), (k * 97 % 400).to_f64(), false)
+        a.mouse_up()
+        assert a.tables.len() <= TABLES
+        for m in 0..a.tables.len() {
+            let t = a.tables[m]
+            assert t.x >= 0 && t.y >= 0 && t.x + t.size().x <= FLOOR_W && t.y + t.size().y <= FLOOR_H
+            for n in 0..m {
+                let o = a.tables[n]
+                assert t.x >= o.x + o.size().x || o.x >= t.x + t.size().x || t.y >= o.y + o.size().y || o.y >= t.y + t.size().y
+            }
+        }
+    }
+    // They come back from a file, too.
+    let text = a.patch_text()
+    let b = at_play()
+    assert b.load_patch("gig", text) && b.tables == a.tables && b.patch_text() == text
+    // A file from before there were tables has one long one.
+    assert b.load_patch("old", "MANTICORE PATCH 1\nbox warm 640 20\n")
+    assert b.tables.len() == 1 && b.nodes[0].x == 640
+    assert b.draw(DESK_W, DESK_H)
+}
+
+test "a box that is dropped across two tables slides to the nearest one" {
+    let a = at_play()
+    a.scroll(-300.0)
+    let id = a.add_box(WARM, 480, 20)
+    a.mouse_down((480 + 31 - a.pan).to_f64(), 110.0, false)
+    a.mouse_move((SHORT + 30 - a.pan).to_f64(), 110.0, false)
+    a.mouse_up()
+    assert a.nodes[id].x == SHORT
+}
+
+test "a click in the small view goes to the table, and M changes its size" {
+    let a = at_play()
+    let found = false
+    for y in ZERO..70 { for x in ZERO..100 {
+        if found { continue }
+        a.mouse_move((5 + x).to_f64(), (6 + y).to_f64(), false)
+        if a.pan == 0 && !found && a.hint_text().starts_with("TABLE 2") {
+            a.mouse_down((5 + x).to_f64(), (6 + y).to_f64(), false)
+            a.mouse_up()
+            found = true
+        }
+    } }
+    assert found
+    for i in 0..60 { a.step(2.0 + i.to_f64() / 60.0) }
+    assert a.pan > 400
+    for want in [2u64, 0, 1] {
+        assert a.key('M', true) && a.map == want
+        assert a.draw(DESK_W, DESK_H)
+    }
+}
+
+test "the cover goes through all looks, and clean wood is kept in a file" {
+    let a = at_play()
+    a.act(.Tables)
+    let i = a.chosen
+    for look in 1..LOOKS {
+        a.chore(.Cover)
+        assert a.tables[i].look == look
+        assert a.draw(DESK_W, DESK_H)
+    }
+    assert a.tables[i].look == PLAIN
+    let b = at_play()
+    assert b.load_patch("COVER", a.patch_text())
+    assert b.tables[i].look == PLAIN
+    a.chore(.Cover)
+    assert a.tables[i].look == BARE
+}

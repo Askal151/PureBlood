@@ -80,6 +80,47 @@ pub fn host_copy(handle: u64, mut out: [u8]) -> u64 {
     })
 }
 
+/// What to do with a patch file, once: 1 save, 2 save as, 3 load, 4 forget which file it was. 0 is nothing.
+@export("mtc_wants_errand")
+pub fn host_wants_errand(handle: u64) -> u32 {
+    with_app(handle, 0, { mut a =>
+        let .Some(d) = std.mem.take(mut a.wants) else { return 0 }
+        match d {
+            .Save => 1
+            .SaveAs => 2
+            .Load => 3
+            .Clear => 4
+            .Tables => 0
+        }
+    })
+}
+
+/// The same as a click on a button of the bar, by those numbers.
+@export("mtc_act")
+pub fn host_act(handle: u64, errand: u32) {
+    with_app(handle, (), { mut a => a.act(if errand == 1 { .Save } else if errand == 2 { .SaveAs } else if errand == 3 { .Load } else { .Clear }) })
+}
+
+/// Writes the desk as text, and answers its size. If that is more than `out` holds, `out` stays as it is.
+@export("mtc_patch")
+pub fn host_patch(handle: u64, mut out: [u8]) -> u64 {
+    with_app(handle, 0, { mut a =>
+        let text = a.patch_text()
+        if text.len() <= out.len() { for i in 0..text.len() { out[i] = text.byte(i) } }
+        text.len()
+    })
+}
+
+/// Tells how saving went. `why` is empty if it went well.
+@export("mtc_saved")
+pub fn host_saved(handle: u64, name: [u8], why: [u8]) { with_app(handle, (), { mut a => a.saved(std.text.from_utf8_lossy(name.to_vec()), std.text.from_utf8_lossy(why.to_vec())) }) }
+
+/// Puts the desk of a file in the place of this one. Answers false if the file is no good.
+@export("mtc_load_patch")
+pub fn host_load_patch(handle: u64, name: [u8], text: [u8]) -> bool {
+    with_app(handle, false, { mut a => a.load_patch(std.text.from_utf8_lossy(name.to_vec()), std.text.from_utf8_lossy(text.to_vec())) })
+}
+
 /// True once when the player wants to choose a sound file.
 @export("mtc_wants_file")
 pub fn host_wants_file(handle: u64) -> bool { with_app(handle, false, { mut a => std.mem.replace(mut a.wants_file, false) }) }

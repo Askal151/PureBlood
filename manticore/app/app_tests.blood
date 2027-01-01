@@ -115,7 +115,7 @@ test "pulling a plug and dropping it on another jack moves the cable" {
     a.mouse_move((x + channel_x(3)).to_f64(), y.to_f64(), false)
     a.mouse_up()
     assert sent(a, "n6-in4") == .Some(5.0)
-    assert a.cables.len() == 16
+    assert a.cables.len() == first_cables().len()
 }
 
 test "a box comes out of the tray and goes back" {
@@ -125,16 +125,16 @@ test "a box comes out of the tray and goes back" {
     a.mouse_down(slot, tray, false)
     a.mouse_move(200.0, 60.0, false)
     a.mouse_up()
-    assert a.order.len() == 18 && a.nodes[17].kind == WARM && a.nodes[17].y < 60
-    a.mouse_down((a.nodes[17].x + 31).to_f64(), (a.nodes[17].y + 90).to_f64(), false)
+    assert a.order.len() == 19 && a.nodes[18].kind == WARM && a.nodes[18].y < 60
+    a.mouse_down((a.nodes[18].x + 31).to_f64(), (a.nodes[18].y + 90).to_f64(), false)
     a.mouse_move(300.0, tray, false)
     a.mouse_up()
-    assert a.order.len() == 17
+    assert a.order.len() == 18
     // A click finds a free place.
     a.mouse_down(slot, tray, false)
     a.mouse_up()
-    let n: view Node = a.nodes[17]
-    assert a.order.len() == 18 && n.y + n.h < DESK_H - BAR - TRAY
+    let n: view Node = a.nodes[18]
+    assert a.order.len() == 19 && n.y + n.h < DESK_H - BAR - TRAY
 }
 
 test "a mixer channel can be muted and its fader follows the mouse" {
@@ -293,7 +293,7 @@ test "writing a formula changes the sound, and a wrong one keeps the last" {
     write(mut a, "t&128")
     assert a.nodes[9].board.why == "" && a.written() == "t&128"
     // Letters are signs now, and Backspace keeps the box.
-    assert a.order.len() == 17
+    assert a.order.len() == 18
     for h in a.nodes[0].held { assert !h }
     assert a.type_sign('*')
     assert a.nodes[9].board.why == "SOMETHING IS MISSING"
@@ -381,6 +381,10 @@ test "the delay repeats after its time, and hold keeps the sound" {
     let a = App.new()
     let s = Sound.new(44100.0)
     a.start()
+    // A minute of sound takes long to compute, so the boxes that have no part in this go.
+    for id in [9u64, 11, 12, 13, 14, 15, 16, 17] { a.remove_box(id) }
+    // Their patches close a moment later.
+    a.step(1.0)
     a.nodes[0].knobs[1].value = 0.0
     a.nodes[10].knobs[0].value = delay_knob(1000.0)
     a.nodes[10].knobs[3].value = 1.0
@@ -643,7 +647,7 @@ priv fn ups(mut a: App, mut s: Sound) -> u64 {
 
 test "the desk moves, and boxes find room on the rest of it" {
     let a = ready()
-    let hidden = WORLD - DESK_W
+    let hidden = tables_width(a.tables) - DESK_W
     // The tab at the right edge.
     a.mouse_down((DESK_W - 4).to_f64(), 170.0, false)
     a.mouse_up()
@@ -668,8 +672,8 @@ test "the desk moves, and boxes find room on the rest of it" {
     a.mouse_down((slot_x(DESK_W, DRONE) + 20).to_f64(), (DESK_H - BAR - 20).to_f64(), false)
     a.mouse_up()
     let n = make_node(DRONE)
-    n.x = a.nodes[17].x
-    assert a.nodes[17].kind == DRONE && n.x + n.w > DESK_W && n.x + n.w <= WORLD
+    n.x = a.nodes[18].x
+    assert a.nodes[18].kind == DRONE && n.x + n.w > DESK_W && n.x + n.w <= tables_width(a.tables)
     for i in 0..60 { a.step(3.0 + i.to_f64() / 60.0) }
     assert a.pan > 0 && n.x - a.pan >= 0 && n.x + n.w - a.pan <= DESK_W
     // A box that is held at the edge takes the desk along. The mouse was over the tray, which scrolls by itself.
@@ -677,7 +681,7 @@ test "the desk moves, and boxes find room on the rest of it" {
     a.scroll(5000.0)
     a.mouse_down((a.nodes[6].x + 31).to_f64(), (a.nodes[6].y + 90).to_f64(), false)
     a.mouse_move((DESK_W - 2).to_f64(), 200.0, false)
-    for i in 0..160 { a.step(5.0 + i.to_f64() / 60.0) }
+    for i in 0..220 { a.step(5.0 + i.to_f64() / 60.0) }
     a.mouse_up()
     assert a.pan == hidden && a.nodes[6].x > DESK_W
 }
@@ -990,14 +994,93 @@ test "the tool tray shows other tools when its arrow is clicked or the wheel tur
     let y = (DESK_H - BAR - 20).to_f64()
     let count = slots(DESK_W)
     assert count < KINDS
-    a.mouse_down((slot_x(DESK_W, count) + 4).to_f64(), y, false)
-    a.mouse_up()
-    assert a.shelf == KINDS - count && a.order.len() == 17
+    // One click shows four more.
+    for _ in 0..(KINDS - count + 3) / 4 {
+        a.mouse_down((slot_x(DESK_W, count) + 4).to_f64(), y, false)
+        a.mouse_up()
+    }
+    assert a.shelf == KINDS - count && a.order.len() == 18
     a.mouse_down((slot_x(DESK_W, count - 1) + 20).to_f64(), y, false)
     a.mouse_move(300.0, 60.0, false)
     a.mouse_up()
-    assert a.order.len() == 18 && a.nodes[17].kind == LOOPER
+    assert a.order.len() == 19 && a.nodes[18].kind == KINDS - 1
     a.wheel(300.0, y, 9.0)
     assert a.shelf == 0
     assert a.draw(DESK_W, DESK_H)
+}
+
+test "a sticker sticks to the box that it's dropped on, and makes no sound" {
+    let a = ready()
+    let id = a.add_box(STICKER, 300, 300)
+    assert a.out.is_empty()
+    // On the amp.
+    a.mouse_down((a.nodes[id].x + 59).to_f64(), (a.nodes[id].y + 26).to_f64(), false)
+    a.mouse_move((a.nodes[8].x + 59).to_f64(), (a.nodes[8].y + 30).to_f64(), false)
+    a.mouse_up()
+    assert a.nodes[id].stuck == .Some(8)
+    let x = a.nodes[id].x
+    let y = a.nodes[id].y
+    // The amp takes it along, and doesn't cover it.
+    a.mouse_down((a.nodes[8].x + 5).to_f64(), (a.nodes[8].y + 75).to_f64(), false)
+    a.mouse_move((a.nodes[8].x - 15).to_f64(), (a.nodes[8].y + 82).to_f64(), false)
+    a.mouse_up()
+    assert a.nodes[id].x == x - 20 && a.nodes[id].y == y + 7
+    assert a.order[a.order.len() - 1] == id
+    a.out.clear()
+    a.toggle_sheet()
+    a.sheet = .None
+    assert a.draw(DESK_W, DESK_H)
+    // It goes away with the amp.
+    let count = a.order.len()
+    a.remove_box(8)
+    assert a.order.len() == count - 2
+    let other = a.add_box(STICKER, 10, 10)
+    a.out.clear()
+    a.remove_box(other)
+    assert a.order.len() == count - 2 && a.out.is_empty()
+}
+
+test "a kalimba rings after a pluck, and a quick hand plays every tine on its way" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    a.connect(17, 8, 0, 0)
+    let _ = play(mut a, mut s, 3000)
+    assert play(mut a, mut s, 700) < 0.001
+    let x = a.nodes[17].x + TINE_X + 5
+    let y = a.nodes[17].y + 70
+    a.mouse_down(x.to_f64(), y.to_f64(), false)
+    assert a.nodes[17].dots[0] > 0.5
+    a.mouse_move((x + 10 * TINE_W).to_f64(), y.to_f64(), false)
+    a.mouse_up()
+    let count: u64 = 0
+    for m in a.out { if m.name.starts_with("n${a.nodes[17].serial}-t") && !m.name.ends_with("tune") { count += 1 } }
+    assert count == TINES
+    let loud = play(mut a, mut s, 300)
+    assert loud > 0.05 && loud < 1.0
+    // It fades by itself.
+    let _ = play(mut a, mut s, 12000)
+    assert play(mut a, mut s, 700) < 0.002
+    // The lowest tine is in the middle.
+    assert tine_name(5) == "C4" && tine_name(4) == "D4" && tine_name(6) == "E4" && tine_name(0) == "E5"
+    assert !s.engine.log.contains("nan")
+}
+
+test "a cable lies on top of a box that is put on it" {
+    let a = ready()
+    let q = a.paths[0][a.paths[0].len() / 2]
+    let id = a.add_box(WARM, q.x - 20, q.y - 60)
+    for i in 0..60 { a.step(1.0 + i.to_f64() / 60.0) }
+    assert a.draw(DESK_W, DESK_H) && a.pan == 0
+    let n: view Node = a.nodes[id]
+    let over: u64 = 0
+    for p in a.paths[0] {
+        if p.x <= n.x || p.y <= n.y || p.x >= n.x + n.w || p.y >= n.y + n.h { continue }
+        over += 1
+        let at = (p.y * DESK_W + p.x).to_u64()
+        assert a.tangle.px[at] != 0 && a.frame().px[at] == a.tangle.px[at]
+    }
+    assert over > 10
 }

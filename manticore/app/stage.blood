@@ -1,0 +1,380 @@
+/// The prepare screen, where the tables are set up, and the small view of everything from the side.
+namespace manticore
+
+/// A place of the prepare screen.
+@derive(Copy, Eq)
+pub enum StageHit { Nothing, Table(u64), Do(Chore) }
+
+@derive(Copy, Eq)
+pub enum Chore { AddShort, AddLong, Turn, Cover, Scribble, Remove, Go }
+
+// Where the floor and the right column are.
+priv const FLOOR_X: i64 = 12
+priv const FLOOR_Y: i64 = 30
+priv const SIDE_X: i64 = 462
+priv const SIDE_W: i64 = 168
+/// How high a table is, in the measure of the floor.
+priv const TALL: f64 = 24.0
+
+priv fn chore_of(i: u64) -> Chore { if i == 0 { .AddShort } else if i == 1 { .AddLong } else if i == 2 { .Turn } else if i == 3 { .Cover } else if i == 4 { .Scribble } else if i == 5 { .Remove } else { .Go } }
+
+/// The upper edge of a button and its height.
+priv fn chore_y(i: u64) -> Spot { if i == 6 { Spot { x: 324, y: 20 } } else { Spot { x: 156 + i.to_i64() * 24 + (if i > 1 { 8 } else { 0 }), y: 18 } } }
+
+/// What is at a place, counted from the corner of the picture's middle part.
+pub fn stage_at(tables: [Table], x: i64, y: i64) -> StageHit {
+    for i in 0..tables.len() {
+        let t = tables[i]
+        let s = t.size()
+        let u = x - FLOOR_X - t.x
+        let v = y - FLOOR_Y - t.y
+        if u >= 0 && v >= 0 && u < s.x && v < s.y { return .Table(i) }
+    }
+    if x >= SIDE_X && x < SIDE_X + SIDE_W { for i in 0..7 {
+        let b = chore_y(i)
+        if y >= b.x && y < b.x + b.y { return .Do(chore_of(i)) }
+    } }
+    .Nothing
+}
+
+/// A table with the things on it: `start` and `up` are where it begins in play mode, and `depth` is its depth there.
+priv struct Ground { priv t: Table, priv start: i64, priv up: i64, priv depth: i64 }
+
+/// From a place in play mode to the floor.
+priv fn Ground.spot(g: Ground, x: f64, y: f64) -> (f64, f64) {
+    let long = g.t.long().to_f64()
+    let deep = DEEP.to_f64()
+    let u = (x - g.start.to_f64()) / g.t.wide.to_f64() * long
+    let v = (y + g.up.to_f64()) / g.depth.to_f64() * deep
+    let (a, b) = if g.t.turn == 0 { (u, v) } else if g.t.turn == 1 { (deep - v, u) } else if g.t.turn == 2 { (long - u, deep - v) } else { (v, long - u) }
+    (a + g.t.x.to_f64(), b + g.t.y.to_f64())
+}
+
+/// And back.
+priv fn Ground.back(g: Ground, x: f64, y: f64) -> (f64, f64) {
+    let long = g.t.long().to_f64()
+    let deep = DEEP.to_f64()
+    let a = x - g.t.x.to_f64()
+    let b = y - g.t.y.to_f64()
+    let (u, v) = if g.t.turn == 0 { (a, b) } else if g.t.turn == 1 { (b, deep - a) } else if g.t.turn == 2 { (long - a, deep - b) } else { (long - b, a) }
+    (u / long * g.t.wide.to_f64() + g.start.to_f64(), v / deep * g.depth.to_f64() - g.up.to_f64())
+}
+
+/// A rectangle on the floor.
+@derive(Copy)
+priv struct Patch4 { priv x0: f64, priv y0: f64, priv x1: f64, priv y1: f64 }
+
+/// The floor under a rectangle of the play mode.
+priv fn Ground.under(g: Ground, x: f64, y: f64, w: f64, h: f64) -> Patch4 {
+    let (a, b) = g.spot(x, y)
+    let (c, d) = g.spot(x + w, y + h)
+    Patch4 { x0: std.f64.min(a, c), y0: std.f64.min(b, d), x1: std.f64.max(a, c), y1: std.f64.max(b, d) }
+}
+
+/// How the floor is seen from the side: x goes down to the right, and y down to the left.
+@derive(Copy)
+pub struct Iso { priv k: f64, priv x: f64, priv y: f64 }
+
+/// Before anything is drawn.
+pub fn Iso.none() -> Iso { Iso { k: 1.0, x: 0.0, y: 0.0 } }
+
+priv fn Iso.spot(s: Iso, x: f64, y: f64, z: f64) -> (f64, f64) { (s.x + (x - y) * s.k, s.y + (x + y) * s.k / 2.0 - z * s.k) }
+
+priv fn Iso.back(s: Iso, px: f64, py: f64, z: f64) -> (f64, f64) {
+    let a = (px - s.x) / s.k
+    let b = 2.0 * (py - s.y) / s.k + 2.0 * z
+    ((a + b) / 2.0, (b - a) / 2.0)
+}
+
+/// Makes all tables fit in a picture.
+priv fn Iso.fit(tables: [Table], x: i64, y: i64, w: i64, h: i64) -> Iso {
+    let low_a: f64 = 100000.0
+    let high_a: f64 = -100000.0
+    let low_b: f64 = 100000.0
+    let high_b: f64 = -100000.0
+    for t in tables {
+        let s = t.size()
+        low_a = std.f64.min(low_a, (t.x - t.y - s.y).to_f64())
+        high_a = std.f64.max(high_a, (t.x + s.x - t.y).to_f64())
+        // Room for a tall box at the back.
+        low_b = std.f64.min(low_b, (t.x + t.y).to_f64() / 2.0 - TALL - 16.0)
+        high_b = std.f64.max(high_b, (t.x + s.x + t.y + s.y).to_f64() / 2.0)
+    }
+    let k = std.f64.min(1.0, std.f64.min((w - 6).to_f64() / (high_a - low_a), (h - 6).to_f64() / (high_b - low_b)))
+    Iso { k, x: x.to_f64() + w.to_f64() / 2.0 - (low_a + high_a) / 2.0 * k, y: y.to_f64() + h.to_f64() / 2.0 - (low_b + high_b) / 2.0 * k }
+}
+
+/// Paints a flat rectangle at a height. `color` gets the place on the floor, and answers 0 for nothing.
+priv fn Iso.slab(s: Iso, mut p: Picture, r: Patch4, z: f64, color: (f64, f64) -> u32) {
+    let (left, _) = s.spot(r.x0, r.y1, z)
+    let (right, _) = s.spot(r.x1, r.y0, z)
+    let (_, top) = s.spot(r.x0, r.y0, z)
+    let (_, bottom) = s.spot(r.x1, r.y1, z)
+    for py in round(top) - 1..round(bottom) + 2 {
+        for px in round(left) - 1..round(right) + 2 {
+            let (x, y) = s.back(px.to_f64() + 0.5, py.to_f64() + 0.5, z)
+            if x < r.x0 || y < r.y0 || x >= r.x1 || y >= r.y1 { continue }
+            let c = color(x, y)
+            if c != 0 { p.dot(px, py, c) }
+        }
+    }
+}
+
+/// The two sides of a block that are seen.
+priv fn Iso.walls(s: Iso, mut p: Picture, r: Patch4, from: f64, to: f64, left: u32, right: u32) {
+    let steps = std.num.max(1, round((to - from) * s.k))
+    for i in 0..steps { s.slab(mut p, r, from + (to - from) * i.to_f64() / steps.to_f64(), { x, y => if r.x1 - x < r.y1 - y { right } else { left } }) }
+}
+
+/// How high a box is.
+priv fn box_height(kind: u64) -> f64 { if kind == AMP { 15.0 } else if kind == DRONE || kind == BENJOLIN { 6.0 } else if kind == NEO { 2.0 } else if is_sticker(kind) { 0.0 } else { 4.0 } }
+
+/// The ground of each table.
+priv fn App.grounds(a: App) -> Vec<Ground> {
+    let out: Vec<Ground> = []
+    for i in 0..a.tables.len() { out.push(Ground { t: a.tables[i], start: table_start(a.tables, i), up: a.centre().y, depth: a.screen.h - BAR - TRAY }) }
+    out
+}
+
+/// The colour of a box's picture at a place in play mode, or 0.
+priv fn App.pixel_of(a: App, id: u64, x: f64, y: f64) -> u32 {
+    let n: view Node = a.nodes[id]
+    let u = std.f64.floor(x).to_i64() - n.x
+    let v = std.f64.floor(y).to_i64() - n.y
+    if u < 0 || v < 0 || u >= n.w || v >= n.h { 0 } else { a.stills[n.kind].picture.px[(v * n.w + u).to_u64()] }
+}
+
+/// The colour of a table at a place in play mode.
+priv fn App.wood_at(a: App, x: f64, y: f64) -> u32 {
+    let u = std.num.clamp((x.to_i64() + a.centre().x) / 6, 0, a.small_wood.w - 1)
+    let v = std.num.clamp((y.to_i64() + a.centre().y) / 6, 0, a.small_wood.h - 1)
+    a.small_wood.px[(v * a.small_wood.w + u).to_u64()]
+}
+
+/// The same picture six times smaller. Each pixel is the average of those it stands for.
+pub fn shrink(from: Picture) -> Picture {
+    let p = Picture.new(from.w / 6, from.h / 6)
+    for y in 0..p.h { for x in 0..p.w {
+        let r: u32 = 0
+        let g: u32 = 0
+        let b: u32 = 0
+        for k in ZERO..36 {
+            let c = from.px[((y * 6 + k / 6) * from.w + x * 6 + k % 6).to_u64()]
+            r += (c >> 16) & 255
+            g += (c >> 8) & 255
+            b += c & 255
+        }
+        p.px[(y * p.w + x).to_u64()] = 0xff000000 | ((r / 36) << 16) | ((g / 36) << 8) | (b / 36)
+    } }
+    p
+}
+
+/// The box that a sticker is on, or the box itself.
+pub fn App.under(a: App, id: u64) -> u64 { a.nodes[id].stuck ?? id }
+
+/// Draws all tables from the side. With `frame`, a line shows which part is in the window.
+pub fn App.draw_iso(a: App, mut p: Picture, x: i64, y: i64, w: i64, h: i64, frame: bool) -> Iso {
+    let s = Iso.fit(a.tables, x, y, w, h)
+    let all = a.grounds()
+    p.dither(x, y, w, h, 0xff3a3340, { i, j => 0.75 - std.f64.hypot(i / w.to_f64() - 0.5, j / h.to_f64() - 0.55) * 1.7 })
+    // From the back to the front.
+    let turn: Vec<u64> = []
+    for i in 0..all.len() { turn.push(i) }
+    turn.sort_by { i, k => (a.tables[i].x * 2 + a.tables[i].size().x + a.tables[i].y * 2 + a.tables[i].size().y).cmp(a.tables[k].x * 2 + a.tables[k].size().x + a.tables[k].y * 2 + a.tables[k].size().y) }
+    for i in turn {
+        let g: view Ground = all[i]
+        let q = g.t.size()
+        let r = Patch4 { x0: g.t.x.to_f64(), y0: g.t.y.to_f64(), x1: (g.t.x + q.x).to_f64(), y1: (g.t.y + q.y).to_f64() }
+        s.slab(mut p, r, 0.0, { _, _ => 0xff131016 })
+        for k in ZERO..4 {
+            let lx = if k % 2 == 0 { r.x0 + 3.0 } else { r.x1 - 3.0 }
+            let ly = if k / 2 == 0 { r.y0 + 3.0 } else { r.y1 - 3.0 }
+            let (ax, ay) = s.spot(lx, ly, 0.0)
+            let (bx, by) = s.spot(lx, ly, TALL)
+            p.stroke(ax, ay, bx, by, 0xff7c8294)
+        }
+        let edge: [u32; 2] = if is_wood(g.t.look) { [0xff94603f, 0xff5b3328] } else if g.t.look == CLOTHED { [0xff2e2b37, 0xff1a181f] } else { [0xffd8dce0, 0xff7c8294] }
+        // A cloth hangs down.
+        s.walls(mut p, r, if g.t.look == CLOTHED { TALL * 0.35 } else { TALL - 3.0 }, TALL, edge[0], edge[1])
+        s.slab(mut p, r, TALL, { fx, fy =>
+            let (wx, wy) = g.back(fx, fy)
+            a.wood_at(wx, wy)
+        })
+        let here: Vec<u64> = []
+        for id in a.order { if table_of(a.tables, a.nodes[a.under(id)].x + a.nodes[a.under(id)].w / 2) == i { here.push(id) } }
+        here.sort_by { m, n => a.depth_of(g, m).cmp(a.depth_of(g, n)) }
+        for id in here { a.draw_block(mut p, s, g, id) }
+    }
+    for c in 0..a.cables.len() {
+        let points = a.ropes[c].points()
+        if points.is_empty() { continue }
+        let first = points[0]
+        let last = points[points.len() - 1]
+        if table_of(a.tables, first.x) != table_of(a.tables, last.x) {
+            // From table to table a cable takes the shortest way, and hangs down.
+            let one: view Ground = all[table_of(a.tables, first.x)]
+            let two: view Ground = all[table_of(a.tables, last.x)]
+            let (ax, ay) = one.spot(first.x.to_f64(), first.y.to_f64())
+            let (bx, by) = two.spot(last.x.to_f64(), last.y.to_f64())
+            for i in 0..8 {
+                let t = i.to_f64() / 8.0
+                let v = t + 0.125
+                let (px, py) = s.spot(ax + (bx - ax) * t, ay + (by - ay) * t, TALL + 4.0 - t * (1.0 - t) * 28.0)
+                let (qx, qy) = s.spot(ax + (bx - ax) * v, ay + (by - ay) * v, TALL + 4.0 - v * (1.0 - v) * 28.0)
+                p.stroke(px, py, qx, qy, cable_color(a.cables[c].color))
+            }
+            continue
+        }
+        let old: Option<(f64, f64)> = .None
+        // It belongs to the table of its plugs, also where it hangs over the edge.
+        let g: view Ground = all[table_of(a.tables, first.x)]
+        for q in points {
+            let (fx, fy) = g.spot(q.x.to_f64(), std.f64.max(q.y.to_f64(), 0.0 - g.up.to_f64()))
+            let (px, py) = s.spot(fx, fy, TALL + 4.0)
+            if old is .Some(o) {
+                let (ox, oy) = o
+                if std.f64.abs(px - ox) + std.f64.abs(py - oy) < 2.0 { continue }
+                p.stroke(ox, oy, px, py, cable_color(a.cables[c].color))
+            }
+            old = .Some((px, py))
+        }
+    }
+    if frame {
+        for g in all {
+            let from = std.num.max(g.start, a.pan - a.centre().x).to_f64()
+            let to = std.num.min(g.start + g.t.wide, a.pan - a.centre().x + a.screen.w).to_f64()
+            if to <= from { continue }
+            let top = 0.0 - g.up.to_f64()
+            let low = top + g.depth.to_f64()
+            let corners: [(f64, f64); 5] = [(from, top), (to, top), (to, low), (from, low), (from, top)]
+            for i in 1..5 {
+                let (ax, ay) = corners[i - 1]
+                let (bx, by) = corners[i]
+                let (fa, fb) = g.spot(ax, ay)
+                let (fc, fd) = g.spot(bx, by)
+                let (pa, pb) = s.spot(fa, fb, TALL + 1.0)
+                let (pc, pd) = s.spot(fc, fd, TALL + 1.0)
+                p.stroke(pa, pb, pc, pd, GOLD)
+            }
+        }
+    }
+    s
+}
+
+/// A bigger number is nearer to the eye. A sticker comes right after its box.
+priv fn App.depth_of(a: App, g: Ground, id: u64) -> i64 {
+    let n: view Node = a.nodes[a.under(id)]
+    let (x, y) = g.spot((n.x + n.w / 2).to_f64(), (n.y + n.h / 2).to_f64())
+    round((x + y) * 64.0) * 2 + (if a.under(id) != id { 1 } else if is_sticker(n.kind) { -1000000 } else { 0 })
+}
+
+priv fn App.draw_block(a: App, mut p: Picture, s: Iso, g: Ground, id: u64) {
+    let n: view Node = a.nodes[id]
+    let paint = skin(n.kind)
+    // The picture of the coil shows its box from the front, below everything that stands on it.
+    let cut = if n.kind == TESLA { 96.0 } else { 0.0 }
+    let r = g.under(n.x.to_f64(), n.y.to_f64() + cut, n.w.to_f64(), n.h.to_f64() - cut)
+    let low = TALL + (if a.under(id) != id { box_height(a.nodes[a.under(id)].kind) } else { 0.0 })
+    let high = low + box_height(n.kind)
+    if high > low { s.walls(mut p, r, low, high, paint[1], paint[0]) }
+    s.slab(mut p, r, high, { fx, fy =>
+        let (wx, wy) = g.back(fx, fy)
+        a.pixel_of(id, wx, wy)
+    })
+    if n.kind != TESLA { return }
+    let (cx, cy) = g.spot((n.x + 48).to_f64(), (n.y + 118).to_f64())
+    let coil = Patch4 { x0: cx - 2.0, y0: cy - 2.0, x1: cx + 2.0, y1: cy + 2.0 }
+    s.walls(mut p, coil, high, high + 13.0, 0xffe08f50, 0xff8f4a20)
+    let ring = Patch4 { x0: cx - 4.0, y0: cy - 4.0, x1: cx + 4.0, y1: cy + 4.0 }
+    s.walls(mut p, ring, high + 13.0, high + 15.0, 0xffaab0bd, 0xff7c8294)
+    s.slab(mut p, ring, high + 15.0, { _, _ => 0xffd8dce0 })
+}
+
+/// The table under a place of the small view.
+pub fn App.iso_at(a: App, s: Iso, x: i64, y: i64) -> Option<u64> {
+    let (fx, fy) = s.back(x.to_f64() + 0.5, y.to_f64() + 0.5, TALL)
+    for i in 0..a.tables.len() {
+        let t = a.tables[i]
+        let q = t.size()
+        if fx >= t.x.to_f64() && fy >= t.y.to_f64() && fx < (t.x + q.x).to_f64() && fy < (t.y + q.y).to_f64() { return .Some(i) }
+    }
+    .None
+}
+
+/// Draws the prepare screen.
+pub fn App.draw_stage(a: App, mut p: Picture) {
+    let o = a.centre()
+    draw_floor(mut p, 0, 0, p.w, p.h)
+    p.move_to(o.x, o.y)
+    p.text("PREPARE YOUR TABLES", FLOOR_X, 11, CREAM, 2)
+    // The stage is marked out with tape.
+    for i in ZERO..FLOOR_W / 20 {
+        for y in [ZERO - 3, FLOOR_H + 1] { p.box(FLOOR_X + i * 20, FLOOR_Y + y, 14, 2, GOLD) }
+    }
+    for i in ZERO..FLOOR_H / 20 { for x in [ZERO - 3, FLOOR_W + 1] { p.box(FLOOR_X + x, FLOOR_Y + i * 20, 2, 14, GOLD) } }
+    let all = a.grounds()
+    p.move_to(o.x + FLOOR_X, o.y + FLOOR_Y)
+    for i in 0..all.len() {
+        let g: view Ground = all[i]
+        let t = g.t
+        let q = t.size()
+        p.dither_even(t.x + 3, t.y + 4, q.x, q.y, INK, 0.7)
+        if i == a.chosen { p.box(t.x - 2, t.y - 2, q.x + 4, q.y + 4, GOLD) }
+        for y in t.y..t.y + q.y { for x in t.x..t.x + q.x {
+            let (wx, wy) = g.back(x.to_f64() + 0.5, y.to_f64() + 0.5)
+            p.dot(x, y, a.wood_at(wx, wy))
+        } }
+        for id in a.order {
+            if table_of(a.tables, a.nodes[a.under(id)].x + a.nodes[a.under(id)].w / 2) != i { continue }
+            let n: view Node = a.nodes[id]
+            let r = g.under(n.x.to_f64(), n.y.to_f64(), n.w.to_f64(), n.h.to_f64())
+            for y in r.y0.to_i64()..r.y1.to_i64() + 1 { for x in r.x0.to_i64()..r.x1.to_i64() + 1 {
+                let (wx, wy) = g.back(x.to_f64() + 0.5, y.to_f64() + 0.5)
+                let c = a.pixel_of(id, wx, wy)
+                if c != 0 { p.dot(x, y, c) }
+            } }
+        }
+        // Where the player stands: a pair of shoes.
+        let (sx, sy) = g.spot((g.start + t.wide / 2).to_f64(), (g.depth - g.up).to_f64() * 1.0 + g.depth.to_f64() * 0.13)
+        for side in ZERO..2 {
+            if t.turn % 2 == 0 { p.soft(round(sx) - 5 + side * 6, round(sy) - 3, 4, 7, STEEL1) } else { p.soft(round(sx) - 3, round(sy) - 5 + side * 6, 7, 4, STEEL1) }
+        }
+        p.soft(t.x + q.x / 2 - 5, t.y + q.y / 2 - 6, 11, 11, if i == a.chosen { GOLD } else { CREAM })
+        p.text("${i + 1}", t.x + q.x / 2 - 1, t.y + q.y / 2 - 3, INK)
+    }
+    p.move_to(o.x, o.y)
+    draw_photo(mut p, SIDE_X, FLOOR_Y - 2, SIDE_W, 118)
+    let _ = a.draw_iso(mut p, SIDE_X + 4, FLOOR_Y + 2, SIDE_W - 8, 104, false)
+    let chosen = a.tables[a.chosen]
+    for i in 0..7 {
+        let b = chore_y(i)
+        let over = a.stage_hover == .Do(chore_of(i))
+        let label = match chore_of(i) {
+            .AddShort => "ADD A SMALL TABLE"
+            .AddLong => "ADD A LONG TABLE"
+            .Turn => "TURN TABLE ${a.chosen + 1}"
+            .Cover => "TABLE ${a.chosen + 1}: ${look_name(chosen.look)}"
+            .Scribble => if chosen.look == PLAIN { "OTHER WOOD" } else { "OTHER GRAFFITI" }
+            .Remove => "TAKE TABLE ${a.chosen + 1} AWAY"
+            .Go => "PLAY"
+        }
+        p.soft(SIDE_X, b.x, SIDE_W, b.y, INK)
+        p.soft(SIDE_X + 1, b.x + 1, SIDE_W - 2, b.y - 2, if i == 6 { if over { 0xffff8a6b } else { RED } } else if over { STEEL1 } else { STEEL })
+        p.box(SIDE_X + 2, b.x + 1, SIDE_W - 4, 1, if i == 6 { 0xffff8a6b } else { STEEL1 })
+        if i == 6 { p.text(label, SIDE_X + SIDE_W / 2 - text_width(label), b.x + 5, WHITE, 2) } else { p.centered(label, SIDE_X + SIDE_W / 2, b.x + 7, if over { WHITE } else { CREAM }) }
+    }
+    p.move_to(0, 0)
+}
+
+/// An instant photo, held by a piece of tape.
+pub fn draw_photo(mut p: Picture, x: i64, y: i64, w: i64, h: i64) {
+    p.dither_even(x + 3, y + 3, w, h, INK, 0.6)
+    p.box(x - 1, y - 1, w + 2, h + 2, INK)
+    p.box(x, y, w, h, CREAM)
+    p.box(x, y + h - 1, w, 1, TAN)
+    p.box(x + 3, y + 3, w - 6, h - 12, 0xff1d1a20)
+}
+
+pub fn draw_tape(mut p: Picture, x: i64, y: i64) {
+    for i in ZERO..26 { p.box(x + i, y - i / 9, 1, 7, if i % 5 == 0 { 0xffcfbd86 } else { MASKING }) }
+}

@@ -4,16 +4,21 @@ namespace manticore
 /// The space that the boxes need.
 pub const DESK_W: i64 = 640
 pub const DESK_H: i64 = 400
-/// The width of the whole desk. The window shows a part of it.
-pub const WORLD: i64 = 1480
 /// The most boxes on the desk. More could be too much work for the sound.
-priv const MOST: u64 = 24
+pub const MOST: u64 = 24
 priv const ESCAPE: u8 = 27
 priv const BACKSPACE: u8 = 8
 priv const DELETE: u8 = 127
 
 /// Where the tabs at the edges are.
 priv const MORE_Y: i64 = 150
+/// Where the small view is.
+priv const VIEW_X: i64 = 5
+priv const VIEW_Y: i64 = 6
+
+/// What the buttons at the lower right do with the whole desk.
+@derive(Copy, Eq)
+pub enum Errand { Save, SaveAs, Load, Clear, Tables }
 
 /// What is under the mouse.
 @derive(Copy, Eq)
@@ -24,6 +29,8 @@ priv enum Hit {
     Input { node: u64, port: u64 }
     Output(u64)
     Piano { node: u64, note: i64 }
+    /// A tine of a kalimba.
+    Tine { node: u64, which: u64 }
     Body(u64)
     Cable(u64)
     /// The tab at the edge of the window: true is the right one.
@@ -37,6 +44,9 @@ priv enum Hit {
     Display(u64)
     /// The window of a Walkman.
     Cassette(u64)
+    Errand(Errand)
+    /// The small view of all tables, and the table in it, if any.
+    Map(Option<u64>)
 }
 
 /// What the held mouse button is doing.
@@ -49,6 +59,8 @@ priv enum Drag {
     Desk { x: f64, pan: i64 }
     Wire { from: u64, color: u64 }
     Piano(i64)
+    /// The mouse goes over the tines of a kalimba. `last` is the one that it touched last.
+    Tine { node: u64, last: u64 }
     /// `fresh` is a box that just came out of the tray and hasn't left it yet.
     Body { node: u64, dx: i64, dy: i64, fresh: bool }
     /// The mouse went down on a cassette. It is a click if it doesn't move.
@@ -98,6 +110,11 @@ pub struct App {
     /// The tape that waits for a file, and whether the host has to ask the player for one.
     pub file_for: Option<u64>
     pub wants_file: bool
+    /// What the host has to do with a file. After `Clear` it forgets the file.
+    pub wants: Option<Errand>
+    /// The desk as it was saved or loaded last, and an errand that waits for a second click.
+    priv kept: str
+    priv armed: Option<Errand>
     /// A loop for the sound engine, with the box that plays it.
     pub load: Option<Load>
     priv piano: Vec<PianoKey>
@@ -123,12 +140,30 @@ pub struct App {
     priv base: Picture
     priv base_old: bool
     priv paths: Vec<Vec<Spot>>
+    /// All cables and plugs, and the pixels of them that aren't empty. They go on top of every frame.
+    priv tangle: Picture
+    priv tangled: Vec<u64>
     /// The animation step of the last frame, and whether the player did something since.
     priv drawn: i64
     priv touched: bool
     priv screen: Picture
     priv shown: Picture
     priv splash: Splash
+    /// The tables, in the order of the play mode, and whether the prepare screen is open.
+    pub tables: Vec<Table>
+    pub preparing: bool
+    /// The table that the buttons of the prepare screen are for, and where the mouse holds it.
+    pub chosen: u64
+    priv held_at: Option<Spot>
+    pub stage_hover: StageHit
+    priv stage: Picture
+    priv wood_old: bool
+    /// The same tables six times smaller, for the views from above and from the side.
+    pub small_wood: Picture
+    /// The size of the small view: 0 is off, 1 small, and 2 large.
+    pub map: u64
+    priv map_view: Iso
+    priv map_picture: Picture
 }
 
 pub fn App.new() -> App {
@@ -136,14 +171,16 @@ pub fn App.new() -> App {
     for kind in 0..KINDS { stills.push(draw_still(make_node(kind))) }
     let a = App {
         nodes: [], stills, shelf: 0, roll: 0.0, cables: [], ropes: [], loose: .None, next_serial: 1, keyboard: 0, out: [], wants_mic: false, started: false, played: false
-        notice: "", mic: false, now: 0.0, began: -1.0, order: [], writing: .None, caret: 0, sheet: .None, cutter: .None, cutting: false, file_for: .None, wants_file: false, load: .None, piano: make_piano(), timers: [], drag: .Nothing, hover: .Nothing, x: 0.0, y: 0.0
-        wires: 0, log: "", wood: Picture.new(0, 0), pan: 0, pan_want: 0, desk_pan: 0, desk: Picture.new(0, 0), base: Picture.new(0, 0), base_old: true, drawn: -1, touched: true, paths: []
+        notice: "", mic: false, now: 0.0, began: -1.0, order: [], writing: .None, caret: 0, sheet: .None, cutter: .None, cutting: false, file_for: .None, wants_file: false, wants: .None, kept: "", armed: .None, load: .None, piano: make_piano(), timers: [], drag: .Nothing, hover: .Nothing, x: 0.0, y: 0.0
+        wires: 0, log: "", wood: Picture.new(0, 0), pan: 0, pan_want: 0, desk_pan: 0, desk: Picture.new(0, 0), base: Picture.new(0, 0), base_old: true, drawn: -1, touched: true, paths: [], tangle: Picture.new(0, 0), tangled: []
         screen: Picture.new(0, 0), shown: Picture.new(0, 0), splash: Splash.new(1, 1)
+        tables: first_tables(), preparing: false, chosen: 0, held_at: .None, stage_hover: .Nothing, stage: Picture.new(0, 0), wood_old: true, small_wood: Picture.new(0, 0), map: 1, map_view: Iso.none(), map_picture: Picture.new(0, 0)
     }
     for q in first_places() { let _ = a.add_box(q.kind, q.x, q.y) }
     // The first NEO, the drone box, the Benjolin and the Tesla coil wait, so that the opening phrase is quiet.
     for id in 0..a.nodes.len() { if a.nodes[id].kind == NEO || a.nodes[id].kind == DRONE || a.nodes[id].kind == BENJOLIN || a.nodes[id].kind == TESLA { a.press(id, .Switch) } }
     for c in first_cables() { let _ = a.connect(c.from, c.to, c.port, c.color) }
+    a.kept = a.patch_text()
     a
 }
 
@@ -152,23 +189,36 @@ pub fn App.add_box(mut a: App, kind: u64, x: i64, y: i64) -> u64 {
     let n = make_node(kind)
     n.x = x
     n.y = y
+    a.put_box(n)
+}
+
+/// Puts a box with its settings on the desk.
+priv fn App.put_box(mut a: App, move n: Node) -> u64 {
+    let kind = n.kind
     n.serial = a.next_serial
     a.next_serial += 1
-    a.send("+$kind", n.serial.to_f64())
+    if !is_sticker(kind) { a.send("+$kind", n.serial.to_f64()) }
     let id = a.nodes.len()
     // Use the place of a box that is gone.
     for i in 0..a.nodes.len() { if !a.order.contains(i) { id = i } }
     if id == a.nodes.len() { a.nodes.push(move n) } else { a.nodes[id] = move n }
     a.order.push(id)
-    if kind == NEO { send_formula(mut a.out, a.nodes[id]) }
+    if kind == NEO { a.formula_changed(id) }
     a.send_node(id)
     if kind == KEYS { a.keyboard = id }
     a.base_old = true
     id
 }
 
-/// Takes a box away, with its cables and its patch.
+/// Takes a box away, with its cables, its patch and the stickers on it.
 pub fn App.remove_box(mut a: App, id: u64) {
+    a.hover = .Nothing
+    a.base_old = true
+    for k in a.stickers(id) { a.order.retain { q => q != k } }
+    if is_sticker(a.nodes[id].kind) {
+        a.order.retain { k => k != id }
+        return
+    }
     a.stop_phrase()
     a.release_all()
     if a.writing == .Some(id) { a.writing = .None }
@@ -180,8 +230,129 @@ pub fn App.remove_box(mut a: App, id: u64) {
     // The cables fade out before the patch goes.
     a.later(0.08, .Close(a.nodes[id].serial))
     if a.keyboard == id { for k in a.order { if a.nodes[k].kind == KEYS { a.keyboard = k } } }
+}
+
+// ---- files ----
+
+/// The whole desk as text, for a file.
+pub fn App.patch_text(a: App) -> str { write_patch(a.nodes, a.order, a.cables, a.tables) }
+
+/// Takes everything off the desk.
+priv fn App.clear_desk(mut a: App) {
+    a.stop_phrase()
+    a.close_cutter()
+    for id in a.order.clone() { if a.order.contains(id) { a.remove_box(id) } }
+    a.nodes.clear()
+    a.drag = .Nothing
     a.hover = .Nothing
+    a.loose = .None
+    a.load = .None
+    a.sheet = .None
+    a.touched = true
+}
+
+/// Puts the desk of a file in the place of this one. If the file is no good, this one stays as it is.
+pub fn App.load_patch(mut a: App, name: str, text: str) -> bool {
+    a.touched = true
+    let s = read_patch(text)
+    if !s.why.is_empty() {
+        a.notice = "CAN'T LOAD THIS FILE: ${s.why}"
+        return false
+    }
+    a.clear_desk()
+    a.tables = s.tables.clone()
+    a.chosen = 0
+    a.wood_old = true
+    a.pan = 0
+    a.pan_want = 0
+    let o = a.centre()
+    for saved in s.nodes {
+        let n = saved.clone()
+        // The window may be smaller than the one in which it was saved.
+        if n.stuck is .None { n.x = table_fit(a.tables, n.x, n.w) }
+        n.y = std.num.max(0 - o.y, std.num.min(a.tray_top() - n.h - 2, n.y))
+        // A file doesn't switch the microphone on.
+        if n.kind == LINE && !a.mic { n.on = false }
+        // Until a wrong formula is mended, the chip is silent.
+        if n.kind == NEO { n.board.program = read_formula("0").program }
+        let _ = a.put_box(n)
+    }
+    for c in s.cables { let _ = a.connect(c.from, c.to, c.port, c.color) }
+    for r in mut a.ropes { r.still = false }
+    a.kept = a.patch_text()
+    a.notice = "LOADED: ${name.upper()}"
+    true
+}
+
+/// The host has written the file, or `why` says what went wrong.
+pub fn App.saved(mut a: App, name: str, why: str) {
+    a.touched = true
+    if why.is_empty() {
+        a.kept = a.patch_text()
+        a.notice = "SAVED: ${name.upper()}"
+    } else { a.notice = "NOT SAVED: ${why.upper()}" }
+}
+
+/// A click on one of the buttons, or its key. What can't be undone needs a second click.
+pub fn App.act(mut a: App, errand: Errand) {
+    if !a.started || a.cutting || a.preparing { return }
+    a.touched = true
+    if errand == .Tables {
+        a.prepare()
+        return
+    }
+    let sure = a.armed == .Some(errand)
+    a.armed = .None
+    let risky = match errand {
+        .Clear => !a.order.is_empty()
+        .Load => a.patch_text() != a.kept
+        _ => false
+    }
+    if risky && !sure {
+        a.armed = .Some(errand)
+        a.notice = if errand == .Clear { "THIS TAKES ALL BOXES AND THEIR SOUNDS AWAY. CLICK CLEAR AGAIN TO DO IT" } else { "THIS DESK HAS CHANGES THAT AREN'T SAVED. CLICK LOAD AGAIN TO GO ON WITHOUT THEM" }
+        return
+    }
+    if errand == .Clear {
+        a.clear_desk()
+        a.kept = a.patch_text()
+        a.notice = "THE DESK IS EMPTY"
+    }
+    a.wants = .Some(errand)
+}
+
+/// The stickers on a box, from the lowest to the topmost.
+priv fn App.stickers(a: App, id: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for k in a.order { if a.nodes[k].stuck == .Some(id) { found.push(k) } }
+    found
+}
+
+/// Moves a box, and the stickers on it.
+priv fn App.move_box(mut a: App, id: u64, x: i64, y: i64) {
+    let dx = x - a.nodes[id].x
+    let dy = y - a.nodes[id].y
+    a.nodes[id].x = x
+    a.nodes[id].y = y
+    for k in a.stickers(id) {
+        a.nodes[k].x += dx
+        a.nodes[k].y += dy
+    }
     a.base_old = true
+}
+
+/// A sticker sticks to the topmost box under its middle, or else to the desk.
+priv fn App.stick(mut a: App, id: u64) {
+    let x = a.nodes[id].x + a.nodes[id].w / 2
+    let y = a.nodes[id].y + a.nodes[id].h / 2
+    a.nodes[id].stuck = .None
+    for k in a.order.clone() {
+        let n: view Node = a.nodes[k]
+        let u = x - n.x
+        let v = y - n.y
+        if is_sticker(n.kind) || u < 0 || v < 0 || u >= n.w || v >= n.h { continue }
+        if a.stills[n.kind].picture.px[(v * n.w + u).to_u64()] != 0 { a.nodes[id].stuck = .Some(k) }
+    }
 }
 
 // ---- sound ----
@@ -202,6 +373,177 @@ priv fn App.send_cable(mut a: App, c: Cable, on: bool) { a.send("n${a.nodes[c.to
 priv fn App.send_amps(mut a: App, on: bool) {
     for id in a.order.clone() { if a.nodes[id].kind == AMP { if on { a.send_node(id) } else { a.send("n${a.nodes[id].serial}-level", 0.0) } } }
 }
+
+/// Opens the prepare screen. The sound goes on, if there is any.
+pub fn App.prepare(mut a: App) {
+    a.mouse_up()
+    a.release_all()
+    a.writing = .None
+    a.sheet = .None
+    a.notice = ""
+    a.hover = .Nothing
+    a.stage_hover = .Nothing
+    a.preparing = true
+    a.touched = true
+}
+
+/// From the prepare screen to the play mode.
+priv fn App.go(mut a: App) {
+    a.preparing = false
+    a.held_at = .None
+    a.notice = ""
+    a.touched = true
+    a.base_old = true
+    a.start()
+}
+
+/// Puts other tables in the place of these. `from` says for each new one which of the old ones it was, and the boxes stay on theirs.
+priv fn App.set_tables(mut a: App, move tables: Vec<Table>, from: [u64]) {
+    let shift: Vec<i64> = Vec.filled(a.nodes.len(), 0)
+    for id in a.order {
+        let host = a.under(id)
+        let old = table_of(a.tables, a.nodes[host].x + a.nodes[host].w / 2)
+        for i in 0..from.len() { if from[i] == old { shift[id] = table_start(tables, i) - table_start(a.tables, old) } }
+    }
+    for id in a.order { a.nodes[id].x += shift[id] }
+    for r in mut a.ropes { r.still = false }
+    a.tables = move tables
+    a.wood_old = true
+    a.base_old = true
+    a.touched = true
+}
+
+/// Brings the tables in the order in which they stand, from left to right. The chosen one stays chosen.
+priv fn App.sort_tables(mut a: App) {
+    let from: Vec<u64> = []
+    for i in 0..a.tables.len() { from.push(i) }
+    from.sort_by { i, k => (a.tables[i].x * 2 + a.tables[i].size().x).cmp(a.tables[k].x * 2 + a.tables[k].size().x) }
+    let tables: Vec<Table> = []
+    let chosen = a.chosen
+    for i in 0..from.len() {
+        tables.push(a.tables[from[i]])
+        if from[i] == a.chosen { chosen = i }
+    }
+    a.chosen = chosen
+    a.set_tables(tables, from)
+}
+
+/// What a button of the prepare screen does.
+pub fn App.chore(mut a: App, chore: Chore) {
+    a.notice = ""
+    a.touched = true
+    let i = a.chosen
+    let t = a.tables[i]
+    match chore {
+        .Go => a.go()
+        .AddShort | .AddLong => {
+            if a.tables.len() == TABLES {
+                a.notice = "FOUR TABLES ARE ENOUGH FOR ONE PAIR OF HANDS"
+                return
+            }
+            let count = a.tables.len()
+            let new = Table { wide: if chore == .AddShort { SHORT } else { LONG }, look: BARE, x: t.x + t.size().x + 8, y: t.y, turn: 0, marks: (t.marks + count) % 100 }
+            if free_place(a.tables, count, new) is .Some(here) {
+                a.tables.push(here)
+                a.chosen = count
+                a.sort_tables()
+            } else { a.notice = "THERE IS NO ROOM FOR IT: MOVE THE OTHER TABLES FIRST" }
+        }
+        .Turn => {
+            let s = t.size()
+            let turned = Table { turn: (t.turn + 1) % 4, x: (t.x + (s.x - s.y) / 2) / 4 * 4, y: (t.y + (s.y - s.x) / 2) / 4 * 4, ..t }
+            if free_place(a.tables, i, turned) is .Some(here) {
+                a.tables[i] = here
+                a.sort_tables()
+            } else { a.notice = "THERE IS NO ROOM TO TURN IT" }
+        }
+        .Cover => {
+            a.tables[i].look = (t.look + 1) % LOOKS
+            a.wood_old = true
+            a.base_old = true
+        }
+        .Scribble => {
+            a.tables[i].marks = (t.marks + 5) % 100
+            a.wood_old = true
+            a.base_old = true
+        }
+        .Remove => {
+            if a.tables.len() == 1 {
+                a.notice = "YOU NEED AT LEAST ONE TABLE"
+                return
+            }
+            for id in a.order {
+                let host = a.under(id)
+                if table_of(a.tables, a.nodes[host].x + a.nodes[host].w / 2) == i {
+                    a.notice = "SOMETHING IS STILL ON IT: MOVE IT TO ANOTHER TABLE IN PLAY MODE FIRST"
+                    return
+                }
+            }
+            let tables: Vec<Table> = []
+            let from: Vec<u64> = []
+            for k in 0..a.tables.len() {
+                if k == i { continue }
+                tables.push(a.tables[k])
+                from.push(k)
+            }
+            a.chosen = 0
+            a.set_tables(tables, from)
+        }
+    }
+}
+
+/// The mouse on the prepare screen: 0 pressed, 1 moved and 2 let go.
+priv fn App.stage_mouse(mut a: App, what: u64) {
+    a.touched = true
+    let x = a.x.to_i64() - a.centre().x
+    let y = a.y.to_i64() - a.centre().y
+    if what == 1 {
+        if a.held_at is .Some(from) {
+            let t = a.tables[a.chosen]
+            let s = t.size()
+            a.tables[a.chosen].x = std.num.clamp(x - from.x, 0, FLOOR_W - s.x) / 4 * 4
+            a.tables[a.chosen].y = std.num.clamp(y - from.y, 0, FLOOR_H - s.y) / 4 * 4
+        } else { a.stage_hover = stage_at(a.tables, x, y) }
+        return
+    }
+    if what == 2 {
+        if a.held_at is .None { return }
+        a.held_at = .None
+        // It can't stand on another one.
+        if free_place(a.tables, a.chosen, a.tables[a.chosen]) is .Some(here) { a.tables[a.chosen] = here }
+        a.sort_tables()
+        return
+    }
+    a.stage_hover = stage_at(a.tables, x, y)
+    match a.stage_hover {
+        .Table(i) => {
+            a.notice = ""
+            a.chosen = i
+            a.held_at = .Some(Spot { x: x - a.tables[i].x, y: y - a.tables[i].y })
+        }
+        .Do(chore) => a.chore(chore)
+        .Nothing => {}
+    }
+}
+
+priv fn App.stage_hint(a: App) -> str {
+    if !a.notice.is_empty() { return a.notice.clone() }
+    match a.stage_hover {
+        .Table(i) => "TABLE ${i + 1}  DRAG IT ANYWHERE ON THE FLOOR. THE SHOES SHOW WHERE YOU STAND"
+        .Do(chore) => match chore {
+            .AddShort | .AddLong => "UP TO FOUR TABLES. IN PLAY MODE THEY STAND IN A ROW, FROM LEFT TO RIGHT"
+            .Turn => "TURN IT BY A QUARTER, FOR AN L OR A U"
+            .Cover => "SCHOOL WOOD, BLACK CLOTH, FLIGHT CASE OR CLEAN WOOD"
+            .Scribble => "ANOTHER PIECE, WITH OTHER SCRATCHES"
+            .Remove => "ONLY AN EMPTY TABLE CAN GO"
+            .Go => "TO YOUR INSTRUMENTS. SPACE DOES THE SAME"
+        }
+        .Nothing => "DRAG THE TABLES TO WHERE THEY STAND AT YOUR GIG.  SPACE: PLAY.  ESC: BACK"
+    }
+}
+
+/// Where the small view is, or an empty place if it is off.
+priv fn App.map_size(a: App) -> Spot { if a.map == 0 || a.screen.w < 320 { Spot { x: 0, y: 0 } } else if a.map == 1 { Spot { x: 100, y: 70 } } else { Spot { x: 330, y: 220 } } }
 
 /// Leaves the first screen. The first time, both tapes record a slow phrase, so that there's something to hear.
 pub fn App.start(mut a: App) {
@@ -234,6 +576,7 @@ pub fn App.leave(mut a: App) {
     a.stop_recording()
     a.send_amps(false)
     a.started = false
+    a.preparing = false
     a.sheet = .None
     a.close_cutter()
     a.writing = .None
@@ -295,6 +638,20 @@ priv fn App.let_go(mut a: App, id: u64, note: i64) {
         a.send("$name-time", fade_time(a.nodes[id].knobs[1].value) * 1000.0)
         a.send("$name-gate", 0.0)
     }
+}
+
+/// Plucks a tine. Near its free end it sounds louder than near the bridge.
+priv fn App.pluck(mut a: App, id: u64, which: u64, v: i64) {
+    let force = std.f64.clamp((v - 20).to_f64() / (tine_end(which) - 26).to_f64(), 0.25, 1.0)
+    a.nodes[id].dots[which] = force
+    a.send("n${a.nodes[id].serial}-t$which", force)
+}
+
+/// The tine at a place in a kalimba.
+priv fn tine_at(u: i64, v: i64) -> Option<u64> {
+    if u < TINE_X || v < TINE_Y || u >= TINE_X + TINES.to_i64() * TINE_W { return .None }
+    let which = ((u - TINE_X) / TINE_W).to_u64()
+    if v > tine_end(which) { .None } else { .Some(which) }
 }
 
 /// Lets go of every note, for when the window loses the keyboard.
@@ -618,6 +975,7 @@ pub fn App.step(mut a: App, now: f64) {
     for id in a.order.clone() {
         if a.nodes[id].kind == AMP { a.nodes[id].needle += (a.nodes[id].level - a.nodes[id].needle) * std.f64.min(1.0, dt * 14.0) }
         if a.nodes[id].kind == NEO { a.light_up(id, dt) }
+        if a.nodes[id].kind == KALIMBA { for i in 0..TINES { a.nodes[id].dots[i] *= std.f64.exp(0.0 - dt * 1.4 / ring_time(a.nodes[id].knobs[1].value)) } }
         if !(a.nodes[id].model is .Walkman) { continue }
         // The motor needs a moment to follow, as it does in the sound.
         let n = a.nodes[id].knobs[0].value
@@ -672,7 +1030,7 @@ priv fn App.open_cassette(mut a: App, id: u64) {
 
 /// The tape that a file dropped here is for: the one at this place, or else the first on the desk. Answers whether there is one.
 pub fn App.drop_file(mut a: App, x: f64, y: f64) -> bool {
-    if !a.started { return false }
+    if !a.started || a.preparing { return false }
     let o = a.offset()
     let px = x.to_i64() - o.x
     let py = y.to_i64() - o.y
@@ -800,10 +1158,10 @@ priv fn App.swing(mut a: App, times: i64) {
 priv fn App.offset(a: App) -> Spot { Spot { x: a.centre().x - a.pan, y: a.centre().y } }
 
 /// The same without the desk's own movement, for what covers the desk.
-priv fn App.centre(a: App) -> Spot { Spot { x: std.num.max(0, (a.screen.w - DESK_W) / 2), y: std.num.max(0, (a.screen.h - DESK_H) / 2) } }
+pub fn App.centre(a: App) -> Spot { Spot { x: std.num.max(0, (a.screen.w - DESK_W) / 2), y: std.num.max(0, (a.screen.h - DESK_H) / 2) } }
 
 /// How far the desk can move to the left.
-priv fn App.hidden(a: App) -> i64 { std.num.max(0, a.centre().x + WORLD - a.screen.w) }
+priv fn App.hidden(a: App) -> i64 { std.num.max(0, a.centre().x + tables_width(a.tables) - a.screen.w) }
 
 /// Moves the desk at once.
 priv fn App.move_desk(mut a: App, to: i64) {
@@ -816,7 +1174,7 @@ priv fn App.move_desk(mut a: App, to: i64) {
 
 /// Moves the desk by so many pixels, as two fingers on a trackpad do.
 pub fn App.scroll(mut a: App, by: f64) {
-    if !a.started || a.cutting || a.sheet is .Some(_) { return }
+    if !a.started || a.cutting || a.preparing || a.sheet is .Some(_) { return }
     if a.hover is .Tool(_) | .Tray | .Shelf(_) {
         a.roll_shelf(by / SLOT_W.to_f64())
         return
@@ -842,7 +1200,7 @@ priv fn App.roll_shelf(mut a: App, turns: f64) {
 
 /// The desk follows a box or a plug that is held at the edge, and glides to where a click sent it.
 priv fn App.glide_desk(mut a: App) {
-    if a.cutting || a.sheet is .Some(_) || !a.started { return }
+    if a.cutting || a.preparing || a.sheet is .Some(_) || !a.started { return }
     if a.drag is .Body { .. } | .Wire { .. } {
         let edge: f64 = 14.0
         let by: i64 = if a.y.to_i64() - a.offset().y >= a.tray_top() { 0 } else if a.x < edge { -6 } else if a.x >= a.screen.w.to_f64() - edge { 6 } else { 0 }
@@ -898,6 +1256,11 @@ priv fn close(x: i64, y: i64, to_x: i64, to_y: i64, r: i64) -> bool { (x - to_x)
 
 priv fn App.find(a: App, x: i64, y: i64) -> Hit {
     let edge = x + a.offset().x
+    if y + a.offset().y >= a.screen.h - BAR {
+        if errand_at(a.screen.w, edge) is .Some(d) { return .Errand(d) }
+    }
+    let m = a.map_size()
+    if edge >= VIEW_X && y + a.offset().y >= VIEW_Y && edge < VIEW_X + m.x && y + a.offset().y < VIEW_Y + m.y { return .Map(a.iso_at(a.map_view, edge - VIEW_X, y + a.offset().y - VIEW_Y)) }
     if y + a.offset().y >= MORE_Y && y + a.offset().y < MORE_Y + 40 {
         if edge < MORE && a.pan > 0 { return .More(false) }
         if edge >= a.screen.w - MORE && a.pan < a.hidden() { return .More(true) }
@@ -927,6 +1290,7 @@ priv fn App.find(a: App, x: i64, y: i64) -> Hit {
                 if u >= q.x && u < q.x + q.w && v >= 35 && v < 35 + q.h { return .Piano { node: id, note: q.note } }
             }
         }
+        if n.kind == KALIMBA { if tine_at(u, v) is .Some(i) { return .Tine { node: id, which: i } } }
         // Between the parts of a box that isn't a plain rectangle, the desk shows.
         if a.stills[n.kind].picture.px[(v * n.w + u).to_u64()] == 0 { continue }
         return .Body(id)
@@ -1004,7 +1368,7 @@ priv fn App.place_freely(mut a: App, id: u64) {
         while y + h < a.tray_top() - 4 {
             let x = left + 10
             while x + w < right - 8 {
-                let free = true
+                let free = table_fit(a.tables, x, w) == x
                 for k in a.order {
                     let m: view Node = a.nodes[k]
                     if k != id && x < m.x + m.w + 10 && m.x < x + w + 10 && y < m.y + m.h + 8 && m.y < y + h + 8 { free = false }
@@ -1021,7 +1385,7 @@ priv fn App.place_freely(mut a: App, id: u64) {
         }
     }
     // The desk is full, so it goes on top.
-    a.nodes[id].x = 200 + a.pan + (a.nodes[id].serial % 7).to_i64() * 16
+    a.nodes[id].x = table_fit(a.tables, 200 + a.pan + (a.nodes[id].serial % 7).to_i64() * 16, w)
     a.nodes[id].y = 40 + (a.nodes[id].serial % 7).to_i64() * 12
 }
 
@@ -1036,7 +1400,7 @@ priv fn App.set_knob(mut a: App, id: u64, which: u64, value: f64) {
 /// Opens the schematic of the box or tool under the mouse, or closes it.
 pub fn App.toggle_sheet(mut a: App) {
     a.touched = true
-    if a.cutting { return }
+    if a.cutting || a.preparing { return }
     if a.sheet is .Some(_) {
         a.sheet = .None
         return
@@ -1044,9 +1408,18 @@ pub fn App.toggle_sheet(mut a: App) {
     if !a.started || !(a.drag is .Nothing) { return }
     let o = a.offset()
     let at = a.find(a.x.to_i64() - o.x, a.y.to_i64() - o.y)
+    let silent = match at {
+        .Tool(kind) => is_sticker(kind)
+        .Body(id) => is_sticker(a.nodes[id].kind)
+        _ => false
+    }
+    if silent {
+        a.notice = "A STICKER MAKES NO SOUND, SO THERE IS NOTHING TO EXPLAIN"
+        return
+    }
     let sheet: Option<Sheet> = match at {
         .Tool(kind) => .Some(Sheet.new(kind, .None))
-        .Knob { node, .. } | .Button { node, .. } | .Input { node, .. } | .Piano { node, .. } => .Some(Sheet.new(a.nodes[node].kind, .Some(node), a.nodes[node].serial, a.nodes[node].frames))
+        .Knob { node, .. } | .Button { node, .. } | .Input { node, .. } | .Piano { node, .. } | .Tine { node, .. } => .Some(Sheet.new(a.nodes[node].kind, .Some(node), a.nodes[node].serial, a.nodes[node].frames))
         .Output(id) | .Body(id) | .Display(id) | .Cassette(id) => .Some(Sheet.new(a.nodes[id].kind, .Some(id), a.nodes[id].serial, a.nodes[id].frames))
         _ => .None
     }
@@ -1067,11 +1440,18 @@ priv fn App.click_sheet(mut a: App) {
     a.sheet = .Some(sheet)
 }
 
+/// From the first screen: to the tables the first time, and later back to the desk.
+priv fn App.enter(mut a: App) { if a.played { a.start() } else { a.prepare() } }
+
 /// The mouse button went down at a pixel of the picture.
 pub fn App.mouse_down(mut a: App, x: f64, y: f64, twice: bool) {
     a.mouse_move(x, y, false)
+    if a.preparing {
+        a.stage_mouse(0)
+        return
+    }
     if !a.started {
-        a.start()
+        a.enter()
         return
     }
     if a.cutting {
@@ -1087,6 +1467,7 @@ pub fn App.mouse_down(mut a: App, x: f64, y: f64, twice: bool) {
     let py = y.to_i64() - o.y
     a.notice = ""
     let at = a.find(px, py)
+    if !(at is .Errand(_)) { a.armed = .None }
     // The knobs and buttons of the same box don't end the writing.
     if a.writing is .Some(id) {
         let stays = match at {
@@ -1098,6 +1479,8 @@ pub fn App.mouse_down(mut a: App, x: f64, y: f64, twice: bool) {
     match at {
         .Nothing => { a.drag = .Desk { x, pan: a.pan } }
         .More(right) => { a.pan_want = if right { a.hidden() } else { 0 } }
+        .Errand(d) => a.act(d)
+        .Map(there) => { if there is .Some(i) { a.pan_want = std.num.clamp(table_start(a.tables, i) + a.tables[i].wide / 2 + a.centre().x - a.screen.w / 2, 0, a.hidden()) } }
         .Shelf(right) => a.move_shelf(if right { 4 } else { -4 })
         .Cassette(id) => { a.drag = .Cassette { node: id, x: px, y: py } }
         .Display(id) => {
@@ -1140,9 +1523,16 @@ pub fn App.mouse_down(mut a: App, x: f64, y: f64, twice: bool) {
             a.note_on(note)
             a.drag = .Piano(note)
         }
+        .Tine { node, which } => {
+            a.pluck(node, which, py - a.nodes[node].y)
+            a.drag = .Tine { node, last: which }
+        }
         .Tool(kind) => {
-            if a.order.len() >= MOST {
-                a.notice = "THE DESK IS FULL: PUT A BOX AWAY FIRST"
+            // Stickers cost no sound, so they are counted apart.
+            let count: u64 = 0
+            for id in a.order { if is_sticker(a.nodes[id].kind) == is_sticker(kind) { count += 1 } }
+            if count >= MOST {
+                a.notice = if is_sticker(kind) { "ENOUGH STICKERS: TAKE ONE OFF FIRST" } else { "THE DESK IS FULL: PUT A BOX AWAY FIRST" }
                 return
             }
             let size = make_node(kind)
@@ -1152,17 +1542,20 @@ pub fn App.mouse_down(mut a: App, x: f64, y: f64, twice: bool) {
         .Tray => {}
         .Body(id) => {
             a.drag = .Body { node: id, dx: px - a.nodes[id].x, dy: py - a.nodes[id].y, fresh: false }
+            a.nodes[id].stuck = .None
             a.raise(id)
         }
         .Cable(i) => { let _ = a.unplug(i) }
     }
 }
 
-/// Puts a box on top of the others.
+/// Puts a box on top of the others, and its stickers on top of it.
 priv fn App.raise(mut a: App, id: u64) {
+    let on = a.stickers(id)
     let kept: Vec<u64> = []
-    for k in a.order { if k != id { kept.push(k) } }
+    for k in a.order { if k != id && !on.contains(k) { kept.push(k) } }
     kept.push(id)
+    for k in on { kept.push(k) }
     a.order = move kept
     a.base_old = true
 }
@@ -1172,6 +1565,10 @@ pub fn App.mouse_move(mut a: App, x: f64, y: f64, fine: bool) {
     a.x = x
     a.y = y
     a.touched = true
+    if a.preparing {
+        a.stage_mouse(1)
+        return
+    }
     if a.cutting {
         a.cutter_mouse(1)
         return
@@ -1198,10 +1595,22 @@ pub fn App.mouse_move(mut a: App, x: f64, y: f64, fine: bool) {
             a.set_knob(node, which, value + (start - y) / reach * span)
         }
         .Body { node, dx, dy, fresh } => {
-            a.nodes[node].x = std.num.max(0 - o.x, std.num.min(a.screen.w - o.x - a.nodes[node].w, px - dx))
-            a.nodes[node].y = std.num.max(0 - o.y, std.num.min(a.screen.h - o.y - BAR - 20, py - dy))
+            let to_x = std.num.max(0 - o.x, std.num.min(a.screen.w - o.x - a.nodes[node].w, px - dx))
+            let to_y = std.num.max(0 - o.y, std.num.min(a.screen.h - o.y - BAR - 20, py - dy))
+            a.move_box(node, to_x, to_y)
             if fresh && py < a.tray_top() { a.drag = .Body { node, dx, dy, fresh: false } }
-            a.base_old = true
+        }
+        .Tine { node, last } => {
+            let v = py - a.nodes[node].y
+            if tine_at(px - a.nodes[node].x, v) is .Some(which) {
+                // A quick hand passes several tines between two places of the mouse.
+                let at = last
+                while at != which {
+                    at = if at < which { at + 1 } else { at - 1 }
+                    a.pluck(node, at, v)
+                }
+                a.drag = .Tine { node, last: which }
+            }
         }
         .Piano(old) => {
             if a.find(px, py) is .Piano { note, .. } {
@@ -1218,6 +1627,10 @@ pub fn App.mouse_move(mut a: App, x: f64, y: f64, fine: bool) {
 
 pub fn App.mouse_up(mut a: App) {
     a.touched = true
+    if a.preparing {
+        a.stage_mouse(2)
+        return
+    }
     if a.cutting {
         a.cutter_mouse(2)
         return
@@ -1233,7 +1646,18 @@ pub fn App.mouse_up(mut a: App) {
         .Body { node, fresh, .. } => {
             let over = a.y.to_i64() - a.offset().y >= a.tray_top()
             if over && fresh { a.place_freely(node) } else if over { a.remove_box(node) }
-            if !over { a.nodes[node].y = std.num.min(a.nodes[node].y, a.tray_top() - a.nodes[node].h - 2) }
+            if !over {
+                let x = a.nodes[node].x
+                let y = std.num.min(a.nodes[node].y, a.tray_top() - a.nodes[node].h - 2)
+                a.move_box(node, x, y)
+            }
+            if is_sticker(a.nodes[node].kind) { a.stick(node) }
+            if !over && a.nodes[node].stuck is .None {
+                // Nothing can stand on two tables.
+                let x = table_fit(a.tables, a.nodes[node].x, a.nodes[node].w)
+                let y = a.nodes[node].y
+                a.move_box(node, x, y)
+            }
             a.base_old = true
         }
         .Button(id) => a.lift(id)
@@ -1258,7 +1682,7 @@ pub fn App.wheel(mut a: App, x: f64, y: f64, turns: f64) {
         }
         return
     }
-    if a.sheet is .Some(_) { return }
+    if a.sheet is .Some(_) || a.preparing { return }
     let o = a.offset()
     let at = a.find(x.to_i64() - o.x, y.to_i64() - o.y)
     if at is .Tool(_) | .Tray | .Shelf(_) {
@@ -1275,9 +1699,19 @@ pub fn App.wheel(mut a: App, x: f64, y: f64, turns: f64) {
 /// `letter` is the key's capital letter. Answers whether the key means anything.
 pub fn App.key(mut a: App, letter: u8, down: bool) -> bool {
     a.touched = true
+    if a.preparing {
+        if down && (letter == ' ' || letter == 13) { a.go() }
+        if down && letter == ESCAPE {
+            a.held_at = .None
+            a.preparing = false
+            a.base_old = true
+            a.drawn = -1
+        }
+        return true
+    }
     if !a.started {
         let go = letter == ' ' || letter == 13
-        if go && down { a.start() }
+        if go && down { a.enter() }
         return go || letter == ESCAPE
     }
     if a.cutting {
@@ -1293,6 +1727,13 @@ pub fn App.key(mut a: App, letter: u8, down: bool) -> bool {
     }
     if letter == 'I' {
         if down { a.toggle_sheet() }
+        return true
+    }
+    if letter == 'M' {
+        if down {
+            a.map = (a.map + 1) % 3
+            a.base_old = true
+        }
         return true
     }
     if letter == ESCAPE {
@@ -1331,6 +1772,7 @@ pub fn App.key(mut a: App, letter: u8, down: bool) -> bool {
 
 /// 0 is an arrow, 1 an open hand, 2 a closed hand, 3 a pointing finger and 4 is for text.
 pub fn App.cursor(a: App) -> u32 {
+    if a.preparing { return if a.held_at is .Some(_) { 2 } else if a.stage_hover is .Table(_) { 1 } else if a.stage_hover is .Do(_) { 3 } else { 0 } }
     if !a.started { return 3 }
     if a.cutting { return if tool_at(a.x.to_i64() - a.centre().x, a.y.to_i64() - a.centre().y) is .Some(_) { 3 } else { 0 } }
     if a.sheet is .Some(s) {
@@ -1340,10 +1782,13 @@ pub fn App.cursor(a: App) -> u32 {
     }
     if a.drag is .Nothing && a.hover is .Display(_) { return 4 }
     if a.drag is .Nothing { return if a.hover is .Nothing | .Tray { 0 } else if a.hover is .Body(_) | .Tool(_) { 1 } else { 3 } }
-    if a.drag is .Piano(_) | .Button(_) | .Cassette { .. } { 3 } else { 2 }
+    if a.drag is .Piano(_) | .Tine { .. } | .Button(_) | .Cassette { .. } { 3 } else { 2 }
 }
 
 // ---- pictures ----
+
+/// What the bar says.
+pub fn App.hint_text(a: App) -> str { if a.preparing { a.stage_hint() } else { a.hint() } }
 
 priv fn App.hint(a: App) -> str {
     if a.file_for is .Some(_) { return "READING THE FILE, AND MAKING A WAV OF IT" }
@@ -1400,9 +1845,18 @@ priv fn App.hint(a: App) -> str {
         }
         .Input { node, port } => "${a.nodes[node].title}  IN ${port + 1}: ${if a.plugged(node, port) is .Some(_) { "PULL THE PLUG OUT" } else { "ROOM FOR ONE CABLE" }}"
         .Output(id) => "${a.nodes[id].title}  OUT: DRAG A NEW CABLE"
+        .Tine { node, which } => "${a.nodes[node].title}  ${tine_name(which)}: PLUCK IT, OR DRAG ACROSS THE TINES. LOUDER NEAR THE TIPS"
         .Piano { .. } => "PLAY WITH A S D F, OR THE MOUSE"
-        .Body(id) => "${a.nodes[id].title}  DRAG TO MOVE, OR BACK TO THE TOOLS.  I: HOW IT WORKS"
-        .Tool(kind) => "${make_node(kind).title}  CLICK, OR DRAG IT TO THE DESK.  I: HOW IT WORKS"
+        .Body(id) => if is_sticker(a.nodes[id].kind) { "${a.nodes[id].title}  DRAG IT ONTO A BOX OR THE DESK.  DELETE: TAKE IT OFF" } else { "${a.nodes[id].title}  DRAG TO MOVE, OR BACK TO THE TOOLS.  I: HOW IT WORKS" }
+        .Tool(kind) => if is_sticker(kind) { "STICKER: ${make_node(kind).title}  DROP IT ON A BOX OR THE DESK" } else { "${make_node(kind).title}  CLICK, OR DRAG IT TO THE DESK.  I: HOW IT WORKS" }
+        .Errand(d) => match d {
+            .Save => "SAVE THE DESK: BOXES, KNOBS AND CABLES. SOUNDS ON TAPES AND IN LOOPERS ARE NOT SAVED"
+            .SaveAs => "SAVE THE DESK IN A NEW FILE. SOUNDS ON TAPES AND IN LOOPERS ARE NOT SAVED"
+            .Load => "LOAD A DESK FROM A FILE, IN THE PLACE OF THIS ONE"
+            .Clear => "CLEAR: TAKE EVERYTHING OFF THE TABLES"
+            .Tables => "TABLES: ADD, MOVE, TURN AND COVER THEM. THE SOUND GOES ON"
+        }
+        .Map(there) => if there is .Some(i) { "TABLE ${i + 1}: CLICK TO GO THERE.  M: LARGE, OFF, SMALL" } else { "YOUR SETUP FROM THE SIDE. THE YELLOW LINE IS WHAT YOU SEE.  M: LARGE, OFF, SMALL" }
         .Shelf(_) => "MORE TOOLS: CLICK, OR TURN THE WHEEL"
         .Tray => "TOOLS: DROP A BOX HERE TO PUT IT AWAY"
         .Cable(_) => "CLICK TO UNPLUG"
@@ -1426,20 +1880,33 @@ priv fn App.draw_base(mut a: App) {
     p.copy_all(a.desk)
     p.move_to(o.x, o.y)
     for id in a.order { draw_shadow(mut p, a.nodes[id]) }
+    let t = Picture.new(p.w, p.h)
+    t.move_to(o.x, o.y)
     a.paths.clear()
     for i in 0..a.cables.len() {
         let c = a.cables[i]
         let points = a.ropes[i].points()
-        draw_cable(mut p, points, c.color)
+        draw_cable(mut t, points, c.color)
         a.paths.push(move points)
     }
     for id in a.order {
         p.stamp(a.stills[a.nodes[id].kind], a.nodes[id].x, a.nodes[id].y)
-        App.draw_plugs(mut p, a, id)
+        App.draw_plugs(mut t, a, id)
     }
+    a.tangled.clear()
+    for i in 0..t.px.len() { if t.px[i] != 0 { a.tangled.push(i) } }
+    a.tangle = move t
     p.move_to(0, 0)
     a.base = move p
     a.base_old = false
+    let m = a.map_size()
+    if m.x == 0 { return }
+    let small = Picture.new(m.x, m.y)
+    draw_photo(mut small, 0, 0, m.x, m.y)
+    small.clip(3, 3, m.x - 6, m.y - 12)
+    a.map_view = a.draw_iso(mut small, 3, 3, m.x - 6, m.y - 12, true)
+    small.unclip()
+    a.map_picture = move small
 }
 
 /// Whether a box lies on one that comes before it.
@@ -1457,6 +1924,7 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
     let step = ((a.now - a.began) * 30.0).to_i64()
     if step == a.drawn && !a.touched && a.shown.w == w && a.shown.h == h { return false }
     a.drawn = step
+    let fresh = a.touched
     a.touched = false
     if a.screen.w != w || a.screen.h != h {
         a.screen = Picture.new(w, h)
@@ -1465,7 +1933,27 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
         a.base_old = true
     }
     let p = std.mem.replace(mut a.screen, Picture.new(0, 0))
-    if !a.started {
+    if a.preparing {
+        a.screen.w = w
+        a.screen.h = h
+        let wide = w + a.hidden()
+        if a.wood_old || a.wood.w != wide || a.wood.h != h {
+            a.wood = draw_room(a.tables, a.centre().x, wide, h)
+            a.small_wood = shrink(a.wood)
+            a.wood_old = false
+            // The play mode has to look at it again too.
+            a.desk_pan = -1
+        }
+        if fresh || a.stage.w != w || a.stage.h != h {
+            let s = Picture.new(w, h)
+            a.draw_stage(mut s)
+            s.box(0, h - BAR, w, 1, WOOD3)
+            s.box(0, h - BAR + 1, w, BAR - 1, INK)
+            draw_bar(mut s, a.stage_hint())
+            a.stage = move s
+        }
+        p.copy_all(a.stage)
+    } else if !a.started {
         if a.splash.still.w != w || a.splash.still.h != h { a.splash = Splash.new(w, h) }
         a.splash.draw(mut p, step)
         if step > GROWN { draw_start(mut p, step) }
@@ -1499,7 +1987,12 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
         a.pan = std.num.min(a.pan, a.hidden())
         a.pan_want = std.num.min(a.pan_want, a.hidden())
         let wide = w + a.hidden()
-        if a.wood.w != wide || a.wood.h != h { a.wood = draw_desk(wide, h) }
+        if a.wood_old || a.wood.w != wide || a.wood.h != h {
+            a.wood = draw_room(a.tables, a.centre().x, wide, h)
+            a.small_wood = shrink(a.wood)
+            a.wood_old = false
+            a.desk_pan = -1
+        }
         if a.desk.w != w || a.desk.h != h || a.desk_pan != a.pan {
             a.shelf = std.num.min(a.shelf, KINDS - slots(w))
             a.desk = draw_view(a.wood, w, a.pan, a.shelf)
@@ -1518,10 +2011,7 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
             let id = a.order[place]
             let lit = spark_force(a.nodes[id]) > 0.03
             if lit { draw_light(mut p, a.nodes[id]) }
-            if lit || a.covers(place) {
-                p.stamp(a.stills[a.nodes[id].kind], a.nodes[id].x, a.nodes[id].y)
-                App.draw_plugs(mut p, a, id)
-            }
+            if lit || a.covers(place) { p.stamp(a.stills[a.nodes[id].kind], a.nodes[id].x, a.nodes[id].y) }
             draw_moving(mut p, a.nodes[id], step)
             if a.nodes[id].kind == KEYS { draw_piano(mut p, a.nodes[id], a.piano) }
             if a.nodes[id].kind == NEO {
@@ -1529,6 +2019,10 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
                 if a.nodes[id].on { for i in 0..60 { wave[i] = voltage(a.nodes[id], i * 4) } }
                 draw_display(mut p, a.nodes[id], if a.writing == .Some(id) { .Some(a.caret) } else { .None }, wave, step)
             }
+        }
+        // No cable lies under a box.
+        for i in a.tangled { p.px[i] = a.tangle.px[i] }
+        for id in a.order {
             for c in a.cables {
                 if c.from != id { continue }
                 draw_glow(mut p, a.output_at(id, 0), a.nodes[id].level)
@@ -1552,9 +2046,19 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
             draw_tip(mut p, end)
         }
         p.move_to(0, 0)
+        let m = a.map_size()
+        if m.x > 0 {
+            for y in 0..m.y { for x in 0..m.x { p.dot(VIEW_X + x, VIEW_Y + y, a.map_picture.px[(y * m.x + x).to_u64()]) } }
+            p.box(VIEW_X - 1, VIEW_Y - 1, m.x + 2, 1, INK)
+            p.box(VIEW_X - 1, VIEW_Y, 1, m.y, INK)
+            p.box(VIEW_X + m.x, VIEW_Y, 1, m.y, INK)
+            p.box(VIEW_X - 1, VIEW_Y + m.y, m.x + 2, 2, INK)
+            draw_tape(mut p, VIEW_X + m.x / 2 - 13, VIEW_Y - 1)
+        }
         if a.pan > 0 { draw_more(mut p, 0, MORE_Y, a.hover == .More(false)) }
         if a.pan < a.hidden() { draw_more(mut p, p.w - MORE, MORE_Y, a.hover == .More(true)) }
-        draw_bar(mut p, a.hint())
+        draw_bar(mut p, a.hint(), false)
+        draw_errands(mut p, if a.hover is .Errand(d) { .Some(d) } else { .None }, a.armed)
     }
     let same = p.px.view_of() == a.shown.px.view_of()
     a.screen = std.mem.replace(mut a.shown, move p)

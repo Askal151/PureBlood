@@ -264,7 +264,12 @@ static NSString *read_file(NSURL *url, bool keep, Clip **result, NSString **path
 }
 
 // Plain letters only, because the small font has no others.
-static NSData *plain(NSString *text) { return [text dataUsingEncoding:NSASCIIStringEncoding allowLossyConversion:YES] ?: [NSData data]; }
+static NSData *plain(NSString *text) {
+    // The curly quotation marks in messages from macOS.
+    for (NSString *mark in @[@"\u2018", @"\u2019"]) text = [text stringByReplacingOccurrencesOfString:mark withString:@"'"];
+    for (NSString *mark in @[@"\u201c", @"\u201d"]) text = [text stringByReplacingOccurrencesOfString:mark withString:@"\""];
+    return [text dataUsingEncoding:NSASCIIStringEncoding allowLossyConversion:YES] ?: [NSData data];
+}
 
 // Hands a file that was read to the program, on the main thread.
 static bool take_clip(NSURL *url, NSString *why, Clip *c, NSString *path) {
@@ -291,6 +296,8 @@ static bool take_clip(NSURL *url, NSString *why, Clip *c, NSString *path) {
     double stepped;
     int next, scale;
     bool reading;
+    // The patch file that SAVE writes to, if there is one.
+    NSURL *file;
     long drawn, skipped;
     double draw_ms, worst_ms;
 }
@@ -398,7 +405,67 @@ static bool take_clip(NSURL *url, NSString *why, Clip *c, NSString *path) {
     });
 }
 
+// ---- patch files ----
+
+enum { LARGEST_PATCH = 1 << 20 };
+
+- (void)useFile:(NSURL *)url {
+    file = url;
+    self.window.title = url ? [url.lastPathComponent.stringByDeletingPathExtension stringByAppendingString:@" - Manticore"] : @"Manticore";
+}
+
+- (void)saveTo:(NSURL *)url {
+    NSMutableData *text = [NSMutableData dataWithLength:LARGEST_PATCH];
+    size_t size = mtc_patch(app, text.mutableBytes, text.length);
+    NSError *error = nil;
+    NSString *why = @"";
+    if (!size || size > text.length) why = @"THE PATCH IS TOO LARGE";
+    else {
+        text.length = size;
+        if (![text writeToURL:url options:NSDataWritingAtomic error:&error]) why = error.localizedDescription ?: @"THE FILE CAN'T BE WRITTEN";
+        else [self useFile:url];
+    }
+    NSData *name = plain(url.lastPathComponent.stringByDeletingPathExtension), *reason = plain(why);
+    mtc_saved(app, (uint8_t *)name.bytes, name.length, (uint8_t *)reason.bytes, reason.length);
+}
+
+- (void)openFrom:(NSURL *)url {
+    NSFileHandle *from = [NSFileHandle fileHandleForReadingFromURL:url error:nil];
+    // One byte more than allowed, to notice a file that is too large.
+    NSData *text = [from readDataUpToLength:LARGEST_PATCH + 1 error:nil];
+    if (text.length > LARGEST_PATCH) text = nil;
+    NSData *name = plain(url.lastPathComponent.stringByDeletingPathExtension);
+    if (mtc_load_patch(app, (uint8_t *)name.bytes, name.length, (uint8_t *)(text.bytes ?: ""), text.length)) [self useFile:url];
+    pump();
+}
+
+- (void)askPatch {
+    uint32_t errand = mtc_wants_errand(app);
+    if (!errand) return;
+    UTType *type = [UTType typeWithFilenameExtension:@"manticore"];
+    if (errand == 4) [self useFile:nil];
+    else if (errand == 1 && file) [self saveTo:file];
+    else if (errand == 3) {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.allowedContentTypes = @[type];
+        [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse answer) { if (answer == NSModalResponseOK && panel.URL) [self openFrom:panel.URL]; }];
+    } else {
+        NSSavePanel *panel = [NSSavePanel savePanel];
+        panel.allowedContentTypes = @[type];
+        panel.nameFieldStringValue = file ? file.lastPathComponent : @"My desk.manticore";
+        [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse answer) { if (answer == NSModalResponseOK && panel.URL) [self saveTo:panel.URL]; }];
+    }
+}
+
+- (void)act:(NSMenuItem *)item {
+    if (self.window.attachedSheet) return;
+    mtc_act(app, (uint32_t)item.tag);
+    pump();
+    [self askPatch];
+}
+
 - (void)ask {
+    [self askPatch];
     if (!mtc_wants_file(app)) return;
     if (reading) return;
     NSOpenPanel *panel = [NSOpenPanel openPanel];
@@ -510,6 +577,9 @@ static bool take_clip(NSURL *url, NSString *why, Clip *c, NSString *path) {
 
 // ---- without a window ----
 
+// From the first screen past the tables to the desk.
+static void begin(void) { mtc_key(app, ' ', true); mtc_key(app, ' ', true); }
+
 static void play_offline(double *now, double seconds) {
     float out[BLOCK * 2];
     static double owed;
@@ -535,7 +605,7 @@ static int shot(const char *file, double seconds, int more, char **drag) {
     uint32_t *px = calloc(w * h, 4);
     double now = 100;
     mtc_step(app, now);
-    if (seconds > 0) { mtc_draw(app, w, h, w, px, w * h); mtc_mouse(app, 0, 0, 0); mtc_mouse(app, 4, 0, 0); play_offline(&now, seconds); }
+    if (seconds > 0) { mtc_draw(app, w, h, w, px, w * h); begin(); play_offline(&now, seconds); }
     else mtc_step(app, now + 2.2);
     if (seconds <= 0) for (int i = 0; i < 25; i++) mtc_step(app, now += 0.1);
     if (more >= 4) {
@@ -556,7 +626,7 @@ static int sheet(const char *file, int more, char **at) {
     double now = 100;
     mtc_step(app, now);
     mtc_draw(app, w, h, w, px, w * h);
-    mtc_mouse(app, 0, 0, 0); mtc_mouse(app, 4, 0, 0);
+    begin();
     play_offline(&now, 3);
     // Right of the window, the desk moves first.
     double x = atof(at[0]);
@@ -574,7 +644,7 @@ static int cut(const char *file, const char *png, const char *out) {
     double now = 100, from = CACurrentMediaTime();
     mtc_step(app, now);
     mtc_draw(app, w, h, w, px, w * h);
-    mtc_mouse(app, 0, 0, 0); mtc_mouse(app, 4, 0, 0);
+    begin();
     NSURL *url = [NSURL fileURLWithPath:@(file)];
     Clip *c = NULL;
     NSString *path = nil, *why = read_file(url, out != NULL, &c, &path);
@@ -620,7 +690,7 @@ static int bench(void) {
     mtc_step(app, now);
     TIME("first splash", 1, mtc_draw(app, w, h, w, px, w * h));
     TIME("splash frame", 50, mtc_step(app, now += 1.0 / 29); mtc_draw(app, w, h, w, px, w * h));
-    mtc_mouse(app, 0, 0, 0); mtc_mouse(app, 4, 0, 0);
+    begin();
     TIME("first desk", 1, mtc_draw(app, w, h, w, px, w * h));
     play_offline(&now, 6);
     TIME("playing", 1000, mtc_step(app, now += 1.0 / 29); mtc_draw(app, w, h, w, px, w * h));
@@ -632,7 +702,7 @@ static int bench(void) {
     mtc_scroll(app, 2000);
     // The FOG in each of its modes, in 16 bit and in 8. The spectral mode does its work in a few blocks out of many.
     float fog[BLOCK * 2];
-    mtc_scroll(app, -300);
+    mtc_scroll(app, -350);
     for (int i = 0; i < 8; i++) {
         double slow = 0, change = 0, all = 0;
         for (int b = 0; b < 3000; b++) {
@@ -643,8 +713,8 @@ static int bench(void) {
             if (b == 0) change = ms; else slow = MAX(slow, ms);
         }
         printf("sound, FOG mode %d, %2d bit     %8.3f ms, slowest %.3f, first %.3f\n", i % 4, i < 4 ? 16 : 8, all / 3000, slow, change);
-        mtc_mouse(app, 0, 642 - 300 + 48, 34 + 8); mtc_mouse(app, 4, 0, 0);
-        if (i % 4 == 3) { mtc_mouse(app, 0, 642 - 300 + 88, 34 + 8); mtc_mouse(app, 4, 0, 0); }
+        mtc_mouse(app, 0, 692 - 350 + 48, 34 + 8); mtc_mouse(app, 4, 0, 0);
+        if (i % 4 == 3) { mtc_mouse(app, 0, 692 - 350 + 88, 34 + 8); mtc_mouse(app, 4, 0, 0); }
         mtc_step(app, now += 1.0 / 60);
         double from = CACurrentMediaTime();
         pump();
@@ -653,7 +723,7 @@ static int bench(void) {
     mtc_scroll(app, 2000);
     // Sound: blocks of 64 frames last 1.45 ms, and the device asks for about 8 of them at a time.
     float out[BLOCK * 2];
-    TIME("sound block, 17 boxes", 4000, run_block(out));
+    TIME("sound block, 18 boxes", 4000, run_block(out));
     double slowest = 0;
     for (int i = 0; i < 5; i++) {
         mtc_mouse(app, 0, 58 + i % 13 * 41, 360);
@@ -665,13 +735,13 @@ static int bench(void) {
         slowest = MAX(slowest, (CACurrentMediaTime() - from) * 1000);
     }
     printf("%-28s %8.3f ms\n", "slowest block adding a box", slowest);
-    TIME("sound block, 22 boxes", 4000, run_block(out));
+    TIME("sound block, 23 boxes", 4000, run_block(out));
     mtc_step(app, now += 1.0 / 60);
     mtc_draw(app, w, h, w, px, w * h);
     mtc_mouse(app, 5, 300, 120);
     TIME("schematic", 1000, mtc_step(app, now += 1.0 / 29); mtc_draw(app, w, h, w, px, w * h));
     mtc_mouse(app, 5, 300, 120);
-    TIME("playing, 22 boxes", 1000, mtc_step(app, now += 1.0 / 29); mtc_draw(app, w, h, w, px, w * h));
+    TIME("playing, 23 boxes", 1000, mtc_step(app, now += 1.0 / 29); mtc_draw(app, w, h, w, px, w * h));
     return 0;
 }
 
@@ -696,10 +766,15 @@ int main(int argc, char **argv) {
         [menu addItemWithTitle:@"Quit Manticore" action:@selector(terminate:) keyEquivalent:@"q"];
         bar.itemArray[0].submenu = menu;
         [bar addItem:[NSMenuItem new]];
+        NSMenu *files = [[NSMenu alloc] initWithTitle:@"File"];
+        NSString *titles[] = { @"Save", @"Save As...", @"Load..." }, *keys[] = { @"s", @"S", @"o" };
+        for (int i = 0; i < 3; i++) [files addItemWithTitle:titles[i] action:@selector(act:) keyEquivalent:keys[i]].tag = i + 1;
+        bar.itemArray[1].submenu = files;
+        [bar addItem:[NSMenuItem new]];
         NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
         [edit addItemWithTitle:@"Copy Formula" action:@selector(copy:) keyEquivalent:@"c"];
         [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
-        bar.itemArray[1].submenu = edit;
+        bar.itemArray[2].submenu = edit;
         a.mainMenu = bar;
 
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1280, 800) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
@@ -718,7 +793,7 @@ int main(int argc, char **argv) {
         OSStatus e = start_output();
         if (e) fprintf(stderr, "no sound: audio device error %d\n", (int)e);
         if ([mode isEqual:@"--run"] && argc > 2) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 3), dispatch_get_main_queue(), ^{ mtc_key(app, ' ', true); if (argc > 3) [desk write:@(argv[3])]; });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 3), dispatch_get_main_queue(), ^{ begin(); if (argc > 3) [desk write:@(argv[3])]; });
             if (argc > 4) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 5), dispatch_get_main_queue(), ^{ if (mtc_drop_file(app, 0, 0)) [desk load:[NSURL fileURLWithPath:@(argv[4])]]; });
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 6), dispatch_get_main_queue(), ^{ mtc_key(app, ' ', true); });

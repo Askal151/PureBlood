@@ -70,7 +70,9 @@ export PATH=$R/.toolchain/bin:$PATH BLOOD_CC=$R/.toolchain/clang/bin/clang
 
 ## A new box in Manticore touches
 
-`rig.blood` (kind, knobs, buttons, messages, `show_knob`), `art.blood` (still and moving picture, tray icon, label), `patch.blood` (patch and schematic steps), `schematic.blood` (explanations), `app.blood` (buttons and hints), `host.blood` (only if Blood makes the sound), and tests for each.
+`rig.blood` (kind, knobs, buttons, messages, `show_knob`), `art.blood` (still and moving picture, tray icon, label), `patch.blood` (patch and schematic steps), `schematic.blood` (explanations), `app.blood` (buttons and hints), `host.blood` (only if Blood makes the sound), `save.blood` (its name in files, and any state besides knobs and switches), and tests for each.
+
+Boxes stand on tables (`tables.blood`). The play mode puts the tables in a row, one against the other, with a line where they meet; `stage.blood` has the prepare screen and the view from the side, where `box_height` says how high a box is.
 
 The tool tray scrolls: its arrows and the wheel change `App.shelf`, so more kinds need no other change there.
 

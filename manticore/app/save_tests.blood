@@ -1,0 +1,113 @@
+namespace manticore
+
+priv fn open_desk() -> App {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    let _ = a.draw(DESK_W, DESK_H)
+    a
+}
+
+/// Clicks a button of the bar, by its middle counted from the right edge.
+priv fn push(mut a: App, from_right: i64) {
+    a.mouse_down((DESK_W - from_right).to_f64(), (DESK_H - 6).to_f64(), false)
+    a.mouse_up()
+}
+
+test "a desk comes back from its text as it was" {
+    let a = open_desk()
+    a.nodes[4].knobs[0].value = 0.123456789
+    a.nodes[5].mute[2] = true
+    a.nodes[11].held[3] = true
+    a.nodes[14].mode = SPECTRAL
+    a.nodes[14].rough = true
+    a.nodes[16].hold = true
+    a.nodes[9].board.formulas[2] = "t * (t >> 3)"
+    a.nodes[9].board.which = 2
+    a.nodes[9].board.one_bit = true
+    let id = a.add_box(JNB, a.nodes[8].x, a.nodes[8].y)
+    a.nodes[id].stuck = .Some(8)
+    let _ = a.unplug(3)
+    a.remove_box(6)
+    let text = a.patch_text()
+    let b = open_desk()
+    assert b.load_patch("mine", text)
+    assert b.patch_text() == text
+    assert b.notice == "LOADED: MINE"
+    assert b.order.len() == a.order.len() && b.cables.len() == a.cables.len()
+    // The sound engine gets all of it.
+    let s = Sound.new(44100.0)
+    for m in b.out { assert s.take(m.name, m.value) }
+    b.out.clear()
+    b.step(2.0)
+    for m in b.out { assert s.take(m.name, m.value) }
+    assert s.engine.missing.len() == 0
+    assert b.draw(DESK_W, DESK_H)
+}
+
+test "a file that is no good changes nothing" {
+    let a = open_desk()
+    let before = a.patch_text()
+    let bad: [str; 16] = [
+        "", "hello", "MANTICORE PATCH 2\n", "MANTICORE PATCH 1\nbox car 1 2\n", "MANTICORE PATCH 1\nbox warm 1\n"
+        "MANTICORE PATCH 1\nknobs 1\n", "MANTICORE PATCH 1\nbox warm nan 2\n", "MANTICORE PATCH 1\nbox warm 1 2\nknobs 0 inf 0\n"
+        "MANTICORE PATCH 1\nbox warm 1 2\nknobs 0 0\n", "MANTICORE PATCH 1\nbox warm 1 2\ncable 0 0 0 0\n"
+        "MANTICORE PATCH 1\nbox warm 1 2\nbox echo 1 2\ncable 0 7 0 0\n", "MANTICORE PATCH 1\nbox warm 1 2\nbox echo 1 2\ncable 0 1 4 0\n"
+        "MANTICORE PATCH 1\nbox amp 1 2\nbox echo 1 2\ncable 0 1 0 0\n", "MANTICORE PATCH 1\nbox jnb 1 2\nstuck 9\n"
+        "MANTICORE PATCH 1\nbox neo 1 2\nboard 99 0 0\n", "MANTICORE PATCH 1\nbox fog 1 2\nstate 1 0 -1 0\n"
+    ]
+    for text in bad {
+        assert !a.load_patch("bad", text)
+        assert a.notice.starts_with("CAN'T LOAD") && a.patch_text() == before
+    }
+    let many = "MANTICORE PATCH 1\n"
+    for _ in 0..MOST + 1 { many.push("box warm 1 2\n") }
+    assert !a.load_patch("bad", many)
+    // Values that are too large are cut, and the box stays within reach.
+    assert a.load_patch("far", "MANTICORE PATCH 1\r\nbox warm 99999 -99999\r\nknobs 5 -5 0.5\r\n")
+    assert a.nodes[0].knobs[0].value == 1.0 && a.nodes[0].knobs[1].value == 0.0
+    assert a.nodes[0].x == tables_width(a.tables) - a.nodes[0].w && a.nodes[0].y == 0
+    assert a.draw(DESK_W, DESK_H)
+}
+
+test "the buttons save, load and clear, and ask before something is lost" {
+    let a = open_desk()
+    push(mut a, 112)
+    assert a.wants == .Some(.Save)
+    push(mut a, 80)
+    assert a.wants == .Some(.SaveAs)
+    a.saved("mine", "")
+    assert a.notice == "SAVED: MINE"
+    // Nothing changed, so loading asks nothing.
+    a.wants = .None
+    push(mut a, 48)
+    assert a.wants == .Some(.Load)
+    a.wants = .None
+    a.nodes[4].knobs[0].value = 0.9
+    push(mut a, 48)
+    assert a.wants is .None
+    push(mut a, 48)
+    assert a.wants == .Some(.Load)
+    // A click anywhere else calls it off.
+    a.wants = .None
+    push(mut a, 20)
+    assert a.order.len() == 18
+    a.mouse_down(600.0, 20.0, false)
+    a.mouse_up()
+    push(mut a, 20)
+    assert a.order.len() == 18 && a.wants is .None
+    push(mut a, 20)
+    assert a.order.is_empty() && a.cables.is_empty() && a.wants == .Some(.Clear)
+    assert a.draw(DESK_W, DESK_H)
+    // The empty desk works: keys, tools and time.
+    let _ = a.key('A', true)
+    let _ = a.key('1', true)
+    a.release_all()
+    a.step(1.5)
+    let id = a.add_box(KEYS, 20, 20)
+    assert a.key('A', true) && a.nodes[id].held[0]
+    assert a.draw(DESK_W, DESK_H)
+}

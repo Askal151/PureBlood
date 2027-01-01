@@ -538,6 +538,63 @@ priv fn Patch.tesla(mut p: Patch) {
     p.output(out)
 }
 
+/// Steel tongues over a wooden box. A tongue that is held at one end has an overtone far above its note, which dies first.
+priv fn Patch.kalimba(mut p: Patch) {
+    p.stage("RING", 1, 0, "A PLUCKED TINE FADES BY THE SAME PART EACH MOMENT. THE KNOB SAYS HOW LONG. PLUCKED AGAIN WHILE IT RINGS, IT GETS ONLY A LITTLE LOUDER.", TINES)
+    let ring = p.glide("ring")
+    p.stage("PITCH", 0, 1, "EACH TINE HAS ITS OWN LENGTH, AND SO ITS OWN NOTE: C MAJOR, THE LOWEST IN THE MIDDLE. TUNE MOVES ALL OF THEM.", TINES)
+    let tune = p.obj("r ${p.id}-tune")
+    let notes: [str; 11] = ["261.63", "293.66", "329.63", "349.23", "392", "440", "493.88", "523.25", "587.33", "659.26", "698.46"]
+    let tones: Vec<u64> = []
+    let hits: Vec<u64> = []
+    for i in 0..TINES {
+        p.copy = i > 0
+        p.stage("PLUCK", 0, 0, "YOUR THUMB BENDS THE TINE AND LETS GO: A PUSH THAT IS OVER IN 3 MS. NEAR THE TIP IT IS STRONGER.", TINES)
+        let order = p.obj("t b f", [p.obj("r ${p.id}-t$i")])
+        let push = p.obj("line~")
+        p.wire(order, push, 0, 1)
+        let end = p.add("msg", "0 3")
+        p.wire(order, end)
+        p.wire(end, push)
+        let hit = p.obj("*~ 0.015", [push])
+        hits.push(hit)
+        p.back_to("RING")
+        let fade = p.obj("rpole~", [hit], [ring])
+        let swing = p.soften([fade])
+        p.back_to("PITCH")
+        let hz = p.obj("* ${notes[tine_step(i)]}", [tune])
+        p.stage("TINE", 2, 0, "THE NOTE ITSELF IS NEARLY A PURE TONE.", TINES)
+        tones.push(p.obj("*~", [p.obj("osc~", [hz])], [swing]))
+        p.stage("OVERTONE", 1, 1, "A BAR THAT IS HELD AT ONE END ALSO SWINGS ABOUT SIX TIMES AS FAST. THAT GIVES THE BRIGHT START, AND IS GONE IN A TENTH OF A SECOND.", TINES)
+        let high = p.obj("osc~", [p.obj("* 6.27", [hz])])
+        let short = p.obj("rpole~ 0.9995", [hit])
+        tones.push(p.obj("*~ 0.22", [p.obj("*~", [high], [short])]))
+    }
+    p.copy = false
+    p.stage("WOOD", 1, 2, "EACH PLUCK ALSO KNOCKS ON THE BOX, WHICH ANSWERS WITH A SHORT LOW SOUND.")
+    let knock = p.obj("bp~ 170 5", hits)
+    let wood = p.obj("*~ 6", [knock])
+    p.stage("BUZZ", 2, 1, "BOTTLE CAPS ON THE BOARD RATTLE WHILE THE TINES SWING WIDE, AS ON AN MBIRA.")
+    let size = p.obj("abs~", tones)
+    let over = p.obj("-~ 0.06", [size])
+    let loose = p.obj("clip~ 0 1", [over])
+    let caps = p.obj("*~", [p.obj("noise~")], [loose])
+    let thin = p.obj("hip~ 2500", [caps])
+    let rattle = p.scale([thin], "buzz")
+    p.stage("PICKUP", 3, 0, "A PIEZO DISC UNDER THE WOOD HEARS EVERYTHING, AND AN ANALOG PREAMP MAKES IT LOUDER. WITH MORE DRIVE IT PRESSES THE PEAKS FLAT.")
+    let heard = p.obj("hip~ 60")
+    for x in tones { p.wire(x, heard) }
+    p.wire(wood, heard)
+    p.wire(rattle, heard)
+    let drive = p.scale([heard], "drive")
+    let bent = p.soften([drive])
+    let mild = p.obj("lop~ 7000", [bent])
+    p.stage("VOLUME", 4, 0, "SETS HOW LOUD IT IS.")
+    let out = p.scale([mild], "level")
+    p.stage("OUT", 5, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.output(out)
+}
+
 /// Six square wave oscillators that never stop, as noise musicians build them around one 40106 chip.
 priv fn Patch.drone(mut p: Patch) {
     p.stage("BATTERY", 0, 0, "THE VOLTAGE THAT ALL OSCILLATORS SHARE. SAG IS A DYING BATTERY: EVERY PITCH SINKS AND WANDERS. SWITCHED OFF, IT RUNS EMPTY.")
@@ -744,6 +801,7 @@ pub fn make_patch(kind: u64, serial: u64, channel: u64 = 1, frames: u64 = 0) -> 
         FOG => p.fog(channel)
         TESLA => p.tesla()
         LOOPER => p.looper(channel)
+        KALIMBA => p.kalimba()
         NEO => {
             p.stage("CHIP", 0, 0, "A CLOCK COUNTS T UP, SPEED TIMES A SECOND. FOR EACH T THE FORMULA GIVES A NUMBER, AND ITS LOW 8 BITS ARE THE SOUND. THIS PART RUNS OUTSIDE PD, WHICH HEARS IT AS AN INPUT.")
             p.stages[0].knobs.push(0)

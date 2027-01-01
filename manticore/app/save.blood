@@ -1,0 +1,198 @@
+/// The desk as text, for files: one line for each thing. Sounds on tapes and in loopers aren't part of it.
+namespace manticore
+
+priv const TITLE: str = "MANTICORE PATCH"
+
+/// What a file says. `why` is empty if it can be used.
+pub struct Saved { pub nodes: Vec<Node>, pub cables: Vec<Cable>, pub tables: Vec<Table>, pub why: str }
+
+/// The name of a kind in files. Unlike its number, it must never change.
+pub fn kind_word(kind: u64) -> str {
+    let words: [str; 20] = ["keys", "line", "tape-a", "tape-b", "mixer", "warm", "echo", "halo", "amp", "neo", "delay", "drone", "benjolin", "fog", "tesla", "looper", "kalimba", "noise-fest", "jnb", "bengawan"]
+    words[kind].clone()
+}
+
+priv fn flag(on: bool) -> str { if on { "1" } else { "0" } }
+
+/// Writes the boxes from the lowest to the topmost. Cables and stickers count them in this order.
+pub fn write_patch(nodes: [Node], order: [u64], cables: [Cable], tables: [Table]) -> str {
+    let out = "$TITLE 1\n"
+    for t in tables { out.push("table ${t.wide} ${t.look} ${t.x} ${t.y} ${t.turn} ${t.marks}\n") }
+    let place: Vec<u64> = Vec.filled(nodes.len(), 0)
+    for i in 0..order.len() { place[order[i]] = i }
+    for id in order {
+        let n: view Node = nodes[id]
+        out.push("box ${kind_word(n.kind)} ${n.x} ${n.y}\n")
+        if !n.knobs.is_empty() {
+            out.push("knobs")
+            for k in n.knobs { out.push(" ${k.value}") }
+            out.push("\n")
+        }
+        if !is_sticker(n.kind) { out.push("state ${flag(n.on)} ${flag(n.hold)} ${n.mode} ${flag(n.rough)}\n") }
+        if n.kind == MIXER {
+            out.push("mute")
+            for m in n.mute { out.push(" ${flag(m)}") }
+            out.push("\n")
+        }
+        if n.kind == DRONE {
+            out.push("voices")
+            for h in n.held { out.push(" ${flag(h)}") }
+            out.push("\n")
+        }
+        if n.kind == NEO {
+            out.push("board ${n.board.which} ${flag(n.board.one_bit)} ${n.board.show}\n")
+            for i in 0..n.board.formulas.len() { out.push("formula $i ${n.board.formulas[i]}\n") }
+        }
+        if n.stuck is .Some(to) { out.push("stuck ${place[to]}\n") }
+    }
+    for c in cables { out.push("cable ${place[c.from]} ${place[c.to]} ${c.port} ${c.color}\n") }
+    out
+}
+
+/// A number in a sensible range, or nothing. This also keeps NaN out.
+priv fn real(word: str) -> Option<f64> {
+    let v = std.num.parse_f64(word) catch { std.Malformed { .. } => return .None }
+    if v >= -1000000.0 && v <= 1000000.0 { .Some(v) } else { .None }
+}
+
+/// The numbers after the first word, or nothing if there aren't `count` of them, or one isn't a number.
+priv fn numbers(words: [str], count: u64) -> Option<Vec<f64>> {
+    if words.len() != count + 1 { return .None }
+    let out: Vec<f64> = []
+    for i in 1..words.len() { if real(words[i]) is .Some(v) { out.push(v) } else { return .None } }
+    .Some(out)
+}
+
+/// A whole number from 0 up to, but not including, `end`.
+priv fn index(v: f64, end: u64) -> Option<u64> {
+    if v < 0.0 || v >= end.to_f64() || v != std.f64.floor(v) { return .None }
+    .Some(v.to_u64())
+}
+
+/// Reads a file. It may come from anywhere, so nothing in it is trusted.
+pub fn read_patch(text: str) -> Saved {
+    let s = Saved { nodes: [], cables: [], tables: [], why: "" }
+    let lines = text.replace("\r", "").split("\n")
+    if lines[0] != "$TITLE 1" {
+        s.why = if lines[0].starts_with(TITLE) { "IT WAS MADE BY A NEWER MANTICORE" } else { "IT ISN'T A MANTICORE PATCH" }
+        return s
+    }
+    for i in 1..lines.len() {
+        if lines[i].is_empty() { continue }
+        if !s.read_line(lines[i]) {
+            s.why = "LINE ${i + 1} IS WRONG"
+            return s
+        }
+    }
+    // Before there were tables, there was one long desk.
+    if s.tables.is_empty() { s.tables.push(Table { wide: 1640, look: BARE, x: 80, y: 128, turn: 0, marks: 1 }) }
+    let count: [u64; 2] = [0, 0]
+    for n in s.nodes { count[if is_sticker(n.kind) { 1 } else { 0 }] += 1 }
+    if count[0] > MOST || count[1] > MOST { s.why = "IT HAS TOO MANY BOXES" }
+    for i in 0..s.nodes.len() { if s.nodes[i].stuck is .Some(to) { if to >= s.nodes.len() || is_sticker(s.nodes[to].kind) { s.why = "A STICKER IS ON NOTHING" } } }
+    s
+}
+
+/// Takes in one line. Answers false if it makes no sense.
+priv fn Saved.read_line(mut s: Saved, line: str) -> bool {
+    let words = line.split(" ")
+    if words[0] == "box" {
+        if words.len() != 4 { return false }
+        let .Some(x) = real(words[2]) else { return false }
+        let .Some(y) = real(words[3]) else { return false }
+        for kind in 0..KINDS {
+            if kind_word(kind) != words[1] { continue }
+            let n = make_node(kind)
+            n.x = round(x)
+            n.y = round(y)
+            s.nodes.push(move n)
+            return true
+        }
+        return false
+    }
+    if words[0] == "table" {
+        let .Some(v) = numbers(words, 6) else { return false }
+        let .Some(wide) = index(v[0], 1641) else { return false }
+        let .Some(look) = index(v[1], LOOKS) else { return false }
+        let .Some(turn) = index(v[4], 4) else { return false }
+        let .Some(marks) = index(v[5], 100) else { return false }
+        let t = Table { wide: wide.to_i64(), look, x: 0, y: 0, turn, marks }
+        if wide < 320 || s.tables.len() == TABLES { return false }
+        let .Some(x) = index(v[2], (FLOOR_W - t.size().x + 1).to_u64()) else { return false }
+        let .Some(y) = index(v[3], (FLOOR_H - t.size().y + 1).to_u64()) else { return false }
+        t.x = x.to_i64()
+        t.y = y.to_i64()
+        s.tables.push(t)
+        return true
+    }
+    if words[0] == "cable" {
+        let .Some(v) = numbers(words, 4) else { return false }
+        let .Some(from) = index(v[0], s.nodes.len()) else { return false }
+        let .Some(to) = index(v[1], s.nodes.len()) else { return false }
+        let .Some(port) = index(v[2], s.nodes[to].inputs.len()) else { return false }
+        let .Some(color) = index(v[3], 5) else { return false }
+        if from == to || s.nodes[from].output is .None { return false }
+        for c in s.cables { if c.to == to && c.port == port { return false } }
+        s.cables.push(Cable { from, to, port, color })
+        return true
+    }
+    // Everything else is about the last box.
+    if s.nodes.is_empty() { return false }
+    let id = s.nodes.len() - 1
+    let kind = s.nodes[id].kind
+    match words[0] {
+        "knobs" => {
+            let .Some(v) = numbers(words, s.nodes[id].knobs.len()) else { return false }
+            for i in 0..v.len() { s.nodes[id].knobs[i].value = std.f64.clamp(v[i], s.nodes[id].knobs[i].min, s.nodes[id].knobs[i].max) }
+            true
+        }
+        "state" => {
+            let .Some(v) = numbers(words, 4) else { return false }
+            let .Some(mode) = index(v[2], 4) else { return false }
+            s.nodes[id].on = v[0] != 0.0
+            s.nodes[id].hold = v[1] != 0.0
+            s.nodes[id].mode = mode
+            s.nodes[id].rough = v[3] != 0.0
+            true
+        }
+        "mute" => {
+            let .Some(v) = numbers(words, 4) else { return false }
+            for i in 0..4 { s.nodes[id].mute[i] = v[i] != 0.0 }
+            kind == MIXER
+        }
+        "voices" => {
+            if kind != DRONE { return false }
+            let .Some(v) = numbers(words, 6) else { return false }
+            for i in 0..6 { s.nodes[id].held[i] = v[i] != 0.0 }
+            true
+        }
+        "board" => {
+            if kind != NEO { return false }
+            let .Some(v) = numbers(words, 3) else { return false }
+            let .Some(which) = index(v[0], s.nodes[id].board.formulas.len()) else { return false }
+            let .Some(show) = index(v[2], 3) else { return false }
+            s.nodes[id].board.which = which
+            s.nodes[id].board.one_bit = v[1] != 0.0
+            s.nodes[id].board.show = show
+            true
+        }
+        "formula" => {
+            if kind != NEO || words.len() < 3 { return false }
+            let .Some(v) = real(words[1]) else { return false }
+            let .Some(which) = index(v, s.nodes[id].board.formulas.len()) else { return false }
+            let text = line[9 + words[1].len()..].clone()
+            if text.len() > FORMULA_MOST { return false }
+            for i in 0..text.len() { if text.byte(i) < 32 || text.byte(i) > 126 { return false } }
+            s.nodes[id].board.formulas[which] = text
+            true
+        }
+        "stuck" => {
+            if !is_sticker(kind) { return false }
+            let .Some(v) = numbers(words, 1) else { return false }
+            let .Some(to) = index(v[0], MOST * 2) else { return false }
+            s.nodes[id].stuck = .Some(to)
+            true
+        }
+        _ => false
+    }
+}

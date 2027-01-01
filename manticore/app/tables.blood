@@ -1,0 +1,413 @@
+/// The tables that the boxes stand on: how they stand on the floor, and how worn they look.
+namespace manticore
+
+/// The most tables, and the two lengths that they come in.
+pub const TABLES: u64 = 4
+pub const SHORT: i64 = 640
+pub const LONG: i64 = 960
+/// The floor of the prepare screen, where a table is 56 deep. Everything on it lies on steps of 4.
+pub const FLOOR_W: i64 = 440
+pub const FLOOR_H: i64 = 312
+pub const DEEP: i64 = 56
+
+// What a table is covered with.
+pub const BARE: u64 = 0
+pub const CLOTHED: u64 = 1
+pub const CASED: u64 = 2
+pub const PLAIN: u64 = 3
+pub const LOOKS: u64 = 4
+
+/// Whether the wood shows.
+pub fn is_wood(look: u64) -> bool { look == BARE || look == PLAIN }
+
+@derive(Copy, Eq)
+pub struct Table {
+    /// Its length in play mode.
+    pub wide: i64
+    pub look: u64
+    /// Its upper left corner on the floor, and by how many quarters it is turned. At 0 the player stands below it.
+    pub x: i64
+    pub y: i64
+    pub turn: u64
+    /// Which scratches and scribbles it has.
+    pub marks: u64
+}
+
+pub fn first_tables() -> Vec<Table> { [Table { wide: SHORT, look: BARE, x: 80, y: 128, turn: 0, marks: 1 }, Table { wide: LONG, look: BARE, x: 196, y: 128, turn: 0, marks: 2 }] }
+
+pub fn look_name(look: u64) -> str { if look == BARE { "SCHOOL WOOD" } else if look == PLAIN { "CLEAN WOOD" } else if look == CLOTHED { "BLACK CLOTH" } else { "FLIGHT CASE" } }
+
+/// How long it is on the floor.
+pub fn Table.long(t: Table) -> i64 { (t.wide + 12) / 24 * 4 }
+
+/// The room that it takes on the floor.
+pub fn Table.size(t: Table) -> Spot { if t.turn % 2 == 0 { Spot { x: t.long(), y: DEEP } } else { Spot { x: DEEP, y: t.long() } } }
+
+/// Where a table begins in play mode, where they all stand in a row, one against the other.
+pub fn table_start(tables: [Table], which: u64) -> i64 {
+    let x: i64 = 0
+    for i in 0..which { x += tables[i].wide }
+    x
+}
+
+pub fn tables_width(tables: [Table]) -> i64 { table_start(tables, tables.len()) }
+
+/// The table that a column of the play mode is on, or the nearest one.
+pub fn table_of(tables: [Table], x: i64) -> u64 {
+    for i in 0..tables.len() { if x < table_start(tables, i) + tables[i].wide { return i } }
+    tables.len() - 1
+}
+
+/// The nearest place for something `w` wide where it stands on one table only: on the floor they can be far apart.
+pub fn table_fit(tables: [Table], x: i64, w: i64) -> i64 {
+    let i = table_of(tables, x + w / 2)
+    let from = table_start(tables, i)
+    std.num.max(from, std.num.min(x, from + tables[i].wide - w))
+}
+
+/// Whether a table would stand on another one.
+priv fn bumps(tables: [Table], which: u64, t: Table) -> bool {
+    let s = t.size()
+    for i in 0..tables.len() {
+        let o = tables[i]
+        let q = o.size()
+        if i != which && t.x < o.x + q.x && o.x < t.x + s.x && t.y < o.y + q.y && o.y < t.y + s.y { return true }
+    }
+    false
+}
+
+/// The nearest free place on the floor for a table, or nothing if the floor is full. `which` is its own number.
+pub fn free_place(tables: [Table], which: u64, t: Table) -> Option<Table> {
+    let s = t.size()
+    let best: Option<Table> = .None
+    let nearest: i64 = 1000000
+    for j in 0..(FLOOR_H - s.y) / 4 + 1 {
+        for i in 0..(FLOOR_W - s.x) / 4 + 1 {
+            let dx = i * 4 - t.x
+            let dy = j * 4 - t.y
+            let far = dx * dx + dy * dy
+            if far >= nearest { continue }
+            let here = Table { x: i * 4, y: j * 4, ..t }
+            if bumps(tables, which, here) { continue }
+            nearest = far
+            best = .Some(here)
+        }
+    }
+    best
+}
+
+// ---- how they look ----
+
+/// The whole row of tables, with the floor at both ends. `left` is where the first one begins.
+pub fn draw_room(tables: [Table], left: i64, w: i64, h: i64) -> Picture {
+    let p = Picture.new(w, h)
+    draw_floor(mut p, 0, 0, w, h)
+    for i in 0..tables.len() {
+        let t = tables[i]
+        let x = left + table_start(tables, i)
+        // It stands high above the floor, so its shadow is wide and soft.
+        p.dither(x + t.wide, 0, 26, h, INK, { i, _ => 1.0 - i / 26.0 })
+        let top = draw_table(t, h)
+        for y in 0..h {
+            let from = (y * t.wide).to_u64()
+            let to = (y * w + x).to_u64()
+            let _ = std.slice.copy_from(mut p.px.items.slice_mut(to, to + t.wide.to_u64()), top.px[from..from + t.wide.to_u64()])
+        }
+    }
+    p
+}
+
+/// Worn concrete, with tape on it from other evenings.
+pub fn draw_floor(mut p: Picture, x: i64, y: i64, w: i64, h: i64) {
+    p.box(x, y, w, h, 0xff1d1a20)
+    for j in y..y + h { for i in x..x + w {
+        let g = grit(i, j + 3000)
+        if g > 0.93 { p.dot(i, j, 0xff2b2730) } else if g < 0.05 { p.dot(i, j, 0xff131116) }
+    } }
+    for k in ZERO..w / 90 + 1 {
+        let a = x + (grit(k, 611) * w.to_f64()).to_i64()
+        let b = y + (grit(k, 612) * h.to_f64()).to_i64()
+        for i in ZERO..12 {
+            p.box(a + i, b + i, 3, 2, 0xff4a4650)
+            p.box(a + 11 - i, b + i, 3, 2, 0xff4a4650)
+        }
+    }
+}
+
+priv fn draw_table(t: Table, h: i64) -> Picture {
+    let w = t.wide
+    let seed = t.marks.to_i64()
+    let p = if is_wood(t.look) { draw_desk(w, h, seed) } else { Picture.new(w, h) }
+    if t.look == CLOTHED {
+        p.box(0, 0, w, h, 0xff1a181f)
+        for y in ZERO..h { for x in ZERO..w { if (x + y * 2) % 4 == 0 && grit(x >> 1, y) > 0.35 { p.dot(x, y, 0xff23212a) } } }
+        p.dither(0, 0, w, h, 0xff2e2b37, { i, j => std.f64.sin(i / 37.0 + std.f64.sin(j / 60.0) * 1.6 + seed.to_f64()) * 0.6 - 0.25 })
+        p.dither(0, 0, w, h, INK, { i, j => std.f64.sin(i / 37.0 + 2.2 + std.f64.sin(j / 60.0) * 1.6 + seed.to_f64()) * 0.6 - 0.25 })
+        // Gaffer tape holds it down.
+        for k in ZERO..w / 130 {
+            let x = k * 130 + 20 + (grit(k, seed + 40) * 70.0).to_i64()
+            let y = (grit(k, seed + 41) * (h - 110).to_f64()).to_i64() + 6
+            let long = 24 + (grit(k, seed + 42) * 26.0).to_i64()
+            p.box(x + 1, y + 2, long, 9, INK)
+            p.box(x, y, long, 9, 0xff8d8f98)
+            p.box(x, y, long, 1, 0xffc2c4ca)
+            for i in ZERO..long { if i % 3 == 0 { p.box(x + i, y + 1, 1, 8, 0xff7b7d87) } }
+            for j in ZERO..9 { if grit(j, k + seed) > 0.5 { p.dot(x - 1, y + j, 0xff8d8f98) } else { p.dot(x + long - 1, y + j, 0xff1a181f) } }
+        }
+    } else if t.look == CASED {
+        p.box(0, 0, w, h, 0xff25262d)
+        for y in ZERO..h / 4 + 1 { for x in ZERO..w / 4 + 1 { p.dot(x * 4 + y % 2 * 2, y * 4, 0xff31333c) } }
+        p.dither(0, 0, w, h, 0xff3a3c47, { i, j => 0.5 - std.f64.hypot(i / w.to_f64() - 0.4, j / h.to_f64() - 0.3) })
+        for y in [ZERO, h - 76] {
+            p.box(0, y, w, 7, 0xff7c8294)
+            p.box(0, y + 1, w, 2, 0xffd8dce0)
+            p.box(0, y + 6, w, 1, INK)
+            for x in ZERO..w / 40 { p.disc(x * 40 + 20, y + 4, 1, 0xff4d5160) }
+        }
+    }
+    scratch(mut p, seed, t.look)
+    if t.look != PLAIN { scribble(mut p, seed, t.look) }
+    // The two ends. Where two tables meet, this is the line between them.
+    let rim: [u32; 3] = if is_wood(t.look) { [0xff23151c, 0xff94603f, 0xff6b4742] } else if t.look == CLOTHED { [0xff0c0b0f, 0xff34313d, 0xff23212a] } else { [0xff15101a, 0xffd8dce0, 0xff7c8294] }
+    for i in 0..3 {
+        p.box(i.to_i64(), 0, 1, h, rim[i])
+        p.box(w - 1 - i.to_i64(), 0, 1, h, rim[i])
+    }
+    p
+}
+
+/// Years of keys, compasses and hard cases. Clean wood has only a few short ones.
+priv fn scratch(mut p: Picture, seed: i64, look: u64) {
+    if look == CLOTHED { return }
+    let light: u32 = if is_wood(look) { 0xff8f6254 } else { 0xff6d707c }
+    for k in ZERO..p.w / (if look == PLAIN { 36 } else { 15 }) {
+        let x = grit(k, seed * 31 + 1) * p.w.to_f64()
+        let y = grit(k, seed * 31 + 2) * (p.h - 70).to_f64()
+        let long = 6.0 + grit(k, seed * 31 + 3) * grit(k, seed * 31 + 4) * (if look == PLAIN { 60.0 } else { 90.0 })
+        let way = (grit(k, seed * 31 + 5) - 0.5) * 1.7
+        let dx = std.f64.cos(way) * long
+        let dy = std.f64.sin(way) * long
+        p.stroke(x, y + 1.0, x + dx, y + dy + 1.0, INK)
+        p.stroke(x, y, x + dx, y + dy, light)
+        // The point was lifted here and there.
+        for i in ZERO..3 { p.box(round(x + dx * grit(i, k + seed)), round(y + dy * grit(i, k + seed)), 2, 2, if is_wood(look) { 0xff4a2e36 } else { 0xff25262d }) }
+    }
+    if look != BARE { return }
+    for k in ZERO..p.w / 210 {
+        // A ring from a wet glass, and a burn from a cigarette.
+        let x = 30.0 + grit(k, seed + 71) * (p.w - 60).to_f64()
+        let y = 30.0 + grit(k, seed + 72) * (p.h - 130).to_f64()
+        for i in ZERO..90 {
+            let a = i.to_f64() * 0.0698
+            if grit(i >> 2, k + seed) > 0.25 { p.dot(round(x + std.f64.cos(a) * 15.0), round(y + std.f64.sin(a) * 15.0), 0xff2a1d2b) }
+        }
+        let bx = round(grit(k, seed + 73) * (p.w - 20).to_f64()) + 8
+        let by = round(grit(k, seed + 74) * (p.h - 110).to_f64()) + 8
+        p.soft(bx, by, 8, 4, 0xff23151c)
+        p.box(bx + 2, by + 1, 5, 2, INK)
+    }
+}
+
+// What was used to write on the table: correction fluid, or the blade of a cutter.
+priv const TIPEX: u64 = 0
+priv const CARVED: u64 = 1
+
+/// One touch of the tool.
+priv fn touch(mut p: Picture, tool: u64, x: i64, y: i64) {
+    if tool == TIPEX {
+        // It is thick, runs a little, and has come off in places.
+        if grit(x, y + 77) < 0.012 { return }
+        p.box(x, y, 2, 2, 0xffe9e6da)
+        if grit(x + 5, y) > 0.86 { p.dot(x + 1, y + 2, 0xffe9e6da) }
+        if grit(x, y + 9) > 0.8 { p.dot(x + 1, y + 1, 0xffb9b3a8) }
+    } else {
+        p.dot(x + 1, y + 1, 0xff94695a)
+        p.dot(x, y, 0xff150c12)
+    }
+}
+
+priv fn draw_mark(mut p: Picture, tool: u64, x0: f64, y0: f64, x1: f64, y1: f64) {
+    let n = std.f64.max(std.f64.max(std.f64.abs(x1 - x0), std.f64.abs(y1 - y0)), 1.0)
+    for i in 0..n.to_i64() + 1 {
+        let t = i.to_f64() / n
+        touch(mut p, tool, round(x0 + (x1 - x0) * t), round(y0 + (y1 - y0) * t))
+    }
+}
+
+/// Lines through pairs of numbers, one after the other.
+priv fn draw_path(mut p: Picture, tool: u64, x: i64, y: i64, points: [i64]) {
+    for i in 1..points.len() / 2 {
+        draw_mark(mut p, tool, (x + points[i * 2 - 2]).to_f64(), (y + points[i * 2 - 1]).to_f64(), (x + points[i * 2]).to_f64(), (y + points[i * 2 + 1]).to_f64())
+    }
+}
+
+/// The strokes of a letter. Two digits are a place: how far to the right, and how far down. A space lifts the hand.
+priv fn hand_strokes(letter: u8) -> str {
+    match letter {
+        'A' => "093059 1646", 'B' => "09004051534404 4455584909", 'C' => "5140100108194958", 'D' => "09003052573909"
+        'E' => "50000959 0444", 'F' => "500009 0444", 'G' => "51401001081949585535", 'H' => "0009 5059 0454"
+        'I' => "1050 3039 1959", 'J' => "4048391907", 'K' => "0009 500559", 'L' => "000959"
+        'M' => "0900356069", 'N' => "09005950", 'O' => "200207294967624020", 'P' => "09004051534404"
+        'Q' => "200207294967624020 3669", 'R' => "09004051534404 3459", 'S' => "514010010314455658491908", 'T' => "0060 3039"
+        'U' => "000819495850", 'V' => "003950", 'W' => "0019345960", 'X' => "0059 5009"
+        'Y' => "002450 2429", 'Z' => "00500959", '1' => "123039", '2' => "01104051530959"
+        '3' => "01104051534424 445558491908", '4' => "400656 4349", '5' => "60000444565749190807", '+' => "3236 1454"
+        '=' => "0353 0656", '!' => "3036 3839"
+        _ => ""
+    }
+}
+
+/// Writes by hand: the line isn't straight, and no letter stands quite where it should.
+priv fn scrawl(mut p: Picture, tool: u64, word: str, x: i64, y: i64) {
+    let rise = (grit(x, y + 5) - 0.5) * 0.14
+    let lean = grit(x, y + 6) * 0.25
+    for n in 0..word.len() {
+        let left = x.to_f64() + n.to_f64() * 8.6 + grit(n.to_i64() + x, y + 1) * 1.2
+        let top = y.to_f64() + n.to_f64() * 8.6 * rise + grit(n.to_i64() + x, y) * 1.8
+        for part in hand_strokes(word.byte(n)).split(" ") {
+            for i in 1..part.len() / 2 {
+                let ax = (part.byte(i * 2 - 2) - '0').to_f64()
+                let ay = (part.byte(i * 2 - 1) - '0').to_f64()
+                let bx = (part.byte(i * 2) - '0').to_f64()
+                let by = (part.byte(i * 2 + 1) - '0').to_f64()
+                draw_mark(mut p, tool, left + ax + (9.0 - ay) * lean, top + ay, left + bx + (9.0 - by) * lean, top + by)
+            }
+        }
+    }
+}
+
+priv fn draw_ring(mut p: Picture, tool: u64, x: i64, y: i64, r: f64) {
+    for i in ZERO..48 {
+        let a = i.to_f64() * 0.131
+        touch(mut p, tool, x + round(std.f64.cos(a) * r), y + round(std.f64.sin(a) * r * 0.94))
+    }
+}
+
+/// What bored people leave on a school table in Indonesia.
+priv fn scribble(mut p: Picture, seed: i64, look: u64) {
+    // A slash begins a new line.
+    let words: [str; 36] = [
+        "NGANTUK", "BOLOS YUK", "LAPAR", "JAM KOSONG", "DIAM!", "MANTAP", "TURU", "CABUT", "SKS!!", "UTS = UH", "REMED/LAGI", "BAYAR KAS!"
+        "PIKET/SENIN", "UTANG/KANTIN 5RB", "ANAK STM", "KELAS 3B", "JOMBLO", "GALAU", "MUMET", "WOLES BRO", "OM TELOLET/OM", "BAKSO 1/ES TEH 2", "JOKO/WAS HERE", "AWAS/GURU GALAK"
+        "NYONTEK/= DOSA", "MERDEKA!", "NGOPI SIK", "MADOL", "BISING!", "SOUND/HOREG", "KABEL/PUTUS", "SANTUY", "GAK ADA/SINYAL", "SETRUM!", "CIE CIE", "RINDU/MANTAN"
+    ]
+    let columns = p.w / 105
+    let lines = (p.h - 76) / 54
+    let chance = if look == BARE { 0.66 } else { 0.34 }
+    let drawn = seed.to_u64() * 3
+    let written = seed.to_u64() * 7
+    for k in ZERO..columns * lines {
+        if grit(k, seed * 17 + 300) > chance { continue }
+        let x = 8 + k % columns * 105 + round(grit(k, seed * 17 + 301) * 12.0)
+        let y = 8 + k / columns * 54 + round(grit(k, seed * 17 + 302) * 13.0)
+        let g = grit(k, seed * 17 + 303)
+        // Only wood can be carved.
+        let tool = if look != BARE || g < 0.55 { TIPEX } else { CARVED }
+        // Half of it is drawn and half written. Nothing comes again before everything else has had its turn.
+        let what: u64 = 0
+        if grit(k, seed * 17 + 304) < 0.5 {
+            drawn += 1
+            what = drawn * 5 % 14
+        } else {
+            written += 1
+            what = 14 + written * 11 % words.len()
+        }
+        match what {
+            0 => {
+                // A heart with an arrow.
+                draw_path(mut p, tool, x, y, [10, 18, 1, 8, 2, 2, 6, 1, 10, 5, 14, 1, 18, 2, 19, 8, 10, 18])
+                draw_path(mut p, tool, x, y, [-5, 15, 25, 3, 20, 2])
+                scrawl(mut p, tool, if k % 2 == 0 { "A+S" } else { "BUDI+SITI" }, x + 2, y + 24)
+            }
+            // The S that everyone draws.
+            1 => {
+                draw_path(mut p, tool, x, y, [7, 0, 1, 5, 1, 11, 13, 18, 13, 24, 7, 29, 1, 24, 1, 18, 5, 15])
+                draw_path(mut p, tool, x, y, [7, 0, 13, 5, 13, 11, 9, 14])
+                draw_path(mut p, tool, x, y, [7, 5, 7, 11])
+                draw_path(mut p, tool, x, y, [7, 18, 7, 24])
+            }
+            // The landscape of every drawing lesson: two mountains, the sun between them, a road and rice fields.
+            2 => {
+                draw_path(mut p, tool, x, y, [0, 20, 14, 3, 25, 17, 36, 1, 52, 20, 0, 20])
+                for i in ZERO..13 { touch(mut p, tool, x + 25 + round(std.f64.cos(i.to_f64() * 0.262) * 6.0), y + 11 - round(std.f64.sin(i.to_f64() * 0.262) * 6.0)) }
+                draw_path(mut p, tool, x, y, [25, 2, 25, -2])
+                draw_path(mut p, tool, x, y, [18, 4, 16, 1])
+                draw_path(mut p, tool, x, y, [32, 4, 34, 1])
+                draw_path(mut p, tool, x, y, [24, 20, 15, 38])
+                draw_path(mut p, tool, x, y, [28, 20, 34, 38])
+                for i in ZERO..3 { for k in ZERO..2 { draw_path(mut p, tool, x, y, [k * 37 + 2, 26 + i * 5, k * 37 + 4, 23 + i * 5, k * 37 + 6, 26 + i * 5]) } }
+            }
+            // A kite with its tail.
+            3 => {
+                draw_path(mut p, tool, x, y, [12, 0, 22, 10, 12, 26, 2, 10, 12, 0])
+                draw_path(mut p, tool, x, y, [12, 0, 12, 26])
+                draw_path(mut p, tool, x, y, [2, 10, 22, 10])
+                draw_path(mut p, tool, x, y, [12, 26, 16, 30, 12, 34, 17, 38])
+            }
+            4 => {
+                // The game of SOS, with one row found.
+                for i in ZERO..4 {
+                    draw_path(mut p, tool, x, y, [i * 12, 0, i * 12, 36])
+                    draw_path(mut p, tool, x, y, [0, i * 12, 36, i * 12])
+                }
+                let signs: [str; 9] = ["S", "", "O", "O", "S", "", "S", "O", "S"]
+                for i in 0..9 { scrawl(mut p, tool, signs[i], x + 2 + i.to_i64() % 3 * 12, y + 1 + i.to_i64() / 3 * 12) }
+                draw_path(mut p, tool, x, y, [2, 30, 34, 29])
+            }
+            5 => {
+                // The days until the holidays.
+                for i in ZERO..9 { if i != 4 { draw_path(mut p, tool, x, y, [i * 5, 0, i * 5 + 1, 13]) } }
+                draw_path(mut p, tool, x, y, [-3, 11, 19, 2])
+            }
+            6 => draw_path(mut p, tool, x, y, [10, 0, 2, 13, 9, 12, 4, 26, 18, 9, 10, 10, 15, 0, 10, 0])
+            // A pocong, the ghost that hops.
+            7 => {
+                draw_path(mut p, tool, x, y, [7, 5, 3, 0, 8, 2, 13, 0, 9, 5])
+                draw_path(mut p, tool, x, y, [7, 5, 1, 11, 0, 20, 4, 33, 7, 35, 2, 39, 8, 37, 14, 39, 9, 35, 12, 33, 16, 20, 15, 11, 9, 5])
+                draw_ring(mut p, tool, x + 5, y + 14, 1.5)
+                draw_ring(mut p, tool, x + 11, y + 14, 1.5)
+                draw_path(mut p, tool, x, y, [6, 20, 10, 20])
+                draw_path(mut p, tool, x, y, [1, 26, 14, 26])
+            }
+            8 => for i in ZERO..56 { touch(mut p, tool, x + i, y + 10 + round(std.f64.sin(i.to_f64() / 4.5) * 7.0)) }
+            9 => draw_path(mut p, tool, x, y, [0, 14, 0, 0, 10, 0, 10, 14, 20, 14, 20, 0, 30, 0, 30, 14, 40, 14, 40, 0, 50, 0, 50, 14])
+            // A speaker that shouts.
+            10 => {
+                draw_path(mut p, tool, x, y, [0, 7, 5, 7, 12, 1, 12, 21, 5, 15, 0, 15, 0, 7])
+                draw_path(mut p, tool, x, y, [17, 7, 19, 11, 17, 15])
+                draw_path(mut p, tool, x, y, [22, 3, 25, 11, 22, 19])
+            }
+            // The mountain that opens a shadow play.
+            11 => {
+                draw_path(mut p, tool, x, y, [14, 0, 10, 9, 3, 18, 0, 27, 5, 34, 23, 34, 28, 27, 25, 18, 18, 9, 14, 0])
+                draw_path(mut p, tool, x, y, [14, 6, 14, 24])
+                draw_path(mut p, tool, x, y, [14, 18, 7, 13])
+                draw_path(mut p, tool, x, y, [14, 18, 21, 13])
+                draw_path(mut p, tool, x, y, [14, 23, 5, 19])
+                draw_path(mut p, tool, x, y, [14, 23, 23, 19])
+                draw_path(mut p, tool, x, y, [9, 34, 9, 27, 14, 24, 19, 27, 19, 34])
+            }
+            // Kawung, a batik pattern.
+            12 => for i in ZERO..3 { for k in ZERO..2 {
+                let cx = x + 8 + i * 17
+                let cy = y + 8 + k * 17
+                for q in ZERO..4 {
+                    let dx: i64 = if q % 2 == 0 { 4 } else { -4 }
+                    let dy: i64 = if q / 2 == 0 { 4 } else { -4 }
+                    draw_path(mut p, tool, cx, cy, [dx / 4, dy / 4, dx + dx / 4, dy / 4, dx + dx / 2, dy + dy / 2, dx / 4, dy + dy / 4, dx / 4, dy / 4])
+                }
+            } }
+            // A glass of coffee.
+            13 => {
+                draw_path(mut p, tool, x, y, [0, 10, 3, 30, 17, 30, 20, 10, 0, 10])
+                draw_path(mut p, tool, x, y, [1, 16, 19, 16])
+                draw_path(mut p, tool, x, y, [20, 14, 26, 15, 25, 23, 18, 24])
+                for i in ZERO..2 { draw_path(mut p, tool, x, y, [6 + i * 7, 7, 8 + i * 7, 4, 6 + i * 7, 1, 8 + i * 7, -2]) }
+            }
+            _ => {
+                let lines = words[what - 14].split("/")
+                for i in 0..lines.len() { scrawl(mut p, tool, lines[i], x + i.to_i64() * 5, y + i.to_i64() * 15) }
+            }
+        }
+    }
+}

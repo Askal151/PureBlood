@@ -1,7 +1,7 @@
 namespace manticore
 
 test "every schematic fits, and nothing lies on something else" {
-    for kind in 0..KINDS {
+    for kind in 0..DEVICES {
         let s = Sheet.new(kind, .None)
         let count = s.patch.stages.len()
         assert count >= 4
@@ -43,7 +43,7 @@ test "every schematic fits, and nothing lies on something else" {
 }
 
 test "every knob is in the schematic, and every step is connected" {
-    for kind in 0..KINDS {
+    for kind in 0..DEVICES {
         let s = Sheet.new(kind, .None)
         for which in 0..s.sample.knobs.len() {
             // One mixer channel stands for all four.
