@@ -945,7 +945,7 @@ priv fn App.press(mut a: App, id: u64, action: Action) {
             let old = a.nodes[id].mode
             a.nodes[id].mode = (old + 1) % 4
             // The spectral mode has a memory of its own, and it begins empty.
-            if old == SPECTRAL || a.nodes[id].mode == SPECTRAL { a.nodes[id].hold = false }
+            if a.nodes[id].kind == FOG && (old == SPECTRAL || a.nodes[id].mode == SPECTRAL) { a.nodes[id].hold = false }
             a.nodes[id].taps = 0
             a.send_node(id)
         }
@@ -1153,6 +1153,11 @@ pub fn App.step(mut a: App, now: f64) {
             a.bank.ask_gongs()
             let ring = a.nodes[id].knobs[1].value
             for i in 0..GONGS { a.nodes[id].dots[i] *= std.f64.exp(0.0 - dt / (if free_ring(ring) { 0.5 } else { std.f64.min(0.5, gong_time(ring)) })) }
+        }
+        if a.nodes[id].kind == DRILL {
+            let want = if drilling(a.nodes[id]) { drill_turns(a.nodes[id].knobs[0].value) / 50.0 * (1.0 - 0.45 * a.nodes[id].knobs[1].value) } else { 0.0 }
+            a.nodes[id].turn += (want - a.nodes[id].turn) * std.f64.min(1.0, dt * 4.4)
+            a.nodes[id].spin += a.nodes[id].turn * dt * 30.0
         }
         if !(a.nodes[id].model is .Walkman) { continue }
         // The motor needs a moment to follow, as it does in the sound.
@@ -2308,7 +2313,7 @@ priv fn App.hint(a: App) -> str {
                 .Eject => "EJECT: NEW EMPTY TAPE"
                 .Mute(_) => "MUTE THIS CHANNEL"
                 .Voice(i) => if a.nodes[node].held[i] { "OSCILLATOR ${i + 1} OFF" } else { "OSCILLATOR ${i + 1} ON" }
-                .Touch => if a.nodes[node].kind == TESLA { "HOLD FOR BIG WILD SPARKS" } else { "HOLD YOUR FINGER ON THE COPPER" }
+                .Touch => if a.nodes[node].kind == DRILL { "HOLD THE TRIGGER TO DRILL" } else if a.nodes[node].kind == TESLA { "HOLD FOR BIG WILD SPARKS" } else { "HOLD YOUR FINGER ON THE COPPER" }
                 .Stomp => match a.nodes[node].reel.state {
                     EMPTY => "RECORD A LOOP. KEY 1"
                     RECORDING => "END THE LOOP HERE, AND PLAY IT. KEY 1"
@@ -2323,9 +2328,9 @@ priv fn App.hint(a: App) -> str {
                 .Loop => if a.nodes[node].hold { "LET NEW STEPS IN" } else { "LOOP: REPEAT THE LAST EIGHT STEPS" }
                 .Tap => "TAP IN TIME TO SET THE DELAY"
                 .Seed => if a.nodes[node].mode == STRETCH { "JUMP TO THE NEWEST SOUND" } else if a.nodes[node].mode == DELAYED { if a.nodes[node].hold { "START THE LOOP AGAIN" } else { "TAP IN TIME TO SET THE DELAY" } } else if a.nodes[node].mode == SPECTRAL { "HOLD TO BREAK UP THE SOUND" } else { "START ONE GRAIN" }
-                .Mode => "MODE ${mode_name(a.nodes[node].mode)}. NEXT: ${mode_name((a.nodes[node].mode + 1) % 4)}"
+                .Mode => if a.nodes[node].kind == DRILL { "IT DRILLS INTO ${stuff_name(a.nodes[node].mode)}. CLICK FOR ${stuff_name(a.nodes[node].mode + 1)}" } else { "MODE ${mode_name(a.nodes[node].mode)}. NEXT: ${mode_name((a.nodes[node].mode + 1) % 4)}" }
                 .Rough => if a.nodes[node].rough { "8 BIT, 4 SECONDS. CLICK FOR 16 BIT, 1 SECOND" } else { "16 BIT, 1 SECOND. CLICK FOR 8 BIT, 4 SECONDS" }
-                .Hold => if a.nodes[node].kind == FOG { if a.nodes[node].hold { "RECORD AGAIN" } else { "FREEZE THE MEMORY" } } else if a.nodes[node].hold { "LET GO OF THE SOUND" } else { "HOLD: REPEAT FOR EVER" }
+                .Hold => if a.nodes[node].kind == DRILL { if a.nodes[node].hold { "HAMMER OFF: ONLY DRILL" } else { "HAMMER ON: THE BIT STRIKES WHILE IT TURNS" } } else if a.nodes[node].kind == FOG { if a.nodes[node].hold { "RECORD AGAIN" } else { "FREEZE THE MEMORY" } } else if a.nodes[node].hold { "LET GO OF THE SOUND" } else { "HOLD: REPEAT FOR EVER" }
                 .Next => "NEXT FORMULA"
                 .Lights => "NEXT LIGHT SHOW"
                 .Beat { row, at } => "STEP ${at + 1} OF ${a.bank.slots[a.nodes[node].lanes[row].sound].name()}. DRAG ACROSS TO SET SEVERAL"
@@ -2336,7 +2341,7 @@ priv fn App.hint(a: App) -> str {
                 .Watch => if a.nodes[node].crashed { "THE PROGRAM HAS CRASHED. PRESS RESET" } else if a.nodes[node].watched { "ARROWS, X JUMPS, Z, ENTER: START, C: SELECT.  ESC: DONE" } else { "CLICK TO PLAY WITH THE KEYS OF THE COMPUTER" }
                 .Pad(_) => "THE GAME PAD. CLICK THE TELEVISION TO PLAY WITH THE KEYS"
                 .Bits => if a.nodes[node].board.one_bit { "1 BIT SOUND" } else { "8 BIT SOUND" }
-                .Switch => if a.nodes[node].kind == STEPPER { if a.nodes[node].on { "STOP. SPACE DOES THE SAME" } else { "PLAY FROM STEP 1. SPACE STARTS ALL SEQUENCERS TOGETHER" } } else if a.nodes[node].on { "SWITCH OFF" } else { "SWITCH ON" }
+                .Switch => if a.nodes[node].kind == DRILL { if a.nodes[node].on { "LET THE TRIGGER GO" } else { "LOCK THE TRIGGER, SO THAT IT RUNS BY ITSELF" } } else if a.nodes[node].kind == STEPPER { if a.nodes[node].on { "STOP. SPACE DOES THE SAME" } else { "PLAY FROM STEP 1. SPACE STARTS ALL SEQUENCERS TOGETHER" } } else if a.nodes[node].on { "SWITCH OFF" } else { "SWITCH ON" }
             }
             "${a.nodes[node].title}  $word"
         }

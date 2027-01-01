@@ -1,0 +1,97 @@
+namespace manticore
+
+/// A desk with a drill on an AMP, and nothing else.
+priv fn drill_desk(mut s: Sound) -> App {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    a.act(.Clear)
+    a.act(.Clear)
+    let id = a.add_box(DRILL, 180, 60)
+    let amp = a.add_box(AMP, 460, 60)
+    assert a.connect(id, amp, 0, 0)
+    let _ = play(mut a, mut s, 20)
+    a.pan = 0
+    a.pan_want = 0
+    let _ = a.draw(DESK_W, DESK_H)
+    a
+}
+
+/// Presses at a place in the drill.
+priv fn press_drill(mut a: App, x: i64, y: i64) {
+    let o = a.offset()
+    let id = a.order[0]
+    a.mouse_down((a.nodes[id].x + o.x + x).to_f64(), (a.nodes[id].y + o.y + y).to_f64(), false)
+}
+
+test "a drill is silent until the trigger is pulled, and runs down when it is let go" {
+    let s = Sound.new(44100.0)
+    let a = drill_desk(mut s)
+    let id = a.order[0]
+    assert !a.nodes[id].on && play(mut a, mut s, 700) < 0.001
+    press_drill(mut a, 64, 64)
+    assert drilling(a.nodes[id])
+    assert play(mut a, mut s, 700) > 0.05
+    assert a.nodes[id].turn > 0.1 && a.nodes[id].spin > 1.0
+    a.mouse_up()
+    assert !drilling(a.nodes[id])
+    let _ = play(mut a, mut s, 2200)
+    assert play(mut a, mut s, 700) < 0.001
+    // Locked, it runs by itself.
+    press_drill(mut a, 44, 68)
+    a.mouse_up()
+    assert a.nodes[id].on && play(mut a, mut s, 700) > 0.05
+    assert !s.engine.log.contains("nan") && !s.engine.log.contains("error") && !s.engine.log.contains("no ")
+}
+
+test "a drill sounds in every material, also as a hammer, and never too loud" {
+    let s = Sound.new(44100.0)
+    let a = drill_desk(mut s)
+    let id = a.order[0]
+    // Only the disc on the piece.
+    a.nodes[id].knobs[2].value = 1.0
+    a.nodes[id].on = true
+    send_settings(mut a.out, a.nodes[id])
+    for mode in 0..4 {
+        assert a.nodes[id].mode == mode
+        a.nodes[id].hold = false
+        send_settings(mut a.out, a.nodes[id])
+        let plain = play(mut a, mut s, 620)
+        assert plain > 0.01 && plain <= 1.0
+        press_drill(mut a, 58, 39)
+        a.mouse_up()
+        assert a.nodes[id].hold
+        let hard = play(mut a, mut s, 620)
+        assert hard > 0.01 && hard <= 1.0
+        // A click on the piece takes the next one, and the hammer stays on.
+        press_drill(mut a, 190, 50)
+        a.mouse_up()
+        assert a.nodes[id].hold
+    }
+    assert a.nodes[id].mode == IN_WOOD
+    // All knobs at their ends.
+    for v in [1.0f64, 0.0] {
+        for i in 0..a.nodes[id].knobs.len() { a.nodes[id].knobs[i].value = v }
+        send_settings(mut a.out, a.nodes[id])
+        assert play(mut a, mut s, 620) <= 1.0
+    }
+    assert !s.engine.log.contains("nan")
+}
+
+test "a file keeps the material and the hammer of a drill" {
+    let s = Sound.new(44100.0)
+    let a = drill_desk(mut s)
+    let id = a.order[0]
+    a.nodes[id].mode = IN_TIN
+    a.nodes[id].hold = true
+    let text = a.patch_text()
+    assert text.contains("box drill ")
+    let b = App.new()
+    assert b.load_patch("X", text)
+    let found = false
+    for k in b.order { if b.nodes[k].kind == DRILL && b.nodes[k].mode == IN_TIN && b.nodes[k].hold { found = true } }
+    assert found
+}

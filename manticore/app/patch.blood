@@ -522,6 +522,58 @@ priv fn Patch.stepper(mut p: Patch, channel: u64) {
     p.links.push(Wire { from: read, to: wet, inlet: 0, outlet: 0 })
 }
 
+/// An electric drill, a work piece and two contact microphones.
+priv fn Patch.drill(mut p: Patch) {
+    p.stage("TRIGGER", 0, 0, "Runs while you hold it, or for as long as it is locked.")
+    let touch = p.glide("touch", 15)
+    let own = p.glide("self", 15)
+    let held = p.obj("clip~ 0 1", [own, touch])
+    p.stage("SPIN", 1, 0, "Turns of the bit in a second. A motor is heavy, so it needs a moment to get there and to stop. Pressing slows it down and makes it stumble.")
+    let speed = p.glide("speed")
+    let press = p.glide("press")
+    let free = p.obj("+~ 1", [p.obj("*~ -0.45", [press])])
+    let want = p.obj("*~", [held], [p.obj("*~", [speed], [free])])
+    let heavy = p.obj("lop~ 0.7", [want])
+    let shake = p.obj("*~ 5", [p.obj("lop~ 9", [p.obj("noise~")])])
+    let uneven = p.obj("clip~ 0.3 2", [p.obj("+~ 1", [p.obj("*~", [shake], [press])])])
+    let spin = p.obj("*~", [heavy], [uneven])
+    p.stage("MOTOR", 2, 1, "The motor turns eleven times while the bit turns once: that is the whine. Its carbon brushes spark and hiss, and the gears sing above it.")
+    let hz = p.obj("*~ 11", [spin])
+    let whine = p.obj("-~ 0.5", [p.obj("phasor~", [hz])])
+    let brush = p.obj("*~ 0.5", [p.obj("*~", [p.obj("noise~")], [p.obj("osc~", [hz])])])
+    let gears = p.obj("*~ 0.2", [p.obj("osc~", [p.obj("*~ 6.7", [hz])])])
+    let loud = p.obj("clip~ 0 1", [p.obj("*~ 0.08", [heavy])])
+    let motor = p.obj("*~", [whine, brush, gears], [loud])
+    p.stage("BIT", 2, 0, "Two sharp edges scrape in turn, so the noise comes and goes twice in each turn. Harder is louder.")
+    let edge = p.obj("osc~", [spin])
+    let twice = p.obj("*~", [edge], [edge])
+    let chips = p.obj("*~", [p.obj("noise~")], [twice])
+    let bite = p.obj("*~", [p.obj("*~", [chips], [press])], [loud])
+    p.stage("HAMMER", 2, 2, "With HAMMER, a toothed wheel lets the bit jump ten times in each turn. It only strikes while you press.")
+    let wheel = p.obj("phasor~", [p.obj("*~ 10", [spin])])
+    let drop = p.obj("clip~ 0 1", [p.obj("*~ -1", [p.obj("rzero~ 1", [wheel])])])
+    let blows = p.scale([drop], "hammer")
+    let blow = p.obj("rpole~ 0.97", [blows])
+    p.stage("WORK", 3, 0, "Wood is dull, steel rings long, brick crunches, and tin rattles. Two filters ring at the pitches of the piece.")
+    let long = p.obj("r ${p.id}-long")
+    let one = p.obj("vcf~ 4", [bite, blow], [p.glide("low"), long])
+    let two = p.obj("vcf~ 4", [bite, blow], [p.glide("high"), long])
+    let raw = p.scale([bite, blow], "raw")
+    let work = p.obj("*~ 1.6", [one, two, raw])
+    p.stage("PIEZOS", 4, 0, "Two brass discs that turn shaking into voltage. MIC fades from the one on the motor to the one on the piece. Discs hear little bass, and too much around 3 kHz.")
+    let near = p.scale([motor], "near")
+    let far = p.scale([work], "far")
+    let thin = p.obj("hip~ 90", [near, far])
+    let sharp = p.obj("*~ 0.8", [p.obj("bp~ 3200 2", [thin])])
+    p.stage("PREAMP", 5, 0, "Makes the weak signal of the discs loud. Far up it presses everything flat, and that is the wall of noise.")
+    let hot = p.scale([thin, sharp], "drive")
+    let bent = p.soften([hot])
+    let mild = p.obj("lop~ 9000", [bent])
+    let out = p.scale([mild], "level")
+    p.stage("OUT", 5, 1, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
+    p.output(out)
+}
+
 /// The gongs of a talempong. Their sounds are recordings, which Blood plays.
 priv fn Patch.talempong(mut p: Patch, channel: u64) {
     p.stage("TONE", 3, 0, "Takes the sound over from Blood. lop~ takes away what is higher than the knob, as softer sticks would do.")
@@ -869,6 +921,7 @@ pub fn make_patch(kind: u64, serial: u64, channel: u64 = 1, frames: u64 = 0) -> 
         STEPPER => p.stepper(channel)
         KALIMBA => p.kalimba()
         TALEMPONG => p.talempong(channel)
+        DRILL => p.drill()
         // A sticker has no sound, and so no steps.
         STICKER | JNB | BENGAWAN => {}
         NEO => {

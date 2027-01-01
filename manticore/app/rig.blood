@@ -33,18 +33,20 @@ pub const STEPPER: u64 = 17
 pub const CONSOLE: u64 = 18
 /// Small bronze gongs in two wooden racks, from West Sumatra. It is in `talempong.blood`.
 pub const TALEMPONG: u64 = 19
+/// An electric drill with contact microphones. It is in `drill.blood`.
+pub const DRILL: u64 = 20
 /// How many kinds make or change sound. They come first.
-pub const DEVICES: u64 = 20
+pub const DEVICES: u64 = 21
 // The rest are stickers. They make no sound, and stick to the box that they're dropped on.
-pub const STICKER: u64 = 20
+pub const STICKER: u64 = 21
 /// Of the Jogja Noise Bombing festival.
-pub const JNB: u64 = 21
+pub const JNB: u64 = 22
 /// Of the Bengawan Noise Syndicate.
-pub const BENGAWAN: u64 = 22
-pub const KINDS: u64 = 23
+pub const BENGAWAN: u64 = 23
+pub const KINDS: u64 = 24
 
 @derive(Copy, Eq)
-pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Console, Talempong, Sticker }
+pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Console, Talempong, Drill, Sticker }
 
 /// A rotary knob, or a fader if `travel` isn't 0. A fader's place is the top of its slot.
 pub struct Knob {
@@ -115,7 +117,7 @@ pub struct Node {
     pub on: bool
     pub record: bool
     pub pressed: Option<Action>
-    /// The angle and the speed of the reels.
+    /// The angle and the speed of the reels, or of a drill.
     pub spin: f64
     pub turn: f64
     /// 0 when shut. It goes to 1 while the cassette is changed.
@@ -132,9 +134,9 @@ pub struct Node {
     pub held: Vec<bool>
     pub voices: Vec<Voice>
     pub board: Board
-    /// Whether a delay holds its sound, a FOG is frozen, a Benjolin repeats its steps, a Tesla coil follows its input, or a looper goes backwards.
+    /// Whether a delay holds its sound, a FOG is frozen, a Benjolin repeats its steps, a Tesla coil follows its input, a looper goes backwards, or a drill hammers.
     pub hold: bool
-    /// How a FOG plays its memory: `GRAIN`, `STRETCH`, `DELAYED` or `SPECTRAL`. Rough is 8 bits and half the samples.
+    /// What a drill is in, like `IN_WOOD`, or how a FOG plays its memory: `GRAIN`, `STRETCH`, `DELAYED` or `SPECTRAL`. Rough is 8 bits and half the samples.
     pub mode: u64
     pub rough: bool
     /// How often the tap button was pressed in time, and when first and last.
@@ -370,6 +372,20 @@ pub fn make_node(kind: u64) -> Node {
             for i in 0..4 { n.knobs.push(knob(names[i], 46 + i.to_i64() * 29, 130, values[i])) }
             n.dots = Vec.filled(TINES, 0.0)
             n.output = .Some(Spot { x: 143, y: 104 })
+            n
+        }
+        DRILL => {
+            let n = node(kind, "DRILL", .Drill, 208, 148, [])
+            let names: [str; 5] = ["SPEED", "PRESS", "MIC", "GAIN", "VOL"]
+            let values: [f64; 5] = [0.6, 0.5, 0.5, 0.35, 0.6]
+            for i in 0..5 { n.knobs.push(knob(names[i], 84 + i.to_i64() * 23, 122, values[i])) }
+            n.buttons.push(Button { action: .Touch, x: 55, y: 54, w: 20, h: 24 })
+            n.buttons.push(Button { action: .Switch, x: 30, y: 62, w: 22, h: 11 })
+            n.buttons.push(Button { action: .Hold, x: 42, y: 34, w: 32, h: 11 })
+            n.buttons.push(Button { action: .Mode, x: 172, y: 6, w: 34, h: 92 })
+            // It waits for a finger.
+            n.on = false
+            n.output = .Some(Spot { x: 197, y: 122 })
             n
         }
         TALEMPONG => {
@@ -690,6 +706,27 @@ pub fn send_knob(mut out: Vec<Message>, n: Node, which: u64) {
             3 => put(mut out, name, "drive", curve(0.5, 12.0, v))
             _ => put(mut out, name, "level", v)
         }
+        .Drill => match which {
+            0 => {
+                put(mut out, name, "speed", drill_turns(v))
+                put(mut out, name, "self", if n.on { 1.0 } else { 0.0 })
+            }
+            1 => {
+                put(mut out, name, "press", v)
+                put(mut out, name, "hammer", if n.hold { std.f64.min(v * 4.0, 1.0) } else { 0.0 })
+            }
+            2 => {
+                put(mut out, name, "near", 1.0 - v)
+                put(mut out, name, "far", v)
+                let heard = stuff_sound(n.mode)
+                put(mut out, name, "low", heard[0])
+                put(mut out, name, "high", heard[1])
+                put(mut out, name, "long", heard[2])
+                put(mut out, name, "raw", heard[3])
+            }
+            3 => put(mut out, name, "drive", curve(0.5, 40.0, v))
+            _ => put(mut out, name, "level", v)
+        }
         .Talempong => match which {
             0 => out.push(Message { name: "~t${n.serial}", value: std.f64.pow(2.0, round(v).to_f64() / 12.0).to_f32() })
             // How much is left of a tone after one sample.
@@ -804,6 +841,8 @@ pub fn show_knob(n: Node, which: u64) -> str {
     if id == STEPPER && which == 9 { return if v < 0.005 { "STRAIGHT" } else { "${round(50.0 + v * 25.0)}% : ${round(50.0 - v * 25.0)}%" } }
     if ((id == KALIMBA || id == TALEMPONG) && which == 0) || (id == STEPPER && which < 4) { return "${if v >= 0.5 { "+" } else if v < -0.5 { "-" } else { "" }}${round(std.f64.abs(v))} KEYS" }
     if id == KALIMBA && which == 1 { return "${decimal(ring_time(v), 2)} S" }
+    if id == DRILL && which == 0 { return "${round(drill_turns(v) * 60.0)} RPM" }
+    if id == DRILL && which == 2 { return "${round(v * 100.0)}% ${stuff_name(n.mode)}" }
     if id == TALEMPONG && which == 1 { return if free_ring(v) { "FREE" } else { "DAMPED AFTER ${decimal(gong_time(v), 2)} S" } }
     if id == TESLA && which == 0 && n.hold { return "NOT USED" }
     let hz = if id == TESLA && which == 0 { spark_rate(v) } else if id == TESLA && which == 3 { spark_ring(v) } else if id == DRONE && which == 8 { curve(80.0, 12000.0, v) } else if (id == DELAY || id == TALEMPONG) && which == 2 { curve(400.0, 16000.0, v) } else if id == NEO && which == 0 { clock_rate(v) } else if id == KEYS && which == 0 { curve(250.0, 6000.0, v) } else if id == WARM && which == 1 { curve(500.0, 7000.0, v) } else if id == MIXER && which < 8 && which % 2 == 0 { curve(200.0, 16000.0, v) } else { 0.0 }

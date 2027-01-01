@@ -22,6 +22,7 @@ pub fn article(kind: u64) -> Article {
         KALIMBA => about_kalimba()
         STEPPER => about_stepper()
         TALEMPONG => about_talempong()
+        DRILL => about_drill()
         CONSOLE => about_console()
         STICKER => about_fest()
         JNB => about_jogja()
@@ -448,6 +449,31 @@ priv fn about_kalimba() -> Article {
         again: .None
         like: "A ruler on the edge of a table. Hold it down, flick the end, and it hums. Pull it in, and the hum goes up."
         controls: [dial(0, "All tines higher or lower together"), dial(1, "How long a tine rings"), dial(2, "How much the bottle caps rattle"), dial(3, "From a clean preamp to a dirty one"), dial(4, "How loud it is"), push_on("The tines", "Click one, or drag across. Tips are louder")]
+    }
+}
+
+priv fn about_drill() -> Article {
+    Article {
+        short: "A tool from the workshop with contact microphones taped on. The work is the music."
+        facts: [fact("Family", "Amplified objects, industrial music"), fact("Born", "The hand drill: Stuttgart, 1895"), fact("People", "F.M. Einheit, Nicolas Collins, Paul Gilbert"), fact("Hear it", "Mr. Big, Daddy, Brother, Lover, Little Boy, 1991")]
+        parts: [
+            fact("What it is", "A contact microphone doesn't hear air. It feels what it is taped to. On a drill it feels the motor, the gears and every crumb that breaks. Inside the metal the sound is much bigger than in the room.")
+            fact("Where it comes from", "Wilhelm and Carl Fein of Stuttgart made a drill that you can carry in 1895. Piezo discs, the cheap kind of contact microphone, came with beeping toys and machines in the 1970s. Nicolas Collins shows in a book of 2006 how to build a microphone from one.")
+            fact("On stage", "In 1984 Einsturzende Neubauten played with road drills, chainsaws and a cement mixer at the ICA in London. Paul Gilbert went another way: he put picks on a drill and played his guitar with it. With real drills, wear glasses and look after your ears.")
+            fact("Try this", "Lock the trigger, turn SPEED far down and put HAMMER on: now it is a rhythm. Click the piece until it is TIN, turn MIC to the right and GAIN up. Then send it through HALO.")
+        ]
+        words: [fact("Piezo", "A disc that turns shaking into voltage"), fact("Chuck", "The jaws that hold the bit"), fact("Brushes", "Carbon that brings power to the motor, and sparks")]
+        also: [WARM, TESLA, LINE]
+        cards: [
+            card("Motor", .Saw, "It spins many times for each turn of the bit, and whines.")
+            card("Bit", .Grains, "Two edges scrape in turn. HAMMER adds blows.")
+            card("Piece", .Ring, "Wood, steel, brick or tin: each answers in its own voice.")
+            card("Discs", .Hiss, "One feels the motor, one the piece. MIC fades.")
+            card("Preamp", .Hot, "Makes it loud, and then too loud.")
+        ]
+        again: .None
+        like: "Put your ear on a table while somebody scratches it far away. It is loud, and close, and nobody else hears it."
+        controls: [dial(0, "How fast it turns"), dial(1, "How hard you lean on it. It gets louder and slower"), dial(2, "From the disc on the motor to the one on the piece"), dial(3, "From clean to a wall of noise"), dial(4, "How loud it is"), push_on("Trigger", "Hold it to drill"), push_on("LOCK", "Keeps it running"), push_on("HAMMER", "The bit also strikes"), push_on("The piece", "Click for another material")]
     }
 }
 
