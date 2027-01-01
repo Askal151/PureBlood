@@ -145,9 +145,9 @@ priv fn Patch.keys(mut p: Patch) {
     let voices: Vec<u64> = []
     for v in 0..VOICES {
         p.copy = v > 0
-        p.stage("PITCH", 0, 0, "A KEY SENDS THE PITCH OF ITS NOTE. EACH OF FIVE VOICES PLAYS ONE NOTE, SO FIVE CAN SOUND AT ONCE.", 5)
+        p.stage("PITCH", 0, 0, "A key sends the pitch of its note. Each of five voices plays one note, so five can sound at once.", 5)
         let pitch = p.obj("r ${p.id}-k$v-pitch")
-        p.stage("SINE WAVES", 1, 0, "THREE PURE TONES: THE NOTE, ONE A LITTLE HIGHER THAT BEATS SLOWLY AGAINST IT, AND ONE AN OCTAVE UP.", 5)
+        p.stage("SINE WAVES", 1, 0, "Three pure tones: the note, one a little higher that beats slowly against it, and one an octave up.", 5)
         let parts: Vec<u64> = []
         let ratios: [str; 3] = ["1", "1.004", "2.003"]
         let gains: [str; 3] = ["0.6", "0.4", "0.16"]
@@ -156,12 +156,12 @@ priv fn Patch.keys(mut p: Patch) {
             let tone = p.obj("osc~", [hz])
             parts.push(p.obj("*~ ${gains[i]}", [tone]))
         }
-        p.stage("SAW WAVE", 1, 1, "A BUZZING TONE ONE OCTAVE BELOW, FOR WARMTH.", 5)
+        p.stage("SAW WAVE", 1, 1, "A buzzing tone one octave below, for warmth.", 5)
         let half = p.obj("* 0.5", [pitch])
         let saw = p.obj("phasor~", [half])
         let even = p.obj("-~ 0.5", [saw])
         parts.push(p.obj("*~ 0.25", [even]))
-        p.stage("RISE AND FADE", 2, 0, "PRESSING A KEY TURNS THE VOICE UP IN 45 MS. LETTING GO TURNS IT DOWN OVER THE TIME OF THE FADE KNOB.", 5)
+        p.stage("RISE AND FADE", 2, 0, "Pressing a key turns the voice up in 45 ms. Letting go turns it down over the time of the FADE knob.", 5)
         if v == 0 { p.stages[p.stage].knobs.push(1) }
         let gate = p.obj("r ${p.id}-k$v-gate")
         let time = p.obj("r ${p.id}-k$v-time")
@@ -169,12 +169,12 @@ priv fn Patch.keys(mut p: Patch) {
         voices.push(p.obj("*~", parts, [shape]))
     }
     p.copy = false
-    p.stage("TONE", 3, 0, "ALL VOICES TOGETHER GO THROUGH A FILTER THAT TAKES AWAY WHAT IS HIGHER THAN THE KNOB SAYS.")
+    p.stage("TONE", 3, 0, "All voices together go through a filter that takes away what is higher than the knob says.")
     let tone = p.obj("r ${p.id}-tone")
     let mild = p.obj("lop~", voices, [tone])
-    p.stage("LEVEL", 4, 0, "MULTIPLIES THE SOUND BY THE KNOB. LINE~ GLIDES TO A NEW VALUE IN 40 MS, SO TURNING NEVER CRACKLES.")
+    p.stage("LEVEL", 4, 0, "Multiplies the sound by the knob. line~ glides to a new value in 40 ms, so turning never crackles.")
     let all = p.scale([mild], "level")
-    p.stage("OUT", 5, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.stage("OUT", 5, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
     p.output(all)
 }
 
@@ -193,23 +193,23 @@ pub fn empty_tape(kind: u64) -> u64 { if kind == TAPE_A { 176400 } else if kind 
 /// read head may move through it at any speed, even backwards, and wrap without a seam.
 priv fn Patch.tape(mut p: Patch, frames: u64) {
     let ms = millis(frames)
-    p.stage("AGE", 2, 1, "AFTER ONE TURN OF THE LOOP THE OLD SOUND COMES BACK A LITTLE QUIETER AND DULLER. THAT IS HOW THE TAPE WEARS OUT.")
+    p.stage("AGE", 2, 1, "After one turn of the loop the old sound comes back a little quieter and duller. That is how the tape wears out.")
     let read = p.obj("delread~ tape-${p.id} $ms")
     let dull = p.obj("r ${p.id}-dull")
     let worn = p.obj("lop~", [read], [dull])
     let old = p.scale([worn], "keep")
-    p.stage("IN", 0, 0, "LISTENS TO THE BOX AT THE OTHER END OF THE CABLE. WHEN YOU MOVE A PLUG IT FADES OUT, SWITCHES AND FADES IN, SO NOTHING CLICKS.")
+    p.stage("IN", 0, 0, "Listens to the box at the other end of the cable. When you move a plug it fades out, switches and fades in, so nothing clicks.")
     let sound = p.input()
-    p.stage("RECORD", 1, 0, "THE RECORD BUTTON OPENS THIS GATE. NEW SOUND IS ADDED TO WHAT IS ON THE TAPE ALREADY.")
+    p.stage("RECORD", 1, 0, "The red button opens this gate. New sound is added to what is on the tape already.")
     let new = p.scale([sound], "rec", 60)
-    p.stage("TAPE LOOP", 2, 0, "THE LOOP IS A DELAY LINE. WHAT GOES IN COMES OUT ONE TURN LATER AND IS WRITTEN AGAIN. EJECT CLEARS IT.")
+    p.stage("TAPE LOOP", 2, 0, "The loop is a delay line. What goes in comes out one turn later and is written again. Eject clears it.")
     let both = p.obj("clip~ -1 1", [old, new])
     let tape = p.obj("delwrite~ tape-${p.id} ${millis(frames + 3528)}", [both])
     let clear = p.add("msg", "clear")
     let eject = p.obj("r ${p.id}-clear")
     p.wire(eject, clear)
     p.wire(clear, tape)
-    p.stage("MOTOR", 2, 2, "A SAW WAVE MOVES THE PLAY HEAD ALONG THE LOOP. AT 1X IT STANDS STILL AND THE TAPE RUNS BY. OTHER SPEEDS CHANGE THE PITCH.")
+    p.stage("MOTOR", 2, 2, "A saw wave moves the play head along the loop. At 1x it stands still and the tape runs by. Other speeds change the pitch.")
     let speed = p.glide("speed", 450)
     let back = p.obj("*~ -1", [speed])
     let drift = p.obj("+~ 1", [back])
@@ -217,114 +217,114 @@ priv fn Patch.tape(mut p: Patch, frames: u64) {
     let place = p.obj("phasor~", [turns])
     let far = p.obj("*~ $ms", [place])
     let head = p.obj("+~ 8", [far])
-    p.stage("WOW", 3, 1, "A WEAK MOTOR: ONE SLOW AND ONE QUICK WAVE PUSH THE HEAD BACK AND FORTH, SO THE PITCH WOBBLES.")
+    p.stage("WOW", 3, 1, "A weak motor: one slow and one quick wave push the head back and forth, so the pitch wobbles.")
     let slow = p.obj("osc~ 0.55")
     let quick = p.obj("osc~ 6.3")
     let flutter = p.obj("*~ 0.09", [quick])
     let wow = p.scale([slow, flutter], "wow")
-    p.stage("PLAY HEAD", 3, 0, "READS THE LOOP AT ANY PLACE, ALSO BETWEEN TWO SAMPLES. THE FILTER TAKES THE HIGHEST TREBLE, AS A SMALL HEAD DOES.")
+    p.stage("PLAY HEAD", 3, 0, "Reads the loop at any place, also between two samples. The filter takes the highest treble, as a small head does.")
     let raw = p.obj("delread4~ tape-${p.id}", [head, wow])
     let played = p.obj("lop~ 6200", [raw])
-    p.stage("HISS", 4, 1, "NOISE BETWEEN 1500 AND 5000 HZ. OLDER TAPE HISSES MORE.")
+    p.stage("HISS", 4, 1, "Noise between 1500 and 5000 Hz. Older tape hisses more.")
     let noise = p.obj("noise~")
     let low = p.obj("lop~ 5000", [noise])
     let high = p.obj("hip~ 1500", [low])
     let hiss = p.scale([high], "hiss")
-    p.stage("LEVEL", 4, 0, "MIXES SOUND AND HISS AND SETS HOW LOUD THEY ARE. STOP TURNS IT DOWN IN A QUARTER OF A SECOND.")
+    p.stage("LEVEL", 4, 0, "Mixes sound and hiss and sets how loud they are. Stop turns it down in a quarter of a second.")
     let out = p.scale([played, hiss], "level", 260)
-    p.stage("OUT", 5, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.stage("OUT", 5, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
     p.output(out)
 }
 
 /// Drive into a soft limit, then a tone control.
 priv fn Patch.warm(mut p: Patch) {
-    p.stage("IN", 0, 0, "LISTENS TO THE BOX AT THE OTHER END OF THE CABLE. WHEN YOU MOVE A PLUG IT FADES OUT, SWITCHES AND FADES IN, SO NOTHING CLICKS.")
+    p.stage("IN", 0, 0, "Listens to the box at the other end of the cable. When you move a plug it fades out, switches and fades in, so nothing clicks.")
     let middle = p.input(1, true)
     let left = p.obj("+~", [middle], [p.side])
     let right = p.obj("-~", [middle], [p.side])
-    p.stage("HEAT", 1, 0, "MAKES THE SOUND UP TO 14 TIMES LOUDER, SO THAT THE NEXT STEP BENDS IT MORE.")
+    p.stage("HEAT", 1, 0, "Makes the sound up to 14 times louder, so that the next step bends it more.")
     let drive = p.glide("drive")
     let loud = p.obj("*~", [left], [drive])
     let loud_too = p.obj("*~", [right], [drive])
-    p.stage("BEND", 2, 0, "X / (1 + SIZE OF X). QUIET SOUND PASSES, LOUD PEAKS ARE PRESSED FLAT. THAT ADDS OVERTONES, LIKE A TUBE OR TAPE.")
+    p.stage("BEND", 2, 0, "x / (1 + size of x). Quiet sound passes, loud peaks are pressed flat. That adds overtones, like a tube or tape.")
     let bent_left = p.soften([loud])
     let bent_right = p.soften([loud_too])
     let bent = p.obj("*~ 0.5", [bent_left, bent_right])
     let gap = p.obj("-~", [bent_left], [bent_right])
     let side = p.obj("*~ 0.5", [gap])
-    p.stage("TONE", 3, 0, "HIP~ TAKES THE RUMBLE BELOW 25 HZ, AND LOP~ THE HARSH TREBLE ABOVE THE KNOB.")
+    p.stage("TONE", 3, 0, "hip~ takes the rumble below 25 Hz, and lop~ the harsh treble above the knob.")
     let clean = p.obj("hip~ 25", [bent])
     let tone = p.obj("r ${p.id}-tone")
     let mild = p.obj("lop~", [clean], [tone])
     let clean_side = p.obj("hip~ 25", [side])
     let mild_side = p.obj("lop~", [clean_side], [tone])
-    p.stage("VOLUME", 4, 0, "SETS HOW LOUD IT IS AFTER THE BENDING.")
+    p.stage("VOLUME", 4, 0, "Sets how loud it is after the bending.")
     let level = p.glide("level")
     let out = p.obj("*~", [mild], [level])
     let out_side = p.obj("*~", [mild_side], [level])
-    p.stage("OUT", 5, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.stage("OUT", 5, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
     p.output(out, [out_side])
 }
 
 /// Each repeat is darker, and its tape wobbles a little.
 priv fn Patch.echo(mut p: Patch) {
-    p.stage("IN", 0, 0, "LISTENS TO THE BOX AT THE OTHER END OF THE CABLE. WHEN YOU MOVE A PLUG IT FADES OUT, SWITCHES AND FADES IN, SO NOTHING CLICKS.")
+    p.stage("IN", 0, 0, "Listens to the box at the other end of the cable. When you move a plug it fades out, switches and fades in, so nothing clicks.")
     let dry = p.input(1, true)
-    p.stage("TIME AND WOBBLE", 2, 1, "HOW FAR THE HEAD IS FROM THE START OF THE TAPE. A SLOW WAVE MOVES IT A LITTLE. TURNING TIME BENDS THE PITCH.")
+    p.stage("TIME AND WOBBLE", 2, 1, "How far the head is from the start of the tape. A slow wave moves it a little. Turning TIME bends the pitch.")
     let time = p.glide("time", 350)
     let wave = p.obj("osc~ 0.8")
     let wobble = p.obj("*~ 0.7", [wave])
     let place = p.obj("+~", [time, wobble])
-    p.stage("PLAY HEAD", 2, 0, "READS WHAT WAS RECORDED A MOMENT AGO. THAT IS THE REPEAT.")
+    p.stage("PLAY HEAD", 2, 0, "Reads what was recorded a moment ago. That is the repeat.")
     let repeat = p.obj("delread4~ echo-${p.id}", [place])
-    p.stage("FEED BACK", 1, 1, "SENDS THE REPEAT TO THE TAPE AGAIN, DARKER AND THINNER EACH TIME. ABOVE 95% IT GROWS BY ITSELF.")
+    p.stage("FEED BACK", 1, 1, "Sends the repeat to the tape again, darker and thinner each time. Above 95% it grows by itself.")
     let dark = p.obj("lop~ 2600", [repeat])
     let thin = p.obj("hip~ 90", [dark])
     let again = p.scale([thin], "again")
-    p.stage("TAPE", 1, 0, "RECORDS NEW SOUND AND THE OLD REPEATS TOGETHER. PEAKS ARE BENT, SO THAT IT NEVER GETS TOO LOUD.")
+    p.stage("TAPE", 1, 0, "Records new sound and the old repeats together. Peaks are bent, so that it never gets too loud.")
     let kept = p.soften([dry, again])
     p.obj("delwrite~ echo-${p.id} 1300", [kept])
-    p.stage("MIX", 3, 0, "ADDS THE REPEATS TO THE SOUND FROM THE IN JACK. SWITCHED OFF, ONLY THAT SOUND IS LEFT.")
+    p.stage("MIX", 3, 0, "Adds the repeats to the sound from the IN jack. Switched off, only that sound is left.")
     let wet = p.scale([repeat], "mix")
     let out = p.obj("+~", [dry, wet])
-    p.stage("OUT", 4, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.stage("OUT", 4, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
     p.output(out, [p.side])
 }
 
 /// Clean repeats of up to two seconds. While it holds, the line feeds itself without a loss and takes nothing new.
 priv fn Patch.delay(mut p: Patch) {
-    p.stage("IN", 0, 0, "LISTENS TO THE BOX AT THE OTHER END OF THE CABLE. WHEN YOU MOVE A PLUG IT FADES OUT, SWITCHES AND FADES IN, SO NOTHING CLICKS.")
+    p.stage("IN", 0, 0, "Listens to the box at the other end of the cable. When you move a plug it fades out, switches and fades in, so nothing clicks.")
     let dry = p.input(1, true)
-    p.stage("READ", 3, 0, "READS THE MEMORY AT THE TIME OF THE KNOB, 20 TO 2000 MS BACK. TAP SETS THE SAME KNOB.")
+    p.stage("READ", 3, 0, "Reads the memory at the time of the knob, 20 to 2000 ms back. TAP sets the same knob.")
     let time = p.glide("time", 200)
     let repeat = p.obj("delread4~ delay-${p.id}", [time])
-    p.stage("TONE", 4, 0, "TAKES TREBLE FROM THE REPEATS. THEY PASS HERE EACH TIME ROUND, SO THEY GET DARKER AND DARKER.")
+    p.stage("TONE", 4, 0, "Takes treble from the repeats. They pass here each time round, so they get darker and darker.")
     let tone = p.obj("r ${p.id}-tone")
     let mild = p.obj("lop~", [repeat], [tone])
-    p.stage("FEED BACK", 2, 1, "SENDS A PART OF EACH REPEAT ROUND AGAIN. THE KNOB SAYS HOW MUCH. HOLD CLOSES IT.")
+    p.stage("FEED BACK", 2, 1, "Sends a part of each repeat round again. The knob says how much. HOLD closes it.")
     let clean = p.obj("hip~ 20", [mild])
     let again = p.scale([clean], "again")
-    p.stage("HOLD", 1, 1, "THE HOLD BUTTON OPENS THIS WAY. THE SOUND GOES ROUND WITHOUT ANY LOSS, FOR EVER.")
+    p.stage("HOLD", 1, 1, "The HOLD button opens this way. The sound goes round without any loss, for ever.")
     let held = p.scale([repeat], "hold")
-    p.stage("GATE", 1, 0, "LETS NEW SOUND IN. HOLD CLOSES IT, SO THAT NOTHING IS ADDED.")
+    p.stage("GATE", 1, 0, "Lets new sound in. HOLD closes it, so that nothing is added.")
     let new = p.scale([dry], "rec")
-    p.stage("MEMORY", 2, 0, "KEEPS THE LAST 2.1 SECONDS OF NEW SOUND, FEED BACK AND HOLD TOGETHER.")
+    p.stage("MEMORY", 2, 0, "Keeps the last 2.1 seconds of new sound, feedback and hold together.")
     let both = p.obj("clip~ -3 3", [new, again, held])
     p.obj("delwrite~ delay-${p.id} 2100", [both])
-    p.stage("MIX", 5, 0, "ADDS THE REPEATS TO THE SOUND FROM THE IN JACK. SWITCHED OFF, ONLY THAT SOUND IS LEFT.")
+    p.stage("MIX", 5, 0, "Adds the repeats to the sound from the IN jack. Switched off, only that sound is left.")
     let wet = p.scale([mild], "mix")
     let out = p.obj("+~", [dry, wet])
-    p.stage("OUT", 5, 1, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.stage("OUT", 5, 1, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
     p.output(out, [p.side])
 }
 
 /// Pure Data only brings the sound to the grains and back. `grains.blood` does the work.
 priv fn Patch.fog(mut p: Patch, channel: u64) {
-    p.stage("IN", 0, 0, "LISTENS TO THE BOX AT THE OTHER END OF THE CABLE, AND HANDS THE SOUND OVER TO BLOOD. ALL UP TO THE MIX RUNS OUTSIDE PD, 32000 TIMES A SECOND.")
+    p.stage("IN", 0, 0, "Listens to the box at the other end of the cable, and hands the sound over to Blood. All up to the mix runs outside Pd, 32000 times a second.")
     let dry = p.input(1, true)
     let dry_side = p.side
     let hand = p.obj("dac~ ${channel + 1} ${channel + 1 + CHIPS}", [dry], [dry_side])
-    p.stage("OUT", 5, 2, "PD HEARS THE RESULT AS AN INPUT, ABOUT 6 MS LATER. SWITCHED OFF, ONLY THE SOUND FROM THE IN JACK IS LEFT.")
+    p.stage("OUT", 5, 2, "Pd hears the result as an input, about 6 ms later. Switched off, only the sound from the IN jack is left.")
     let wet = p.obj("adc~ $channel ${channel + CHIPS}")
     let on = p.glide("on")
     let off = p.glide("off")
@@ -337,34 +337,34 @@ priv fn Patch.fog(mut p: Patch, channel: u64) {
         outs.push(p.obj("+~", [grains], [old]))
     }
     p.output(outs[0], [outs[1]])
-    p.stage("RECORDER", 1, 0, "KEEPS THE LAST SECOND, OR THE LAST FOUR IN 8 BIT. FREEZE STOPS IT, AND THEN THE GRAINS PLAY THE SAME MOMENT FOR EVER.")
+    p.stage("RECORDER", 1, 0, "Keeps the last second, or the last four in 8 bit. FREEZE stops it, and then the grains play the same moment for ever.")
     let memory = p.native("Grains.record", [hand])
-    p.stage("NEW GRAINS", 2, 0, "A GRAIN IS A SHORT PIECE OF THE MEMORY. DENSITY: NONE IN THE MIDDLE, EVENLY TO THE LEFT, AT RANDOM TO THE RIGHT. PLACE SAYS HOW FAR BACK.")
+    p.stage("NEW GRAINS", 2, 0, "A grain is a short piece of the memory. DENSITY: none in the middle, evenly to the left, at random to the right. PLACE says how far back.")
     p.stages[p.stage].knobs.push(3)
     p.stages[p.stage].knobs.push(0)
     let start = p.native("Grains.scatter", [memory])
-    p.stage("PLAY", 3, 0, "UP TO 32 GRAINS AT ONCE, EACH 32 TO 512 MS LONG. FASTER ONES ARE HIGHER. WIDE THROWS THEM LEFT AND RIGHT, TEXTURE MAKES THEIR EDGES SOFT.")
+    p.stage("PLAY", 3, 0, "Up to 32 grains at once, each 32 to 512 ms long. Faster ones are higher. WIDE throws them left and right, TEXTURE makes their edges soft.")
     p.stages[p.stage].knobs.push(1)
     p.stages[p.stage].knobs.push(2)
     p.stages[p.stage].knobs.push(8)
     let grain = p.native("Grain.play", [start])
-    p.stage("STRETCH", 3, 1, "THE SECOND MODE: PLAYS AT ANOTHER SPEED WITHOUT CHANGING THE PITCH. EACH NEW PIECE STARTS WHERE ITS WAVES FIT THE OLD PIECE BEST.")
+    p.stage("STRETCH", 3, 1, "The second mode: plays at another speed without changing the pitch. Each new piece starts where its waves fit the old piece best.")
     let pieces = p.native("Stretch.play", [p.native("Stretch.search", [memory])])
-    p.stage("DELAY", 3, 2, "THE THIRD MODE: AN ECHO. PLACE IS ITS TIME, PITCH CHANGES ITS PITCH, AND FREEZE MAKES A LOOP AS LONG AS SIZE SAYS.")
+    p.stage("DELAY", 3, 2, "The third mode: an echo. PLACE is its time, PITCH changes its pitch, and FREEZE makes a loop as long as SIZE says.")
     let echoes = p.native("Shifter.play", [p.native("Loop.play", [memory])])
-    p.stage("BLUR", 4, 0, "FOUR SHORT ECHOES IN A ROW SMEAR THE SOUND. ONLY THE LAST QUARTER OF THE TEXTURE KNOB USES THEM.")
+    p.stage("BLUR", 4, 0, "Four short echoes in a row smear the sound. Only the last quarter of the TEXTURE knob uses them.")
     p.stages[p.stage].knobs.push(4)
     let smear = p.native("blur", [grain, pieces, echoes])
-    p.stage("SPECTRAL", 1, 2, "THE FOURTH MODE: TAKES THE SOUND APART INTO 2032 PITCHES, CHANGES HOW LOUD EACH ONE IS, AND PUTS IT TOGETHER AGAIN, 31 TIMES A SECOND.")
+    p.stage("SPECTRAL", 1, 2, "The fourth mode: takes the sound apart into 2032 pitches, changes how loud each one is, and puts it together again, 31 times a second.")
     let pitches = p.native("Spectral.think", [hand])
-    p.stage("FEED BACK", 2, 1, "SENDS THE GRAINS BACK TO THE RECORDER, SO THAT GRAINS ARE MADE OF GRAINS. FREEZE CLOSES IT.")
+    p.stage("FEED BACK", 2, 1, "Sends the grains back to the recorder, so that grains are made of grains. FREEZE closes it.")
     p.stages[p.stage].knobs.push(5)
     let again = p.native("Grains.feed_back", [smear])
     p.links.push(Wire { from: again, to: memory, inlet: 1, outlet: 0 })
-    p.stage("REVERB", 5, 0, "TEN DELAYS IN TWO LOOPS THAT FEED EACH OTHER: A LARGE ROOM. WITH FREEZE ON, FEED MAKES IT LARGER.")
+    p.stage("REVERB", 5, 0, "Ten delays in two loops that feed each other: a large room. With FREEZE on, FEED makes it larger.")
     p.stages[p.stage].knobs.push(6)
     let room = p.native("Reverb.play", [smear, pitches])
-    p.stage("MIX", 5, 1, "FADES FROM THE SOUND OF THE IN JACK TO THE GRAINS.")
+    p.stage("MIX", 5, 1, "Fades from the sound of the IN jack to the grains.")
     p.stages[p.stage].knobs.push(7)
     let mix = p.native("Grains.tick", [room, hand])
     p.links.push(Wire { from: mix, to: wet, inlet: 0, outlet: 0 })
@@ -388,13 +388,13 @@ priv fn Patch.wild(mut p: Patch, name: str, other: u64) -> (u64, u64) {
 /// After Rob Hordijk's Benjolin: two oscillators, and a shift register that turns them into steps which bend both again.
 /// What goes back comes one block, 1.5 ms, late.
 priv fn Patch.benjolin(mut p: Patch) {
-    p.stage("OSCILLATOR A", 0, 0, "FROM ONE TURN IN TEN SECONDS TO A HIGH WHISTLE. RUN LETS THE STEPS OF THE RUNGLER BEND THE PITCH, AND CROSS THE TRIANGLE OF B.")
+    p.stage("OSCILLATOR A", 0, 0, "From one turn in ten seconds to a high whistle. RUN lets the steps of the rungler bend the pitch, and CROSS the triangle of B.")
     let back = p.obj("receive~ tri-${p.id}")
     let (saw_a, a) = p.wild("a", back)
-    p.stage("OSCILLATOR B", 0, 1, "THE SAME AGAIN. IT IS ALSO THE CLOCK: EACH TIME ITS SAW WAVE FALLS, THE REGISTER MOVES ON BY ONE STEP.")
+    p.stage("OSCILLATOR B", 0, 1, "The same again. It is also the clock: each time its saw wave falls, the register moves on by one step.")
     let (saw_b, b) = p.wild("b", a)
     let _ = p.obj("send~ tri-${p.id}", [b])
-    p.stage("NEW BIT", 1, 1, "IS A HIGH OR LOW NOW? COMPARED WITH THE LAST BIT, THAT GIVES THE NEW ONE: 1 IF THEY DIFFER. THE LOOP SWITCH USES THE LAST BIT ALONE.")
+    p.stage("NEW BIT", 1, 1, "Is A high or low now? Compared with the last bit, that gives the new one: 1 if they differ. The LOOP switch uses the last bit alone.")
     let last = p.obj("receive~ last-${p.id}")
     let half = p.obj("-~ 0.5", [saw_a])
     let steep = p.obj("*~ 200", [half])
@@ -407,7 +407,7 @@ priv fn Patch.benjolin(mut p: Patch) {
     let sure = p.obj("*~ 1000", [wild, calm])
     let more = p.obj("+~ 1", [sure])
     let bit = p.obj("clip~ -1 1", [more])
-    p.stage("SHIFT REGISTER", 2, 1, "EIGHT BITS IN A ROW. AT EACH CLOCK TICK EVERY BIT MOVES TO THE NEXT PLACE. RZERO~ GIVES THE BIT AS IT WAS JUST BEFORE THE TICK.", 8)
+    p.stage("SHIFT REGISTER", 2, 1, "Eight bits in a row. At each clock tick every bit moves to the next place. rzero~ gives the bit as it was just before the tick.", 8)
     let bits: Vec<u64> = []
     for i in 0..8 {
         p.copy = i != 1
@@ -420,7 +420,7 @@ priv fn Patch.benjolin(mut p: Patch) {
     }
     p.copy = false
     let _ = p.obj("send~ last-${p.id}", [bits[7]])
-    p.stage("RUNGLER", 3, 1, "THE LAST THREE BITS COUNT 1, 2 AND 4. THAT MAKES EIGHT DIFFERENT VOLTAGES: A STEPPED TUNE THAT NEVER QUITE REPEATS.")
+    p.stage("RUNGLER", 3, 1, "The last three bits count 1, 2 and 4. That makes eight different voltages: a stepped tune that never quite repeats.")
     let one = p.obj("*~ 0.142857", [bits[5]])
     let two = p.obj("*~ 0.285714", [bits[6]])
     let four = p.obj("*~ 0.571429", [bits[7]])
@@ -430,11 +430,11 @@ priv fn Patch.benjolin(mut p: Patch) {
     let often = p.obj("metro 50", [show])
     let look = p.obj("snapshot~", [steps, often])
     let _ = p.obj("print b-${p.serial}", [look])
-    p.stage("COMPARE", 2, 0, "HIGH WHILE THE TRIANGLE OF A IS ABOVE THAT OF B. SO BOTH ARE IN ONE PULSE WAVE, WHOSE WIDTH NEVER STANDS STILL.")
+    p.stage("COMPARE", 2, 0, "High while the triangle of A is above that of B. So both are in one pulse wave, whose width never stands still.")
     let gap = p.obj("-~", [a], [b])
     let edge = p.obj("*~ 100", [gap])
     let wide = p.obj("clip~ -0.5 0.5", [edge])
-    p.stage("FILTER", 3, 0, "LETS LOW SOUND THROUGH AND RINGS AT ITS OWN PITCH. PEAK SAYS HOW MUCH. THE RUNGLER AND THE TRIANGLE OF B MOVE THAT PITCH.")
+    p.stage("FILTER", 3, 0, "Lets low sound through and rings at its own pitch. PEAK says how much. The rungler and the triangle of B move that pitch.")
     let place = p.glide("cut", 60)
     let run = p.scale([steps], "cut-run")
     let sweep = p.scale([b], "sweep")
@@ -444,21 +444,21 @@ priv fn Patch.benjolin(mut p: Patch) {
     let ring = p.obj("vcf~ 3", [wide], [hz, peak])
     let sound = p.obj("*~ 1.5")
     p.wire(ring, sound, 0, 1)
-    p.stage("VOLUME", 4, 0, "PRESSES PEAKS FLAT, TAKES AWAY WHAT IS TOO SLOW TO HEAR, AND SETS HOW LOUD IT IS.")
+    p.stage("VOLUME", 4, 0, "Presses peaks flat, takes away what is too slow to hear, and sets how loud it is.")
     let bent = p.soften([sound])
     let clean = p.obj("hip~ 20", [bent])
     let out = p.scale([clean], "level")
-    p.stage("OUT", 5, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.stage("OUT", 5, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
     p.output(out)
 }
 
 /// Pure Data only brings the sound to the loop and back. `looper.blood` does the work.
 priv fn Patch.looper(mut p: Patch, channel: u64) {
-    p.stage("IN", 0, 0, "LISTENS TO THE BOX AT THE OTHER END OF THE CABLE, AND HANDS THE SOUND OVER TO BLOOD.")
+    p.stage("IN", 0, 0, "Listens to the box at the other end of the cable, and hands the sound over to Blood.")
     let dry = p.input(1, true)
     let plain: [u64; 2] = [dry, p.side]
     let hand = p.obj("dac~ ${channel + 1} ${channel + 1 + CHIPS}", [dry], [p.side])
-    p.stage("OUT", 3, 0, "ADDS THE LOOP TO THE SOUND FROM THE IN JACK, WHICH ALWAYS PASSES.")
+    p.stage("OUT", 3, 0, "Adds the loop to the sound from the IN jack, which always passes.")
     let wet = p.obj("adc~ $channel ${channel + CHIPS}")
     let level = p.glide("level")
     let outs: Vec<u64> = []
@@ -468,32 +468,32 @@ priv fn Patch.looper(mut p: Patch, channel: u64) {
         outs.push(p.obj("+~", [plain[i], turned]))
     }
     p.output(outs[0], [outs[1]])
-    p.stage("PLACE", 1, 1, "WHERE THE LOOP IS NOW. SPEED AND REV MOVE IT FASTER, SLOWER OR BACKWARDS, AND IT GLIDES THERE LIKE TAPE. THE PEDALS START AND STOP IT.")
+    p.stage("PLACE", 1, 1, "Where the loop is now. SPEED and REV move it faster, slower or backwards, and it glides there like tape. The pedals start and stop it.")
     p.stages[p.stage].knobs.push(2)
     let place = p.native("Looper.turn", [])
-    p.stage("WRITE", 1, 0, "THE FIRST TIME, IT SETS HOW LONG THE LOOP IS. AFTER THAT IT ADDS LAYERS, AND FADE MAKES THE OLD ONES QUIETER EACH TIME ROUND. UNDO KEEPS WHAT WAS THERE BEFORE.")
+    p.stage("WRITE", 1, 0, "The first time, it sets how long the loop is. After that it adds layers, and FADE makes the old ones quieter each time round. UNDO keeps what was there before.")
     p.stages[p.stage].knobs.push(1)
     let write = p.native("Looper.write", [hand, place])
-    p.stage("READ", 2, 0, "PLAYS THE LOOP, UP TO THREE MINUTES LONG. THE END RUNS INTO THE START, SO THERE IS NO SEAM.")
+    p.stage("READ", 2, 0, "Plays the loop, up to three minutes long. The end runs into the start, so there is no seam.")
     let read = p.native("Looper.read", [write, place])
     p.links.push(Wire { from: read, to: wet, inlet: 0, outlet: 0 })
 }
 
 /// A step sequencer. Blood counts the steps and plays the soundbank; Pure Data only sets how loud it is.
 priv fn Patch.stepper(mut p: Patch, channel: u64) {
-    p.stage("VOLUME", 3, 0, "TAKES THE SOUND OVER FROM BLOOD, AND SETS HOW LOUD THE WHOLE BOX IS.")
+    p.stage("VOLUME", 3, 0, "Takes the sound over from Blood, and sets how loud the whole box is.")
     let wet = p.obj("adc~ $channel")
     let line = p.scale([wet], "level")
-    p.stage("OUT", 4, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.stage("OUT", 4, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
     p.output(line)
-    p.stage("CLOCK", 0, 0, "COUNTS SAMPLES UNTIL THE NEXT STEP, SO EACH STEP BEGINS EXACTLY IN TIME. SWING MAKES EVERY SECOND STEP LATE.")
+    p.stage("CLOCK", 0, 0, "Counts samples until the next step, so each step begins exactly in time. SWING makes every second step late.")
     p.stages[p.stage].knobs.push(8)
     p.stages[p.stage].knobs.push(9)
     let clock = p.native("Stepper.play", [])
-    p.stage("STRIKE", 1, 0, "WHERE A STEP IS LIT, THE SOUND OF ITS ROW STARTS. THE LAST ONE OF THAT ROW FADES OUT IN 3 MS.", ROWS)
+    p.stage("STRIKE", 1, 0, "Where a step is lit, the sound of its row starts. The last one of that row fades out in 3 ms.", ROWS)
     for k in 4..8 { p.stages[p.stage].knobs.push(k) }
     let hit = p.native("Sampler.strike", [clock])
-    p.stage("SOUNDBANK", 2, 0, "SIXTEEN SOUNDS THAT ALL BOXES SHARE. CLICK THE NAME OF A ROW TO CHOOSE OR CUT ONE. TUNE PLAYS IT FASTER OR SLOWER.")
+    p.stage("SOUNDBANK", 2, 0, "Sixteen sounds that all boxes share. Click the name of a row to choose or cut one. TUNE plays it faster or slower.")
     for k in 0..4 { p.stages[p.stage].knobs.push(k) }
     let read = p.native("Sampler.play", [hit])
     p.links.push(Wire { from: read, to: wet, inlet: 0, outlet: 0 })
@@ -502,9 +502,9 @@ priv fn Patch.stepper(mut p: Patch, channel: u64) {
 /// A musical Tesla coil. It makes no tone by itself: each spark heats the air for a moment, and that is a click. As many
 /// clicks in a second as a note has waves sound like that note.
 priv fn Patch.tesla(mut p: Patch) {
-    p.stage("FIRE", 0, 1, "HOLD THE BUTTON FOR MORE VOLTAGE THAN IS GOOD FOR IT: LOUDER SPARKS, THAT NO LONGER KEEP TIME.")
+    p.stage("FIRE", 0, 1, "Hold the button for more voltage than is good for it: louder sparks, that no longer keep time.")
     let touch = p.glide("touch", 15)
-    p.stage("CLOCK", 1, 0, "WITHOUT MUSIC, A SAW WAVE SAYS WHEN TO SPARK: EACH TIME IT FALLS. WILD AND FIRE SHAKE ITS PITCH.")
+    p.stage("CLOCK", 1, 0, "Without MUSIC, a saw wave says when to spark: each time it falls. WILD and FIRE shake its pitch.")
     let rate = p.glide("rate")
     let wild = p.glide("wild")
     let noise = p.obj("noise~")
@@ -520,9 +520,9 @@ priv fn Patch.tesla(mut p: Patch) {
     let own = p.glide("self", 5)
     let open = p.obj("clip~ 0 1", [own, touch])
     let clock = p.obj("*~", [tick], [open])
-    p.stage("IN", 0, 2, "LISTENS TO THE BOX AT THE OTHER END OF THE CABLE. WHEN YOU MOVE A PLUG IT FADES OUT, SWITCHES AND FADES IN, SO NOTHING CLICKS.")
+    p.stage("IN", 0, 2, "Listens to the box at the other end of the cable. When you move a plug it fades out, switches and fades in, so nothing clicks.")
     let sound = p.input()
-    p.stage("MUSIC", 1, 2, "WITH MUSIC, THE COIL SPARKS EACH TIME A WAVE RISES ABOVE 0.01. SO IT PLAYS THE SAME NOTES, BUT ONLY LOUD OR NOT AT ALL.")
+    p.stage("MUSIC", 1, 2, "With MUSIC, the coil sparks each time a wave rises above 0.01. So it plays the same notes, but only loud or not at all.")
     let heard = p.scale([sound], "music", 5)
     let clean = p.obj("hip~ 30", [heard])
     let mild = p.obj("lop~ 2500", [clean])
@@ -531,7 +531,7 @@ priv fn Patch.tesla(mut p: Patch) {
     let high = p.obj("clip~ 0 1", [steep])
     let rise = p.obj("rzero~ 1", [high])
     let beat = p.obj("clip~ 0 1", [rise])
-    p.stage("SPARK", 2, 0, "JUMPS UP AT ONCE AND DIES AWAY. POWER SAYS HOW LONG IT BURNS, 0.08 TO 3 MS. WITH WILD, NO TWO ARE AS STRONG.")
+    p.stage("SPARK", 2, 0, "Jumps up at once and dies away. POWER says how long it burns, 0.08 to 3 ms. With WILD, no two are as strong.")
     let chance = p.obj("abs~", [p.obj("noise~")])
     let less = p.obj("*~ -0.9", [p.obj("*~", [chance], [wild])])
     let strength = p.obj("+~ 1", [less])
@@ -539,37 +539,37 @@ priv fn Patch.tesla(mut p: Patch) {
     let power = p.glide("power")
     let burn = p.obj("rpole~", [start], [power])
     let arc = p.soften([burn])
-    p.stage("AIR", 3, 0, "HOT AIR PUSHES OUT AND FALLS BACK: THE CLICK ITSELF.")
+    p.stage("AIR", 3, 0, "Hot air pushes out and falls back: the click itself.")
     let push = p.obj("hip~ 50", [arc])
-    p.stage("HISS", 3, 1, "THE ARC IS NOT STEADY WHILE IT BURNS. THAT IS HEARD AS A SHORT HISS.")
+    p.stage("HISS", 3, 1, "The arc is not steady while it burns. That is heard as a short hiss.")
     let torn = p.obj("*~", [p.obj("noise~")], [arc])
     let hiss = p.obj("hip~ 1500", [torn])
     let fine = p.obj("*~ 0.5", [hiss])
-    p.stage("RING", 3, 2, "EACH CLICK STRIKES THE COIL AND THE CASE, AND THEY RING AT THEIR OWN PITCH.")
+    p.stage("RING", 3, 2, "Each click strikes the coil and the case, and they ring at their own pitch.")
     let pitch = p.glide("ring")
     let ring = p.obj("vcf~ 9", [push], [pitch])
     let body = p.obj("*~ 1.5", [ring])
-    p.stage("VOLUME", 4, 0, "ADDS ALL THREE, PRESSES PEAKS FLAT AND SETS HOW LOUD IT IS. FIRE MAKES IT THREE TIMES LOUDER BEFORE THAT.")
+    p.stage("VOLUME", 4, 0, "Adds all three, presses peaks flat and sets how loud it is. FIRE makes it three times louder before that.")
     let boost = p.obj("+~ 1", [p.obj("*~ 2", [touch])])
     let all = p.obj("*~", [push, fine, body], [boost])
     let bent = p.soften([all])
     let out = p.scale([bent], "level")
-    p.stage("OUT", 5, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.stage("OUT", 5, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
     p.output(out)
 }
 
 /// Steel tongues over a wooden box. A tongue that is held at one end has an overtone far above its note, which dies first.
 priv fn Patch.kalimba(mut p: Patch) {
-    p.stage("RING", 1, 0, "A PLUCKED TINE FADES BY THE SAME PART EACH MOMENT. THE KNOB SAYS HOW LONG. PLUCKED AGAIN WHILE IT RINGS, IT GETS ONLY A LITTLE LOUDER.", TINES)
+    p.stage("RING", 1, 0, "A plucked tine fades by the same part each moment. The knob says how long. Plucked again while it rings, it gets only a little louder.", TINES)
     let ring = p.glide("ring")
-    p.stage("PITCH", 0, 1, "EACH TINE HAS ITS OWN LENGTH, AND SO ITS OWN NOTE: C MAJOR, THE LOWEST IN THE MIDDLE. TUNE MOVES ALL OF THEM.", TINES)
+    p.stage("PITCH", 0, 1, "Each tine has its own length, and so its own note: C major, the lowest in the middle. TUNE moves all of them.", TINES)
     let tune = p.obj("r ${p.id}-tune")
     let notes: [str; 11] = ["261.63", "293.66", "329.63", "349.23", "392", "440", "493.88", "523.25", "587.33", "659.26", "698.46"]
     let tones: Vec<u64> = []
     let hits: Vec<u64> = []
     for i in 0..TINES {
         p.copy = i > 0
-        p.stage("PLUCK", 0, 0, "YOUR THUMB BENDS THE TINE AND LETS GO: A PUSH THAT IS OVER IN 3 MS. NEAR THE TIP IT IS STRONGER.", TINES)
+        p.stage("PLUCK", 0, 0, "Your thumb bends the tine and lets go: a push that is over in 3 ms. Near the tip it is stronger.", TINES)
         let order = p.obj("t b f", [p.obj("r ${p.id}-t$i")])
         let push = p.obj("line~")
         p.wire(order, push, 0, 1)
@@ -583,25 +583,25 @@ priv fn Patch.kalimba(mut p: Patch) {
         let swing = p.soften([fade])
         p.back_to("PITCH")
         let hz = p.obj("* ${notes[tine_step(i)]}", [tune])
-        p.stage("TINE", 2, 0, "THE NOTE ITSELF IS NEARLY A PURE TONE.", TINES)
+        p.stage("TINE", 2, 0, "The note itself is nearly a pure tone.", TINES)
         tones.push(p.obj("*~", [p.obj("osc~", [hz])], [swing]))
-        p.stage("OVERTONE", 1, 1, "A BAR THAT IS HELD AT ONE END ALSO SWINGS ABOUT SIX TIMES AS FAST. THAT GIVES THE BRIGHT START, AND IS GONE IN A TENTH OF A SECOND.", TINES)
+        p.stage("OVERTONE", 1, 1, "A bar that is held at one end also swings about six times as fast. That gives the bright start, and is gone in a tenth of a second.", TINES)
         let high = p.obj("osc~", [p.obj("* 6.27", [hz])])
         let short = p.obj("rpole~ 0.9995", [hit])
         tones.push(p.obj("*~ 0.22", [p.obj("*~", [high], [short])]))
     }
     p.copy = false
-    p.stage("WOOD", 1, 2, "EACH PLUCK ALSO KNOCKS ON THE BOX, WHICH ANSWERS WITH A SHORT LOW SOUND.")
+    p.stage("WOOD", 1, 2, "Each pluck also knocks on the box, which answers with a short low sound.")
     let knock = p.obj("bp~ 170 5", hits)
     let wood = p.obj("*~ 6", [knock])
-    p.stage("BUZZ", 2, 1, "BOTTLE CAPS ON THE BOARD RATTLE WHILE THE TINES SWING WIDE, AS ON AN MBIRA.")
+    p.stage("BUZZ", 2, 1, "Bottle caps on the board rattle while the tines swing wide, as on an mbira.")
     let size = p.obj("abs~", tones)
     let over = p.obj("-~ 0.06", [size])
     let loose = p.obj("clip~ 0 1", [over])
     let caps = p.obj("*~", [p.obj("noise~")], [loose])
     let thin = p.obj("hip~ 2500", [caps])
     let rattle = p.scale([thin], "buzz")
-    p.stage("PICKUP", 3, 0, "A PIEZO DISC UNDER THE WOOD HEARS EVERYTHING, AND AN ANALOG PREAMP MAKES IT LOUDER. WITH MORE DRIVE IT PRESSES THE PEAKS FLAT.")
+    p.stage("PICKUP", 3, 0, "A piezo disc under the wood hears everything, and an analog preamp makes it louder. With more DRIVE it presses the peaks flat.")
     let heard = p.obj("hip~ 60")
     for x in tones { p.wire(x, heard) }
     p.wire(wood, heard)
@@ -609,20 +609,20 @@ priv fn Patch.kalimba(mut p: Patch) {
     let drive = p.scale([heard], "drive")
     let bent = p.soften([drive])
     let mild = p.obj("lop~ 7000", [bent])
-    p.stage("VOLUME", 4, 0, "SETS HOW LOUD IT IS.")
+    p.stage("VOLUME", 4, 0, "Sets how loud it is.")
     let out = p.scale([mild], "level")
-    p.stage("OUT", 5, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.stage("OUT", 5, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
     p.output(out)
 }
 
 /// Six square wave oscillators that never stop, as noise musicians build them around one 40106 chip.
 priv fn Patch.drone(mut p: Patch) {
-    p.stage("BATTERY", 0, 0, "THE VOLTAGE THAT ALL OSCILLATORS SHARE. SAG IS A DYING BATTERY: EVERY PITCH SINKS AND WANDERS. SWITCHED OFF, IT RUNS EMPTY.")
+    p.stage("BATTERY", 0, 0, "The voltage that all oscillators share. SAG is a dying battery: every pitch sinks and wanders. Switched off, it runs empty.")
     let sag = p.glide("sag", 300)
     let noise = p.obj("noise~")
     let slow = p.obj("lop~ 3", [noise])
     let drift = p.scale([slow], "drift")
-    p.stage("TOUCH", 0, 1, "YOUR FINGER ON BARE COPPER. SKIN LETS SOME CURRENT THROUGH, SO EVERY PITCH JUMPS UP AND CRACKLES.")
+    p.stage("TOUCH", 0, 1, "Your finger on bare copper. Skin lets some current through, so every pitch jumps up and crackles.")
     let skin = p.obj("noise~")
     let buzz = p.obj("lop~ 40", [skin])
     let wild = p.obj("*~ 14", [buzz])
@@ -630,7 +630,7 @@ priv fn Patch.drone(mut p: Patch) {
     let touch = p.scale([press], "touch", 15)
     p.back_to("BATTERY")
     let volts = p.obj("clip~ 0.02 4", [sag, drift, touch])
-    p.stage("OSCILLATORS", 1, 0, "A SAW WAVE, MADE SO STEEP THAT ONLY ON AND OFF ARE LEFT: A SQUARE WAVE. CROSS LETS 1 SHAKE 2, 2 SHAKE 3, 4 SHAKE 5 AND 5 SHAKE 6.", 6)
+    p.stage("OSCILLATORS", 1, 0, "A saw wave, made so steep that only on and off are left: a square wave. CROSS lets 1 shake 2, 2 shake 3, 4 shake 5 and 5 shake 6.", 6)
     let cross = p.glide("cross")
     let voices: Vec<u64> = []
     for i in 0..6 {
@@ -650,12 +650,12 @@ priv fn Patch.drone(mut p: Patch) {
         voices.push(p.scale([square], "g${i + 1}", 8))
     }
     p.copy = false
-    p.stage("SWEEP", 2, 1, "A SLOW WAVE THAT OPENS AND CLOSES THE FILTER. RATE SAYS HOW FAST, SWEEP HOW FAR.")
+    p.stage("SWEEP", 2, 1, "A slow wave that opens and closes the filter. RATE says how fast, SWEEP how far.")
     let rate = p.glide("rate", 100)
     let wave = p.obj("osc~", [rate])
     let swing = p.scale([wave], "sweep")
     let around = p.obj("+~ 1", [swing])
-    p.stage("FILTER", 2, 0, "TWO FILTERS IN A ROW TAKE THE TREBLE AWAY. EACH KEEPS A PART OF ITS LAST ANSWER: THE MORE IT KEEPS, THE DARKER IT IS.")
+    p.stage("FILTER", 2, 0, "Two filters in a row take the treble away. Each keeps a part of its last answer: the more it keeps, the darker it is.")
     let cut = p.glide("cut")
     let place = p.obj("*~", [cut], [around])
     let new = p.obj("clip~ 0.002 1", [place])
@@ -666,26 +666,26 @@ priv fn Patch.drone(mut p: Patch) {
         let part = p.obj("*~", sound, [new])
         sound = [p.obj("rpole~", [part], [old])]
     }
-    p.stage("DIRT", 3, 0, "UP TO 25 TIMES TOO LOUD, THEN PRESSED FLAT: X / (1 + SIZE OF X). SEVERAL DRONES GROWL AGAINST EACH OTHER HERE.")
+    p.stage("DIRT", 3, 0, "Up to 25 times too loud, then pressed flat: x / (1 + size of x). Several drones growl against each other here.")
     let loud = p.scale(sound, "drive")
     let bent = p.soften([loud])
     let clean = p.obj("hip~ 25", [bent])
-    p.stage("VOLUME", 4, 0, "SETS HOW LOUD IT IS. THE POWER SWITCH TURNS IT DOWN SLOWLY, WHILE THE BATTERY RUNS EMPTY.")
+    p.stage("VOLUME", 4, 0, "Sets how loud it is. The power switch turns it down slowly, while the battery runs empty.")
     let out = p.scale([clean], "level", 300)
-    p.stage("OUT", 5, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.stage("OUT", 5, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
     p.output(out)
 }
 
 /// Four delay lines that feed each other, a small reverb.
 priv fn Patch.halo(mut p: Patch) {
-    p.stage("IN", 0, 0, "LISTENS TO THE BOX AT THE OTHER END OF THE CABLE. WHEN YOU MOVE A PLUG IT FADES OUT, SWITCHES AND FADES IN, SO NOTHING CLICKS.")
+    p.stage("IN", 0, 0, "Listens to the box at the other end of the cable. When you move a plug it fades out, switches and fades in, so nothing clicks.")
     let sound = p.input(1, true)
-    p.stage("WALLS", 1, 0, "WRITES NEW SOUND AND THE OLD ECHOES INTO FOUR DELAY LINES. SIZE SAYS HOW MUCH OF THE ECHOES STAYS, UP TO 99.5%.", 4)
+    p.stage("WALLS", 1, 0, "Writes new sound and the old echoes into four delay lines. SIZE says how much of the echoes stays, up to 99.5%.", 4)
     let keep = p.glide("size", 100)
     let lines: Vec<u64> = []
     let times: [str; 4] = ["61.3", "79.7", "97.1", "113.9"]
     let rates: [str; 4] = ["0.31", "0.44", "0.57", "0.7"]
-    p.stage("FOUR ROOMS", 2, 0, "READS THE LINES AFTER 61, 80, 97 AND 114 MS, SO THE ECHOES NEVER FALL TOGETHER. EACH LINE MOVES A LITTLE AND LOSES TREBLE.", 4)
+    p.stage("FOUR ROOMS", 2, 0, "Reads the lines after 61, 80, 97 and 114 ms, so the echoes never fall together. Each line moves a little and loses treble.", 4)
     for i in 0..4 {
         p.copy = i > 0
         let wave = p.obj("osc~ ${rates[i]}")
@@ -695,7 +695,7 @@ priv fn Patch.halo(mut p: Patch) {
         lines.push(p.obj("lop~ 3800", [read]))
     }
     p.copy = false
-    p.stage("CROSSING", 2, 1, "SUMS AND DIFFERENCES OF ALL FOUR. EVERY ECHO GOES INTO EVERY LINE, SO SOON THERE ARE THOUSANDS.")
+    p.stage("CROSSING", 2, 1, "Sums and differences of all four. Every echo goes into every line, so soon there are thousands.")
     let ab = p.obj("+~", [lines[0]], [lines[1]])
     let a_b = p.obj("-~", [lines[0]], [lines[1]])
     let cd = p.obj("+~", [lines[2]], [lines[3]])
@@ -711,26 +711,26 @@ priv fn Patch.halo(mut p: Patch) {
         p.obj("delwrite~ halo-${p.id}-$i 140", [both])
     }
     p.copy = false
-    p.stage("MIX", 3, 0, "ADDS THE ECHOES TO THE SOUND FROM THE IN JACK.")
+    p.stage("MIX", 3, 0, "Adds the echoes to the sound from the IN jack.")
     let wet = p.scale(lines, "mix")
     let out = p.obj("+~", [sound, wet])
-    p.stage("OUT", 4, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.stage("OUT", 4, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
     p.output(out, [p.side])
 }
 
 /// Two slowly moving taps make the sound wide.
 priv fn Patch.amp(mut p: Patch) {
-    p.stage("IN", 0, 0, "LISTENS TO THE BOX AT THE OTHER END OF THE CABLE. WHEN YOU MOVE A PLUG IT FADES OUT, SWITCHES AND FADES IN, SO NOTHING CLICKS.")
+    p.stage("IN", 0, 0, "Listens to the box at the other end of the cable. When you move a plug it fades out, switches and fades in, so nothing clicks.")
     let sound = p.input(1, true)
     let side = p.side
-    p.stage("IN 2", 3, 1, "THE UPPER JACK. ITS SOUND GOES PAST THE WIDTH AND THE TUBE, SO YOU HEAR A BOX JUST AS IT IS.")
+    p.stage("IN 2", 3, 1, "The upper jack. Its sound goes past the width and the tube, so you hear a box just as it is.")
     let plain = p.input(2, true)
     let plain_side = p.side
-    p.stage("SHORT MEMORY", 1, 0, "KEEPS THE LAST 40 MS.")
+    p.stage("SHORT MEMORY", 1, 0, "Keeps the last 40 ms.")
     p.obj("delwrite~ wide-${p.id} 40", [sound])
-    p.stage("WIDTH", 2, 0, "EACH SIDE HEARS THE SOUND AGAIN 9 OR 13 MS LATER, AND SLOWLY MOVING. THE EARS TAKE THE DIFFERENCE FOR SPACE.", 2)
+    p.stage("WIDTH", 2, 0, "Each side hears the sound again 9 or 13 ms later, and slowly moving. The ears take the difference for space.", 2)
     let width = p.glide("width")
-    p.stage("MASTER", 4, 0, "THE LAST VOLUME KNOB. ESC TURNS IT DOWN TOO.", 2)
+    p.stage("MASTER", 4, 0, "The last volume knob. Esc turns it down too.", 2)
     let level = p.glide("level")
     let sides: Vec<u64> = []
     let signs: [str; 2] = ["1", "-1"]
@@ -745,7 +745,7 @@ priv fn Patch.amp(mut p: Patch) {
         let read = p.obj("delread4~ wide-${p.id}", [place])
         let late = p.obj("*~", [read], [width])
         let own = p.obj("*~ ${signs[i]}", [side])
-        p.stage("TUBE", 3, 0, "X / (1 + SIZE OF X) PRESSES LOUD PEAKS FLAT, SO THE AMP NEVER CUTS THEM OFF HARD.", 2)
+        p.stage("TUBE", 3, 0, "x / (1 + size of x) presses loud peaks flat, so the amp never cuts them off hard.", 2)
         let bent = p.soften([sound, late, own])
         p.back_to("MASTER")
         let other = p.obj("*~ ${signs[i]}", [plain_side])
@@ -753,7 +753,7 @@ priv fn Patch.amp(mut p: Patch) {
         sides.push(p.obj("clip~ -1 1", [loud]))
     }
     p.copy = false
-    p.stage("SPEAKERS", 5, 0, "DAC~ SENDS LEFT AND RIGHT TO YOUR SPEAKERS. ENV~ MOVES THE NEEDLE.")
+    p.stage("SPEAKERS", 5, 0, "dac~ sends left and right to your speakers. env~ moves the needle.")
     p.obj("dac~", [sides[0]], [sides[1]])
     let meter = p.obj("env~ 2048 2048", [sides[0]])
     let _ = p.obj("print m-${p.serial}", [meter])
@@ -765,13 +765,13 @@ priv fn Patch.mixer(mut p: Patch) {
     let sides: Vec<u64> = []
     for i in 1..5 {
         p.copy = i > 1
-        p.stage("IN", 0, 0, "LISTENS TO THE BOX AT THE OTHER END OF THE CABLE. WHEN YOU MOVE A PLUG IT FADES OUT, SWITCHES AND FADES IN, SO NOTHING CLICKS.", 4)
+        p.stage("IN", 0, 0, "Listens to the box at the other end of the cable. When you move a plug it fades out, switches and fades in, so nothing clicks.", 4)
         let sound = p.input(i, true)
-        p.stage("TONE", 1, 0, "EACH CHANNEL HAS A FILTER THAT TAKES AWAY WHAT IS HIGHER THAN ITS KNOB SAYS.", 4)
+        p.stage("TONE", 1, 0, "Each channel has a filter that takes away what is higher than its knob says.", 4)
         let tone = p.obj("r ${p.id}-tone$i")
         let mild = p.obj("lop~", [sound], [tone])
         let mild_side = p.obj("lop~", [p.side], [tone])
-        p.stage("FADER", 2, 0, "SETS HOW LOUD EACH CHANNEL IS. M TURNS IT TO 0. ENV~ MEASURES IT FOR THE LIGHTS.", 4)
+        p.stage("FADER", 2, 0, "Sets how loud each channel is. M turns it to 0. env~ measures it for the lights.", 4)
         let gain = p.glide("level$i")
         let channel = p.obj("*~", [mild], [gain])
         sides.push(p.obj("*~", [mild_side], [gain]))
@@ -780,13 +780,13 @@ priv fn Patch.mixer(mut p: Patch) {
         channels.push(channel)
     }
     p.copy = false
-    p.stage("MAIN", 3, 0, "ALL FOUR WIRES END AT ONE INLET, AND PD ADDS THEM. THEN THE RED FADER SETS THE LEVEL OF THE SUM.")
+    p.stage("MAIN", 3, 0, "All four wires end at one inlet, and Pd adds them. Then the red fader sets the level of the sum.")
     let main = p.glide("level")
     let all = p.obj("*~", channels, [main])
     let out = p.obj("clip~ -3 3", [all])
     let all_sides = p.obj("*~", sides, [main])
     let side = p.obj("clip~ -3 3", [all_sides])
-    p.stage("OUT", 4, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+    p.stage("OUT", 4, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
     p.output(out, [side])
 }
 
@@ -801,13 +801,13 @@ pub fn make_patch(kind: u64, serial: u64, channel: u64 = 1, frames: u64 = 0) -> 
     match kind {
         KEYS => p.keys()
         LINE => {
-            p.stage("MICROPHONE", 0, 0, "ADC~ BRINGS THE SOUND FROM THE INPUT OF YOUR MAC.")
+            p.stage("MICROPHONE", 0, 0, "adc~ brings the sound from the input of your Mac.")
             let mic = p.obj("adc~ 1")
-            p.stage("RUMBLE CUT", 1, 0, "TAKES AWAY WHAT IS LOWER THAN 30 HZ: STEPS, WIND AND HUM.")
+            p.stage("RUMBLE CUT", 1, 0, "Takes away what is lower than 30 Hz: steps, wind and hum.")
             let clean = p.obj("hip~ 30", [mic])
-            p.stage("GAIN", 2, 0, "MAKES IT UP TO TWICE AS LOUD. SWITCHED OFF, IT IS 0.")
+            p.stage("GAIN", 2, 0, "Makes it up to twice as loud. Switched off, it is 0.")
             let line = p.scale([clean], "level")
-            p.stage("OUT", 3, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+            p.stage("OUT", 3, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
             p.output(line)
         }
         TAPE_A | TAPE_B => p.tape(if frames > 0 { frames } else { empty_tape(kind) })
@@ -823,17 +823,19 @@ pub fn make_patch(kind: u64, serial: u64, channel: u64 = 1, frames: u64 = 0) -> 
         LOOPER => p.looper(channel)
         STEPPER => p.stepper(channel)
         KALIMBA => p.kalimba()
+        // A sticker has no sound, and so no steps.
+        STICKER | JNB | BENGAWAN => {}
         NEO => {
-            p.stage("CHIP", 0, 0, "A CLOCK COUNTS T UP, SPEED TIMES A SECOND. FOR EACH T THE FORMULA GIVES A NUMBER, AND ITS LOW 8 BITS ARE THE SOUND. THIS PART RUNS OUTSIDE PD, WHICH HEARS IT AS AN INPUT.")
+            p.stage("CHIP", 0, 0, "A clock counts t up, SPEED times a second. For each t the formula gives a number, and its low 8 bits are the sound. This part runs outside Pd, which hears it as an input.")
             p.stages[0].knobs.push(0)
             p.stages[0].knobs.push(1)
             // The board has a capacitor in the next step, so a formula that stands still is silent.
             let pin = p.obj("adc~ $channel")
-            p.stage("CAPACITOR", 1, 0, "LETS ONLY CHANGES THROUGH. A FORMULA THAT STANDS STILL IS SILENT.")
+            p.stage("CAPACITOR", 1, 0, "Lets only changes through. A formula that stands still is silent.")
             let clean = p.obj("hip~ 12", [pin])
-            p.stage("VOLUME", 2, 0, "SETS HOW LOUD THE CHIP IS. SWITCHED OFF, IT IS 0.")
+            p.stage("VOLUME", 2, 0, "Sets how loud the chip is. Switched off, it is 0.")
             let line = p.scale([clean], "level")
-            p.stage("OUT", 3, 0, "WHERE THE CABLE STARTS. ENV~ MEASURES HOW LOUD IT IS, FOR THE LAMP IN THE PLUG.")
+            p.stage("OUT", 3, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
             p.output(line)
         }
         _ => p.amp()

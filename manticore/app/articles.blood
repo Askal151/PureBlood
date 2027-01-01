@@ -1,0 +1,533 @@
+/// The encyclopedia's texts: one article for each kind of device. They are about the family of instruments that a box belongs to, in words
+/// that need no study. `wiki.blood` draws them, and its tests check that each one fits on its page.
+namespace manticore
+
+pub fn article(kind: u64) -> Article {
+    match kind {
+        KEYS => about_keys()
+        LINE => about_line()
+        TAPE_A => about_loops()
+        TAPE_B => about_cassettes()
+        MIXER => about_mixer()
+        WARM => about_warm()
+        ECHO => about_echo()
+        HALO => about_halo()
+        NEO => about_neo()
+        DELAY => about_delay()
+        DRONE => about_drone()
+        BENJOLIN => about_benjolin()
+        FOG => about_fog()
+        TESLA => about_tesla()
+        LOOPER => about_looper()
+        KALIMBA => about_kalimba()
+        STEPPER => about_stepper()
+        STICKER => about_fest()
+        JNB => about_jogja()
+        BENGAWAN => about_bengawan()
+        _ => about_amp()
+    }
+}
+
+priv fn fact(name: str, text: str) -> Note { Note { name: name.clone(), text: text.clone() } }
+
+priv fn card(title: str, curve: Curve, text: str) -> Card { Card { title: title.clone(), curve, text: text.clone() } }
+
+/// What one knob does.
+priv fn dial(which: u64, text: str) -> Control { Control { name: "", knobs: [which], text: text.clone() } }
+
+/// Several knobs that do the same, under one name.
+priv fn dials(name: str, knobs: [u64], text: str) -> Control { Control { name: name.clone(), knobs: knobs.to_vec(), text: text.clone() } }
+
+/// A button, a pedal or something else to press.
+priv fn push_on(name: str, text: str) -> Control { Control { name: name.clone(), knobs: [], text: text.clone() } }
+
+priv fn about_keys() -> Article {
+    Article {
+        short: "A small electronic organ. Hold a key, and the tone stays for as long as you hold it."
+        facts: [fact("Family", "Electronic organ, synthesizer"), fact("Born", "1930s"), fact("People", "Laurens Hammond, Robert Moog, Wendy Carlos"), fact("Hear it", "Terry Riley, A Rainbow in Curved Air")]
+        parts: [
+            fact("What it is", "Every key starts a voice made of a few simple waves. Two of them are almost in tune, but not quite. They drift against each other, and that slow beating makes the sound wide and alive. Five notes can sound at once.")
+            fact("Where it comes from", "Laurens Hammond sold his electric organ from 1935, and Robert Moog's synthesizers followed in the 1960s. Neither needs a string or a pipe. A voltage swings, and a loudspeaker makes the air swing along.")
+            fact("On stage", "In experimental music a keyboard is often a source and not a soloist. One long chord can feed a whole table of tapes and pedals. Some players tape a key down and walk away.")
+            fact("Try this", "Play slow notes with the keys A to L, and record them on a Walkman. Then let go: the tape plays on without you.")
+        ]
+        words: [fact("Voice", "One note that an instrument can play at a time. This one has five"), fact("Beating", "The slow throb of two tones that are nearly the same")]
+        also: [TAPE_A, DRONE, KALIMBA]
+        cards: [
+            card("A key", .Sine, "Each key asks for its own pitch. Shorter waves sound higher.")
+            card("Layers", .Chord, "A few waves sound together, not perfectly in tune.")
+            card("Rise and fade", .Fade, "The note swells when you press, and dies away after you let go.")
+            card("Tone", .Soft, "A filter rounds off the sharp edges, so the sound gets softer.")
+        ]
+        again: .None
+        like: "A small choir. Everybody sings the same note, but nobody is exactly in tune. That is why a choir sounds warmer than one voice."
+        controls: [dial(0, "Left is soft and dark, right is bright"), dial(1, "How long a note hangs on after you let go"), dial(2, "How loud the whole box is"), push_on("A to L", "The white keys. The row above has the black")]
+    }
+}
+
+priv fn about_line() -> Article {
+    Article {
+        short: "The way in for the world outside: your voice, a spring, a bottle, the street."
+        facts: [fact("Family", "Microphone input"), fact("Born", "1870s"), fact("People", "Emile Berliner, David Hughes, John Cage"), fact("Hear it", "John Cage, Cartridge Music")]
+        parts: [
+            fact("What it is", "A microphone turns shaking air into a shaking voltage. LINE IN takes it from the input of your Mac and puts it on a cable. From there every box on the desk can bend it, repeat it or chop it up.")
+            fact("Where it comes from", "Microphones grew up with the telephone. Noise makers like a cheaper kind: the contact microphone, a small disc taped to an object. It doesn't hear the air. It hears the object itself, so a metal sheet, a fence or a bicycle wheel becomes an instrument.")
+            fact("On stage", "For Cartridge Music, in 1960, John Cage had small objects put into record player cartridges and scraped. Tiny sounds became huge. Much of today's homemade noise gear still works like that.")
+            fact("Try this", "Put on headphones, or it may howl. Switch it on, tap the table, and send that through the DELAY. Or let your voice fire the TESLA COIL.")
+        ]
+        words: [fact("Contact mic", "Hears shaking in solid things, not in air"), fact("Gain", "How much louder a small signal is made"), fact("Howl", "What happens when a microphone hears its own speaker")]
+        also: [KALIMBA, DELAY, TESLA]
+        cards: [
+            card("The world", .Voice, "Somebody speaks, knocks or scrapes, and the air shakes.")
+            card("Microphone", .Ghost, "It follows the shaking and makes a tiny voltage of it.")
+            card("Rumble cut", .Ghost, "Steps, wind and hum are too low to be of use. They go away.")
+            card("Gain", .Voice, "Makes the small signal strong enough for the other boxes.")
+        ]
+        again: .None
+        like: "An ear on a cable. What it hears isn't music yet. That depends on what you hold in front of it, and on where the cable goes."
+        controls: [dial(0, "How much louder it gets. Start low"), push_on("Switch", "Starts listening. It is off at first")]
+    }
+}
+
+priv fn about_loops() -> Article {
+    Article {
+        short: "A piece of tape, glued end to start. What you record comes round again, and again, and again."
+        facts: [fact("Family", "Tape loop"), fact("Born", "1940s"), fact("People", "Halim El-Dabh, Pierre Schaeffer, Steve Reich, Brian Eno"), fact("Hear it", "William Basinski, The Disintegration Loops")]
+        parts: [
+            fact("What it is", "A tape loop has no beginning and no end. New sound lands on top of what is there already, and old sound slowly wears out. At normal speed this one takes about four seconds for a turn.")
+            fact("Where it comes from", "Halim El-Dabh bent recorded voices in Cairo in 1944. Pierre Schaeffer built music from recordings in Paris from 1948. In It's Gonna Rain (1965) Steve Reich let two equal loops of a voice drift apart. Brian Eno made Music for Airports (1978) with loops more than 20 metres long.")
+            fact("On stage", "With a loop, one person can play along with their own past. William Basinski recorded his old loops while they crumbled, and the falling apart became the piece.")
+            fact("Try this", "Press the red button, play a few notes into it, and press it again. Then turn SPEED slowly to the left: lower, slower, and in the end backwards.")
+        ]
+        words: [fact("Loop", "Something that ends where it begins"), fact("Tape head", "The small magnet that writes or reads the tape"), fact("Wow", "A slow wobble of the pitch, from an unsteady motor")]
+        also: [TAPE_B, LOOPER, ECHO]
+        cards: [
+            card("Record", .Voice, "The red button lets new sound onto the tape.")
+            card("The loop", .Loop, "The tape goes round. What was there is still there.")
+            card("Play head", .Wobble, "It reads the tape. A faster tape sounds higher.")
+            card("Age", .Hiss, "Hiss, and a motor that isn't quite steady.")
+        ]
+        again: .Some(Again { from: 1, to: 1, text: "each time round, a little quieter and duller" })
+        like: "A notebook with one page. You can always write more on it, but never on a clean sheet, and the old words fade."
+        controls: [dial(0, "Speed and pitch together. Far left is backwards"), dial(1, "How much the weak motor wobbles"), dial(2, "Older tape is duller and hisses more"), dial(3, "How loud the tape plays"), push_on("Red button", "Records on top of the loop"), push_on("Eject", "A new, empty tape"), push_on("The cassette", "Click it to load a sound file and cut a loop")]
+    }
+}
+
+priv fn about_cassettes() -> Article {
+    Article {
+        short: "A pocket cassette player, used as an instrument. Its faults are the best part."
+        facts: [fact("Family", "Cassette player"), fact("Born", "Cassette 1963, Walkman 1979"), fact("People", "Randall Taylor (Amulets), and countless home tapers"), fact("Hear it", "Amulets, Ambient Walkman Symphony")]
+        parts: [
+            fact("What it is", "One motor pulls the tape, and one small head reads it. Change the speed of the motor, and the pitch changes along with it. The motor wobbles, the tape hisses, and that is exactly why people still love it.")
+            fact("Where it comes from", "Philips showed the compact cassette in 1963, and Sony sold the first Walkman on 1 July 1979. Anybody could copy a tape at home. So punk, metal and noise scenes all over the world used cassettes as their own record label, and many still do.")
+            fact("On stage", "Randall Taylor, who plays as Amulets, puts cassette loops, four-track recorders and Walkmans on a table and mixes them by hand. Each player is a slow, sleepy musician with one thing to say.")
+            fact("Try this", "Let this one run next to the TL-2. The two loops aren't equally long, so they keep meeting in new ways. Brian Eno's trick, in your pocket.")
+        ]
+        words: [fact("Octave", "Twice as fast, and it sounds like the same note, but higher"), fact("Hiss", "The sound of the tape itself, with nothing on it")]
+        also: [TAPE_A, NEO, LOOPER]
+        cards: [
+            card("Cassette", .Loop, "A loop of tape in a plastic shell, or a sound file of yours.")
+            card("Motor", .Wobble, "Half speed is an octave lower, and twice as long.")
+            card("Play head", .Soft, "A small head misses the highest treble. It sounds soft.")
+            card("Hiss", .Hiss, "The tape itself makes noise, like rain in the background.")
+        ]
+        again: .None
+        like: "An old photo. It is less exact than what was there, and for that reason it feels like a memory."
+        controls: [dial(0, "Speed and pitch together. Far left is backwards"), dial(1, "How much the weak motor wobbles"), dial(2, "Older tape is duller and hisses more"), dial(3, "How loud the tape plays"), push_on("Red button", "Records on top of the loop"), push_on("Eject", "A new, empty tape"), push_on("The cassette", "Click it to load a sound file and cut a loop")]
+    }
+}
+
+priv fn about_mixer() -> Article {
+    Article {
+        short: "Where everything on the table meets. Four sounds go in, and one comes out."
+        facts: [fact("Family", "Mixing desk"), fact("Born", "Radio and film studios"), fact("People", "King Tubby, Toshimaru Nakamura"), fact("Hear it", "Toshimaru Nakamura, No-Input Mixing Board")]
+        parts: [
+            fact("What it is", "A mixer adds sounds up. Each channel has a fader for how loud, and a knob for how bright. It makes no sound of its own, but it decides what the room hears, and when.")
+            fact("Where it comes from", "Mixers were built for studios, to balance voices and instruments. In Jamaica in the 1970s King Tubby played his like an instrument: he dropped voices out, threw them into echo, and so helped to invent dub and the remix.")
+            fact("On stage", "Toshimaru Nakamura went further. He plugs the mixer's output into its own input and plays nothing but the whistle and crackle of that circle. He calls it the no-input mixing board.")
+            fact("Try this", "Run MASTER into WARM, and WARM back into a free channel. Play a note and open that fader slowly. The circle begins to sing by itself. Careful, it gets loud.")
+        ]
+        words: [fact("Channel", "The way of one sound through the mixer"), fact("Dub", "Music made by taking a finished song apart on the mixer"), fact("No-input", "Playing a mixer with nothing plugged in but itself")]
+        also: [WARM, ECHO, AMP]
+        cards: [
+            card("Four jacks", .Voice, "Each cable brings the sound of one box.")
+            card("Tone", .Soft, "Turn it down to make room for the brighter ones.")
+            card("Faders", .Ghost, "The loudest one is in front. The quiet ones stand behind.")
+            card("Sum", .Layers, "All of them added up, as one sound.")
+        ]
+        again: .None
+        like: "The cook in a kitchen. The ingredients are ready, but how much of each goes in, and when, decides what it tastes like."
+        controls: [dials("TONE 1 to 4", [0, 2, 4, 6], "How bright each channel is"), dials("LEVEL 1 to 4", [1, 3, 5, 7], "How loud each channel is"), dial(8, "How loud all of it is together"), push_on("M", "Mute: silences one channel at once")]
+    }
+}
+
+priv fn about_warm() -> Article {
+    Article {
+        short: "Distortion: push a sound until it can't get any louder, and it turns thick and rough."
+        facts: [fact("Family", "Overdrive, distortion, fuzz"), fact("Born", "About 1950, by accident"), fact("People", "Willie Kizart, Link Wray, Jimi Hendrix"), fact("Hear it", "Link Wray, Rumble")]
+        parts: [
+            fact("What it is", "Every circuit has a ceiling. When a wave is too tall for it, the top is pressed flat. The flattened wave has new, higher tones in it that weren't there before. A little of that sounds warm. A lot of it sounds like a saw.")
+            fact("Where it comes from", "It began as a fault. The guitar amp on Rocket 88 (1951) had a damaged speaker, and the band liked it. For Rumble (1958) Link Wray punched holes in his speaker with a pencil. In the 1960s the same fault came in a box: the fuzz pedal.")
+            fact("On stage", "For noise musicians distortion isn't an effect on the sound, it is the sound. A whisper, a spring or a broken radio becomes a wall. Many build their own pedals, because the circuit is small and cheap.")
+            fact("Try this", "Send one clean note of KEYS through it and turn HEAT up. Then play two notes at once. They rub against each other and make a third one.")
+        ]
+        words: [fact("Clipping", "Cutting off the top of a wave that is too tall"), fact("Overtones", "Higher tones inside a sound. They give it its colour"), fact("Fuzz", "Clipping so hard that hardly any wave is left")]
+        also: [AMP, DRONE, MIXER]
+        cards: [
+            card("In", .Sine, "A round and quiet wave comes in.")
+            card("Heat", .Loud, "It is made much louder than the ceiling allows.")
+            card("Bend", .Flat, "The peaks are pressed flat. New overtones appear.")
+            card("Tone", .Soft, "Takes away what hurts the ears.")
+        ]
+        again: .None
+        like: "A crowd under a low roof. The harder everybody jumps, the more heads hit the ceiling, and the louder the bang."
+        controls: [dial(0, "How hard the sound hits the ceiling"), dial(1, "Left is muffled, right has more bite"), dial(2, "How loud it is afterwards"), push_on("Foot switch", "Off: the sound passes unchanged")]
+    }
+}
+
+priv fn about_echo() -> Article {
+    Article {
+        short: "A tape machine that plays back what you did a moment ago, darker each time."
+        facts: [fact("Family", "Tape echo"), fact("Born", "1950s"), fact("People", "Ray Butts, Mike Battle, King Tubby"), fact("Hear it", "Augustus Pablo, King Tubbys Meets Rockers Uptown")]
+        parts: [
+            fact("What it is", "Sound is recorded on a moving tape. A little further on, another head plays it back, and that is the echo. Send the echo onto the tape again, and it repeats. Each copy of a copy loses some treble, so the echoes sink into the dark.")
+            fact("Where it comes from", "Ray Butts built a tape echo into a guitar amp in the 1950s. Mike Battle's Echoplex came in 1959, and Roland's Space Echo in 1974. In Kingston, King Tubby made echo the main character of a song, and called it dub.")
+            fact("On stage", "An echo machine is played with its knobs. Turn the feedback up until it grows by itself, bend its pitch with the time, and catch it just before it gets too much. That moment is a solo.")
+            fact("Try this", "Play one short note. Turn FEED nearly all the way up, and then move TIME slowly. The repeats climb and fall like a siren.")
+        ]
+        words: [fact("Feedback", "Sending what comes out back to where it went in"), fact("Self-oscillation", "When it goes round so strongly that it never stops")]
+        also: [DELAY, HALO, TAPE_A]
+        cards: [
+            card("In", .Pluck, "One short sound arrives.")
+            card("Record", .Pluck, "It is written on a tape that never stops moving.")
+            card("Play back", .Late, "A second head reads it a moment later.")
+            card("Mix", .Echo, "You hear the sound, and the echo after it.")
+        ]
+        again: .Some(Again { from: 2, to: 1, text: "round again, quieter and darker" })
+        like: "Calling into a valley. The further away the hill is, the later the answer comes, and each answer is less clear than the last."
+        controls: [dial(0, "How long until the repeat. Moving it bends the pitch"), dial(1, "How many repeats. Far right never ends"), dial(2, "How loud the repeats are"), push_on("Foot switch", "Off: only the plain sound is left")]
+    }
+}
+
+priv fn about_halo() -> Article {
+    Article {
+        short: "Reverb: the sound of a room around you, from a bathroom to a cave without end."
+        facts: [fact("Family", "Reverb"), fact("Born", "Echo chambers, then springs in 1939"), fact("People", "Laurens Hammond, Bill Putnam, Pauline Oliveros"), fact("Hear it", "Pauline Oliveros, Deep Listening")]
+        parts: [
+            fact("What it is", "Clap in a church, and the sound comes back from every wall, thousands of times, too fast to count. That cloud of tiny echoes is called reverb. It tells your ears how large a room is, even with your eyes shut.")
+            fact("Where it comes from", "Studios used to put a speaker and a microphone in an empty room. Bill Putnam used a bathroom. Laurens Hammond patented a reverb made of springs in 1939. HALO uses a later idea, and one of the people behind it is Miller Puckette, who also made Pure Data, the engine of this desk.")
+            fact("On stage", "Pauline Oliveros and her friends recorded Deep Listening in an empty underground water tank, where a sound hangs for about 45 seconds. They played with the room as if it were one more musician.")
+            fact("Try this", "Pluck one note of the KALIMBA into HALO with SIZE far to the right. Wait until it is gone before you play the next. Silence is part of it.")
+        ]
+        words: [fact("Dry and wet", "The plain sound, and the sound of the room"), fact("Decay", "How long it takes until the room is quiet again")]
+        also: [ECHO, KALIMBA, FOG]
+        cards: [
+            card("In", .Pluck, "One short sound, dry, as if in an empty field.")
+            card("Four walls", .Echo, "Four echoes, each from a different distance.")
+            card("Crossing", .Crowd, "Every echo makes new echoes in all the others.")
+            card("Halo", .Hall, "Too many to count: you hear a room.")
+        ]
+        again: .Some(Again { from: 2, to: 1, text: "round again, until it is gone" })
+        like: "A stone in a pond. One splash, then rings. The rings hit the edge and come back through each other, until the whole water trembles."
+        controls: [dial(0, "How long the sound hangs in the room"), dial(1, "More of the room, less of the plain sound"), push_on("Foot switch", "Off: the room is gone")]
+    }
+}
+
+priv fn about_amp() -> Article {
+    Article {
+        short: "The last box. It turns the work of the whole table into moving air."
+        facts: [fact("Family", "Amplifier and loudspeaker"), fact("Born", "Guitar amps: early 1930s"), fact("People", "Leo Fender, Jim Marshall, Eliane Radigue"), fact("Hear it", "Jimi Hendrix, Star Spangled Banner")]
+        parts: [
+            fact("What it is", "A small voltage can't push any air. The amplifier makes a strong copy of it, the magnet in the speaker pulls and pushes a paper cone, and the cone moves the air. Nothing on this desk can be heard without a cable to the AMP.")
+            fact("Where it comes from", "Guitarists wanted to be heard over a dance band. But an amp does more than make things louder, and soon people played the amp as much as the guitar.")
+            fact("On stage", "Hold a guitar or a microphone close to its own speaker, and the sound goes round and starts to howl. That is feedback. The Beatles began a single with it in 1964. Jimi Hendrix made melodies of it, and Eliane Radigue made long, quiet pieces. Small amps on batteries carry noise concerts into the street, as Jogja Noise Bombing does in Yogyakarta.")
+            fact("Try this", "Listen to one box alone, and turn WIDTH from left to right. The sound steps out of the speaker and stands around you.")
+        ]
+        words: [fact("Feedback", "A speaker that is heard by what feeds it"), fact("Tube", "A glass part that gets warm, and bends loud sound softly"), fact("Stereo", "Two speakers that don't say quite the same")]
+        also: [MIXER, WARM, JNB]
+        cards: [
+            card("In", .Voice, "Two jacks, for the whole table.")
+            card("Width", .Wide, "Left and right get slightly different copies.")
+            card("Tube", .Flat, "Rounds off peaks that are too tall.")
+            card("Speakers", .Voice, "The cone moves, and so does the air in your room.")
+        ]
+        again: .None
+        like: "A megaphone for electricity. The message stays the same, but now the whole street can hear it, and the megaphone has a voice too."
+        controls: [dial(0, "From the middle only to all around you"), dial(1, "The last volume. Start low, save your ears"), push_on("Lower jack", "For most sounds: with width and tube"), push_on("Upper jack", "Plays a sound just as it is")]
+    }
+}
+
+priv fn about_neo() -> Article {
+    Article {
+        short: "A whole song in one line of arithmetic, played by a chip that costs less than a snack."
+        facts: [fact("Family", "Bytebeat synthesizer"), fact("Born", "Yogyakarta 2013, the Neo 2017"), fact("People", "Makers around Lifepatch, Hackteria and SGMK. Viznut for bytebeat"), fact("Hear it", "Viznut's bytebeat videos of 2011")]
+        parts: [
+            fact("What it is", "A counter called t goes up thousands of times a second. For every t a short formula gives a number, and that number is the sound. There are no notes and no samples. Change one sign, and a new piece of music falls out.")
+            fact("Where it comes from", "In 2011 Viznut, a programmer from Finland, showed that such tiny formulas make surprising music: bytebeat. In 2013 makers from Indonesia and Switzerland met at Lifepatch in Yogyakarta and put it on a small chip in an old cassette case. That was the 8Bit Mixtape.")
+            fact("On stage", "It is a synthesizer that you solder yourself in a workshop, and then play the same evening. New programs go into the real Neo as sound, from a phone or a cassette.")
+            fact("Try this", "Press NEXT to hear the formulas that are in it, and turn P. Then click the display and write t*(t>>8). Nobody knows in advance what comes out, and that is the fun.")
+        ]
+        words: [fact("Bit", "A 0 or a 1. Eight of them make 256 different numbers"), fact("Bytebeat", "Music from one short formula"), fact("Shift >>", "Halves a number so many times. In time, that means slower")]
+        also: [TAPE_B, BENJOLIN, STEPPER]
+        cards: [
+            card("Counter", .Saw, "It counts 1, 2, 3 and never stops. That is t.")
+            card("Formula", .Bits, "Your line of arithmetic makes a number of every t.")
+            card("8 bits", .Levels, "Only 256 heights are possible. Too high starts again at 0.")
+            card("Sound", .Bits, "The numbers move the speaker, rough and edgy.")
+        ]
+        again: .None
+        like: "A knitting pattern. The rule is one line long, but follow it for an hour, and there is a whole jumper that nobody drew."
+        controls: [dial(0, "How fast it counts: pitch and tempo at once"), dial(1, "A number p that the formula may use"), dial(2, "How loud the chip is"), push_on("NEXT", "The next formula in its memory"), push_on("BIT", "From 8 bits to 1: only on and off"), push_on("LED", "Another light show"), push_on("The display", "Click it to write your own formula")]
+    }
+}
+
+priv fn about_delay() -> Article {
+    Article {
+        short: "A short memory. It repeats what you played, in time, or holds it for ever."
+        facts: [fact("Family", "Digital delay"), fact("Born", "Small enough for a pedal in 1984"), fact("People", "Wukir Suryadi, and nearly every pedal board"), fact("Hear it", "Senyawa, Alkisah")]
+        parts: [
+            fact("What it is", "A delay writes sound into a memory and reads it again a moment later. Short times make a sound fatter, longer ones make an echo, and repeats that fit the beat turn one note into a rhythm.")
+            fact("Where it comes from", "First it was done with tape. In the 1970s a chip passed the sound along from one tiny cell to the next, like buckets at a fire. Digital memory followed. It made clean copies, and it could keep them as long as you like.")
+            fact("On stage", "Senyawa are two people from Java: Rully Shabara's voice, and instruments that Wukir Suryadi builds from bamboo and farm tools. Pedals make them sound as large as a storm. A delay gives one person a second pair of hands.")
+            fact("Try this", "Tap TAP in time with what you play. Then press HOLD in the middle of a sound. It stays as a floor, and you can play something new beside it.")
+        ]
+        words: [fact("Tap tempo", "Setting the time by clicking along with the music"), fact("Dotted", "A repeat that falls just beside the beat, and makes it roll")]
+        also: [ECHO, LOOPER, LINE]
+        cards: [
+            card("In", .Pluck, "New sound comes in.")
+            card("Memory", .Late, "The last two seconds are always in it.")
+            card("Tone", .Late, "Each repeat can be a little darker than the one before.")
+            card("Mix", .Echo, "The plain sound and its repeats together.")
+        ]
+        again: .Some(Again { from: 2, to: 1, text: "round again, as often as FEED says" })
+        like: "Talking to a parrot. It says what you just said, and if you let it, it also repeats itself."
+        controls: [dial(0, "How long until the repeat"), dial(1, "How many repeats there are"), dial(2, "How bright the repeats are"), dial(3, "How loud the repeats are"), push_on("TAP", "Click in time to set the delay"), push_on("HOLD", "Repeats what is in it for ever")]
+    }
+}
+
+priv fn about_drone() -> Article {
+    Article {
+        short: "Six simple buzzing tones that never stop. The music is in how they rub against each other."
+        facts: [fact("Family", "DIY noise box, drone synthesizer"), fact("Born", "1970s, from computer chips"), fact("People", "Stanley Lunetta, Nicolas Collins, Lintang Radittya"), fact("Hear it", "Merzbow, Pulse Demon")]
+        parts: [
+            fact("What it is", "An oscillator switches on and off, many times a second, and that is a buzz. Put six next to each other, tune them nearly the same, and the buzz begins to beat, throb and growl. Nothing happens, and still there is always something new to hear.")
+            fact("Where it comes from", "Stanley Lunetta built instruments from cheap logic chips, never meant for music. People still call such boxes Lunettas. One chip, the 40106, gives six oscillators for the price of a sweet. Nicolas Collins taught many people to build them in workshops, and in Yogyakarta Lintang Radittya builds his own line of synthesizers.")
+            fact("On stage", "A drone is a floor to stand on, or a wall to push against. Touch the bare contacts, and your skin becomes part of the circuit. Play it slowly. Ten minutes is a short piece.")
+            fact("Try this", "Switch on 1 and 2 only, and tune them as close as you can. Listen to the slow beat between them. Then hold the copper plate.")
+        ]
+        words: [fact("Drone", "A tone that stays, while everything else changes"), fact("Square wave", "Only on or off. The simplest sound a chip can make"), fact("Touch contact", "Bare metal that lets your skin join the circuit")]
+        also: [BENJOLIN, WARM, TESLA]
+        cards: [
+            card("Battery", .Wobble, "All six share one. When it dies, they sink together.")
+            card("Oscillators", .Square, "Six switches that flip on and off at their own pitch.")
+            card("Filter", .Soft, "A slow hand opens and closes the treble.")
+            card("Dirt", .Flat, "Too loud on purpose, so that the tones grind together.")
+        ]
+        again: .None
+        like: "Six fridges in one room. Alone each one is boring. Together they hum a chord, and after a while you start to hear voices."
+        controls: [dials("PITCH 1 to 6", [0, 1, 2, 3, 4, 5], "One for each oscillator"), dial(6, "A dying battery: pitches sink and wander"), dial(7, "Oscillators shake each other"), dial(8, "How much treble gets through"), dial(9, "How far the slow wave moves the treble"), dial(10, "How fast that slow wave is"), dial(11, "From a clean hum to a growl"), dial(12, "How loud the box is"), push_on("Copper plate", "Hold your finger on it: pitches jump"), push_on("Switches", "Turn single oscillators on and off")]
+    }
+}
+
+priv fn about_benjolin() -> Article {
+    Article {
+        short: "A box that plays itself. It makes patterns that nearly repeat, and then they don't."
+        facts: [fact("Family", "Chaotic synthesizer"), fact("Born", "About 2009, the Netherlands"), fact("People", "Rob Hordijk, who died in 2022"), fact("Its name", "Banjo and violin, in one word")]
+        parts: [
+            fact("What it is", "Two oscillators look at each other. One asks the question, the other says when to look, and out of that comes a row of steps that changes both of them again. It isn't random, and it isn't a tune. It behaves, like weather or an animal.")
+            fact("Where it comes from", "Rob Hordijk designed it for a workshop, as something to build in about four hours. He called it bent by design: other people break toys open to find such sounds, and he built them in from the start. He shared the circuit, and builders all over the world still make it.")
+            fact("On stage", "You don't play a Benjolin, you talk with it. Turn one knob a little, and wait for the answer. Players often leave it alone for minutes, and step in when it gets stuck on something good.")
+            fact("Try this", "Turn both RUN knobs up and listen. When you hear a pattern that you like, press LOOP. It keeps the last eight steps until you let it go.")
+        ]
+        words: [fact("Oscillator", "A part that swings back and forth by itself"), fact("Rungler", "Hordijk's word for the part that turns two tones into steps"), fact("Shift register", "A row of memory places. At each tick, all move on by one")]
+        also: [DRONE, NEO, FOG]
+        cards: [
+            card("Two tones", .Sine, "Oscillators A and B, from very slow to very high.")
+            card("Rungler", .Steps, "B is the clock. A decides which step comes next.")
+            card("Compare", .Pulse, "Which of the two is higher now? That makes the sound.")
+            card("Filter", .Ring, "It rings, and the steps move its pitch.")
+        ]
+        again: .Some(Again { from: 1, to: 0, text: "the steps bend the pitch of both tones" })
+        like: "Two people who finish each other's sentences. Neither of them knows where the story goes, but it always sounds as if they did."
+        controls: [dials("PITCH A, B", [0, 3], "How fast each of the two tones is"), dials("RUN A, B", [1, 4], "How much the steps bend that tone"), dials("CROSS A, B", [2, 5], "How much the other tone bends it"), dial(6, "The pitch where the filter rings"), dial(7, "How long the filter rings"), dial(8, "How much tone B moves the filter"), dial(9, "How much the steps move the filter"), dial(10, "How loud the box is"), push_on("LOOP", "Repeats the last eight steps")]
+    }
+}
+
+priv fn about_fog() -> Article {
+    Article {
+        short: "It cuts sound into tiny grains and throws them in the air. A moment becomes a cloud."
+        facts: [fact("Family", "Granular processor"), fact("Born", "Idea 1947, the module Clouds 2014"), fact("People", "Dennis Gabor, Iannis Xenakis, Curtis Roads, Barry Truax, Emilie Gillet"), fact("Hear it", "Curtis Roads, Point Line Cloud")]
+        parts: [
+            fact("What it is", "FOG keeps the last moments of sound in a memory and plays short pieces of it, each shorter than a blink. Many of them at once melt together. You can stretch a second into a minute, or freeze it and walk around in it.")
+            fact("Where it comes from", "The physicist Dennis Gabor said in 1947 that every sound can be made of grains. Iannis Xenakis cut them from tape by hand. Curtis Roads used a computer in the 1970s, and Barry Truax made it work live in 1986. Emilie Gillet's Clouds put it into a small module, and gave its plans away. FOG is made after those.")
+            fact("On stage", "Feed it something ordinary, like a voice, a kalimba or a door. Freeze it at the right moment. What stays is a place, not a sound, and the rest of the set can happen inside it.")
+            fact("Try this", "Pluck the KALIMBA into it and press FREEZE. Now turn PLACE slowly: you walk through the last second. SIZE decides if it is rain or mist.")
+        ]
+        words: [fact("Grain", "A piece of sound so short that it has no melody"), fact("Texture", "What many small sounds become when you stop counting"), fact("Spectral", "Taking a sound apart by pitch, and not by time")]
+        also: [KALIMBA, HALO, LOOPER]
+        cards: [
+            card("Recorder", .Voice, "The last second is always in the memory.")
+            card("Cut", .Grains, "Tiny pieces are taken from it, from near or far back.")
+            card("Scatter", .Cloud, "Many at once, higher or lower, left and right.")
+            card("Room", .Hall, "Reverb melts them into one cloud.")
+        ]
+        again: .Some(Again { from: 2, to: 0, text: "grains made of grains, with FEED" })
+        like: "Sand. Throw one grain, and nobody notices. Throw a handful, and you see a shape in the wind that no single grain has."
+        controls: [dial(0, "How far back in the memory it looks"), dial(1, "How long each grain is"), dial(2, "Higher or lower"), dial(3, "How many. Left even, right at random"), dial(4, "Hard or soft edges, at last a blur"), dial(5, "How much goes round again"), dial(6, "How large the room is"), dial(7, "From the plain sound to the cloud"), dial(8, "How far grains fly left and right"), push_on("FREEZE", "Stops recording and keeps this moment"), push_on("Mode", "Grains, stretch, delay or spectral"), push_on("8 or 16 bit", "Rough with more memory, or clean")]
+    }
+}
+
+priv fn about_tesla() -> Article {
+    Article {
+        short: "Small lightning that plays notes. There is no speaker: the spark itself is the sound."
+        facts: [fact("Family", "Singing Tesla coil"), fact("Born", "Coil 1891, music about 2006"), fact("People", "Nikola Tesla, Joe DiPrima, Steve Ward, Oliver Greaves"), fact("Hear it", "Bjork, Thunderbolt")]
+        parts: [
+            fact("What it is", "A spark heats the air so fast that it bangs. One bang is a click. A hundred in a second are a tone, and two hundred are the same tone an octave higher. So a coil that sparks in time can play a melody.")
+            fact("Where it comes from", "Nikola Tesla built his coil in 1891, in search of electricity without wires. More than a hundred years later, people in Texas and elsewhere taught large coils to spark at the speed of musical notes. Bjork used one as the bass of Thunderbolt, in 2011.")
+            fact("On stage", "It smells of ozone, it flickers, and it only knows loud and louder. A real one is dangerous: it can kill, and it can break hearing aids, pacemakers and every phone nearby. This one only bites your ears.")
+            fact("Try this", "Plug KEYS into it and press the button for music. Now the coil sings your tune. Hold FIRE for more than is good for it.")
+        ]
+        words: [fact("Arc", "Electricity that jumps through the air"), fact("Ozone", "The sharp smell near a spark")]
+        also: [KEYS, DRONE, LINE]
+        cards: [
+            card("When", .Clock, "A clock says when to spark. Or your music does.")
+            card("Spark", .Spark, "The air gets hot, pushes out, and falls back: a click.")
+            card("Ring", .Ring, "Each click also makes the coil and its case ring.")
+            card("Tone", .Buzz, "Enough clicks in a second, and you hear a note.")
+        ]
+        again: .None
+        like: "A stick along a fence. Walk slowly, and you hear each post. Run, and the knocks melt into a tone."
+        controls: [dial(0, "Sparks in a second: that is the pitch"), dial(1, "How long and how fat each spark is"), dial(2, "How uneven the sparks are"), dial(3, "The pitch at which the metal rings"), dial(4, "How loud it is"), push_on("FIRE", "Hold it for big and wild sparks"), push_on("Music", "The IN jack plays it, not the clock")]
+    }
+}
+
+priv fn about_looper() -> Article {
+    Article {
+        short: "Play something, press a pedal, and it repeats. Add more on top, and you are a band."
+        facts: [fact("Family", "Loop pedal"), fact("Born", "1960s with two tape machines"), fact("People", "Terry Riley, Pauline Oliveros, Robert Fripp, Brian Eno"), fact("Hear it", "Fripp and Eno, No Pussyfooting")]
+        parts: [
+            fact("What it is", "A looper records as long as you want, and then plays that piece again and again. Each time you press ADD, a new layer lands on top. Your feet do the recording, so your hands can go on playing.")
+            fact("Where it comes from", "In the 1960s Terry Riley and Pauline Oliveros let one tape run through two machines: the first recorded, the second played it seconds later and sent it back. Robert Fripp and Brian Eno used the same trick with a guitar. Today it fits in a pedal.")
+            fact("On stage", "One voice, one drum or one bamboo string can fill a hall with it. The danger is that it only grows. Good loop players take away as much as they add: undo, silence, and then again from nothing.")
+            fact("Try this", "Press the left pedal, play, and press it again. Add two layers, then set SPEED to half and press REV. Your own playing comes back as something you never played.")
+        ]
+        words: [fact("Overdub", "A new layer on top of what is there already"), fact("Seam", "The place where the end meets the start. You shouldn't hear it")]
+        also: [TAPE_A, DELAY, STEPPER]
+        cards: [
+            card("First round", .Voice, "You play. The pedal decides where the loop ends.")
+            card("The loop", .Loop, "It plays that piece over and over, without a gap.")
+            card("Layers", .Layers, "New sound goes on top, as often as you like.")
+            card("Twist", .Wobble, "Half speed, double speed, or backwards.")
+        ]
+        again: .Some(Again { from: 2, to: 1, text: "round again, with what you added" })
+        like: "Building a wall alone. Each round you put one more row on it, and the lower rows hold up the new ones."
+        controls: [dial(0, "How loud the loop is next to you"), dial(1, "Old layers get quieter each time round"), dial(2, "Half speed to double speed"), push_on("Left pedal", "Record, play, add. Key 1"), push_on("Right pedal", "Stop. Hold it to clear the loop. Key 2"), push_on("UNDO", "Takes the last layer away. Key 3"), push_on("REV", "Plays backwards")]
+    }
+}
+
+priv fn about_kalimba() -> Article {
+    Article {
+        short: "Metal tongues on a wooden board, played with the thumbs, and here with a pickup."
+        facts: [fact("Family", "Lamellophone, thumb piano"), fact("Born", "Africa: metal tines for 1300 years"), fact("People", "Mbira players of Zimbabwe, Hugh Tracey, Mingiedi Mawangu"), fact("Hear it", "Konono No 1, Congotronics")]
+        parts: [
+            fact("What it is", "Each tine is a thin bar that is held at one end. Push the free end down, let it slip, and it swings. Long tines are low and short ones high. The wooden board makes them loud enough to hear.")
+            fact("Where it comes from", "Tines of wood or bamboo are about 3000 years old in West Africa, and metal ones about 1300 years in the Zambezi valley. The mbira of Zimbabwe is played at ceremonies, and the rattle of shells or bottle caps belongs to its sound. Hugh Tracey sold a simpler one from the 1950s, and called it kalimba.")
+            fact("On stage", "In Kinshasa, Konono No 1 wanted their likembe to be heard in the street. They made pickups out of magnets from old cars, and the amps roared. It sounded like a rave, on an instrument that is older than electricity.")
+            fact("Try this", "Drag across the tines for a whole sweep. Then turn DRIVE and BUZZ up, and send it through the ECHO. That is the street, and not the parlour.")
+        ]
+        words: [fact("Tine", "One of the metal tongues"), fact("Mbira", "A family of these instruments, with its own music and its own meaning"), fact("Piezo", "A disc that turns shaking into voltage")]
+        also: [FOG, ECHO, LINE]
+        cards: [
+            card("Thumb", .Clock, "You bend a tine and let it slip: one short push.")
+            card("Tine", .Pluck, "It swings at its own pitch, and slowly comes to rest.")
+            card("Board", .Ring, "The wood knocks, and the caps on it rattle.")
+            card("Pickup", .Hot, "A disc under the board feels it all, and a preamp heats it.")
+        ]
+        again: .None
+        like: "A ruler on the edge of a table. Hold it down, flick the end, and it hums. Pull it in, and the hum goes up."
+        controls: [dial(0, "All tines higher or lower together"), dial(1, "How long a tine rings"), dial(2, "How much the bottle caps rattle"), dial(3, "From a clean preamp to a dirty one"), dial(4, "How loud it is"), push_on("The tines", "Click one, or drag across. Tips are louder")]
+    }
+}
+
+priv fn about_stepper() -> Article {
+    Article {
+        short: "A machine that remembers a rhythm, so that your hands are free for everything else."
+        facts: [fact("Family", "Step sequencer, drum machine"), fact("Born", "1940s"), fact("People", "Raymond Scott, Don Buchla, Ikutaro Kakehashi"), fact("Hear it", "Afrika Bambaataa, Planet Rock")]
+        parts: [
+            fact("What it is", "Time is cut into eight equal steps, and a light runs along them. Where you have set a mark, a sound plays. After the last step it starts again. Four rows are four players that never get tired.")
+            fact("Where it comes from", "Raymond Scott filled a room with a machine like this. Don Buchla built one into his synthesizer in the 1960s, so that it could play without a keyboard. Roland's TR-808 of 1980 put sixteen steps on sixteen buttons. It sold badly, got cheap, and then hip hop and techno grew up on it.")
+            fact("On stage", "It can keep a strict beat, but it doesn't have to. Load it with scrap metal, voices and broken radios, set it very slow, and the grid turns into a ritual.")
+            fact("Try this", "Click the name of a row and choose a sound of your own. Tune one row far down. Then start a second sequencer at another tempo, and let them argue.")
+        ]
+        words: [fact("Pattern", "The marks of one round"), fact("Swing", "Uneven steps, long and short, like somebody walking with a limp"), fact("BPM", "Beats per minute")]
+        also: [LOOPER, NEO, DRONE]
+        cards: [
+            card("Clock", .Clock, "An even tick, as fast as TEMPO says.")
+            card("Steps", .Marks, "The light moves on. Is there a mark? Then play.")
+            card("Sounds", .Pluck, "Each row strikes one sound of the soundbank.")
+            card("Mix", .Beats, "Four rows, each tuned and as loud as you like.")
+        ]
+        again: .Some(Again { from: 1, to: 1, text: "after step 8 comes step 1" })
+        like: "A music box. Pins on a turning drum pluck the same tune at every turn, only here you can move the pins while it plays."
+        controls: [dials("TUNE", [0, 1, 2, 3], "Each row higher or lower"), dials("LEVEL", [4, 5, 6, 7], "How loud each row is"), dial(8, "How fast it runs"), dial(9, "Makes every second step late, so it dances"), dial(10, "How loud all rows are together"), push_on("The steps", "Click or drag to set marks"), push_on("Name of a row", "Choose or cut its sound"), push_on("Space", "Starts and stops all sequencers")]
+    }
+}
+
+// ---- the stickers, which only have an article ----
+
+priv fn about_fest() -> Article {
+    Article {
+        short: "A black banner with a bad mood and a good joke. Of course noise fest isn't dead."
+        facts: [fact("Family", "Banner, slogan, sticker"), fact("Born", "We don't know. Tell us if you do"), fact("Related", "Punk Is Dead, by Crass, 1978"), fact("Hear it", "Any noise fest near you")]
+        parts: [
+            fact("What it is", "A sticker of a hand-painted banner, with an O that is crossed out. Cloth, white paint and some rope: that is all the stage design that most noise nights have, and all they need.")
+            fact("Where it comes from", "We found no source that says who painted it first. The joke is older. Crass sang Punk Is Dead in 1978, and people have answered ever since that it isn't. Noise Fest was also the name of nine days of concerts in New York in 1981, put together by Thurston Moore.")
+            fact("On stage", "A banner tells the street that something is going on here, and tells the photos later where it was. It hangs behind the table, a bit crooked, held by tape. When the night is over it goes in a bag with the cables.")
+            fact("Try this", "Put it across two boxes that belong together. It sticks to the one it lies on, and goes along when you move that.")
+        ]
+        words: [fact("Slogan", "A sentence short enough to paint"), fact("Gig", "One night of live music, large or small"), fact("DIY", "Do it yourself: don't wait until somebody asks you")]
+        also: [JNB, BENGAWAN, WARM]
+        cards: []
+        again: .None
+        like: ""
+        controls: []
+    }
+}
+
+priv fn about_jogja() -> Article {
+    Article {
+        short: "Small amps, a motorbike and power from the street. They play until somebody sends them away."
+        facts: [fact("Family", "Noise community and festival"), fact("Born", "Yogyakarta, 2009"), fact("People", "Indra Menus, Krisna Widiathama and many friends"), fact("Read it", "From the Street to the Stage, by Indra Menus and Sean Stellfox")]
+        parts: [
+            fact("What it is", "Noise bombing is graffiti bombing with sound. A few people turn up in a public place without asking, plug in, and play together. When security comes they pack up, ride on and begin again somewhere else. Nothing stays on the wall.")
+            fact("Where it comes from", "There were hardly any places that wanted noise, and those that did were afraid for their amps. So the players took what fits on a motorbike and made the street their stage. They have played beside the Tugu monument, and in a wall of death with motorbikes going round above them.")
+            fact("On stage", "It grew into a festival with guests from many countries. This sticker is from that of January 2020. The plan was street sets along Malioboro and films on Saturday, and a long concert at Pendhapa Art Space on Sunday.")
+            fact("Try this", "Make a bombing set: one small table, DRONE BOX, WARM and AMP, and nothing else. If it doesn't fit on a motorbike, it is too much.")
+        ]
+        words: [fact("Jogja", "What everybody calls Yogyakarta"), fact("Bombing", "From graffiti: leaving your mark quickly, and without asking"), fact("Harsh noise", "Loud, dense, no beat and no tune")]
+        also: [BENGAWAN, DRONE, AMP]
+        cards: []
+        again: .None
+        like: ""
+        controls: []
+    }
+}
+
+priv fn about_bengawan() -> Article {
+    Article {
+        short: "The noise collective of Solo, the city next door to Yogyakarta."
+        facts: [fact("Family", "Noise collective"), fact("Home", "Solo (Surakarta), Central Java"), fact("Its name", "Like the river Bengawan Solo"), fact("Hear it", "Pure Madness Compilation, 2023, on Bandcamp")]
+        parts: [
+            fact("What it is", "A group of people in Solo who play noise, and who organize concerts so that others can play it too. Little has been written about them. The best way to know them is to go there, or to listen to their compilation.")
+            fact("Where it comes from", "Bengawan Solo is the longest river of Java. Many people know its name from a gentle song that Gesang wrote in 1940. Next to the word noise it reads like a joke, and like a greeting to home. The waves on the sticker fit both.")
+            fact("On stage", "In January 2018 they held a day of noise at the arts institute of Solo, close to that year's festival in Jogja. In December 2024 they were on the bill of Rock In Solo, a festival that is known for metal.")
+            fact("Try this", "Load a recording of water into a Walkman, slow it down and send it through WARM. A river can be harsh too.")
+        ]
+        words: [fact("Collective", "A group without a boss"), fact("Compilation", "One album with many artists. Often how a scene introduces itself"), fact("Scene", "People who keep meeting at the same concerts")]
+        also: [JNB, STICKER, TAPE_B]
+        cards: []
+        again: .None
+        like: ""
+        controls: []
+    }
+}

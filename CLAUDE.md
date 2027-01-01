@@ -70,9 +70,11 @@ export PATH=$R/.toolchain/bin:$PATH BLOOD_CC=$R/.toolchain/clang/bin/clang
 
 ## A new box in Manticore touches
 
-`rig.blood` (kind, knobs, buttons, messages, `show_knob`), `art.blood` (still and moving picture, tray icon, label), `patch.blood` (patch and schematic steps), `schematic.blood` (explanations), `app.blood` (buttons and hints), `host.blood` (only if Blood makes the sound), `save.blood` (its name in files, and any state besides knobs and switches), and tests for each.
+`rig.blood` (kind, knobs, buttons, messages, `show_knob`), `art.blood` (still and moving picture, tray icon, label), `patch.blood` (patch and schematic steps), `articles.blood` (its article, simple pictures and knobs in plain words), `schematic.blood` (explanations of new Pd objects), `app.blood` (buttons and hints), `host.blood` (only if Blood makes the sound), `save.blood` (its name in files, and any state besides knobs and switches), and tests for each.
 
 Boxes stand on tables (`tables.blood`). The play mode puts the tables in a row, one against the other, with a line where they meet; `stage.blood` has the prepare screen and the view from the side, where `box_height` says how high a box is.
+
+The pages about a box (key `I`) are an encyclopedia of experimental instruments: About, How it works, Inside. An article is about the whole family of instruments, in everyday words, and not about our box. Check every name and year against a source, and leave out what you can't find. Try what "Try this" says. `wiki.blood` draws them, and its tests fail if a text doesn't fit or a knob isn't explained. A new picture for a card is a formula in `window_at`.
 
 The tool tray scrolls: its arrows and the wheel change `App.shelf`, so more kinds need no other change there.
 

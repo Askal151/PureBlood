@@ -1,0 +1,370 @@
+/// The encyclopedia: what a device is, where it comes from, and a simple picture of what it does to sound. The texts are in `articles.blood`.
+namespace manticore
+
+@derive(Copy)
+pub enum Tab { About, How, Inside }
+
+/// What the little window of a card draws. None of them is measured: each shows one idea.
+@derive(Copy)
+pub enum Curve {
+    Sine, Chord, Fade, Soft, Voice, Ghost, Loud, Loop, Wobble, Hiss, Flat, Pluck, Echo, Hall, Wide, Saw, Bits, Square, Steps, Pulse, Ring, Grains, Cloud, Clock, Spark
+    Layers, Late, Crowd, Hot, Marks, Beats, Buzz, Levels
+}
+
+/// A line of the fact box, or a part of the article with its heading.
+pub struct Note { pub name: str, pub text: str }
+
+/// One step of the simple diagram.
+pub struct Card { pub title: str, pub curve: Curve, pub text: str }
+
+/// A way back from one card to an earlier one, or to itself.
+pub struct Again { pub from: u64, pub to: u64, pub text: str }
+
+/// What knobs or a button do, in plain words. Without a name it has that of its knob.
+pub struct Control { pub name: str, pub knobs: Vec<u64>, pub text: str }
+
+pub struct Article {
+    pub short: str
+    pub facts: Vec<Note>
+    pub parts: Vec<Note>
+    /// Words that the article uses, or that people on a noise night use.
+    pub words: Vec<Note>
+    /// Devices and stickers that belong to the same story.
+    pub also: Vec<u64>
+    /// A sticker has an article, but nothing from here on.
+    pub cards: Vec<Card>
+    pub again: Option<Again>
+    pub like: str
+    pub controls: Vec<Control>
+}
+
+priv const TAB_X: i64 = 372
+priv const TAB_W: i64 = 66
+priv const PLAQUE: u32 = 0xff4c3540
+priv const PLAQUE_GLOW: u32 = 0xff674a50
+priv const LEFT_W: i64 = 216
+/// The space between lines of text.
+priv const LEADING: i64 = 11
+priv const STORY_X: i64 = 242
+priv const STORY_W: i64 = 388
+priv const ALSO_Y: i64 = 364
+priv const CARD_Y: i64 = 44
+priv const CARD_H: i64 = 126
+priv const CARD_GAP: i64 = 20
+priv const SCOPE_H: i64 = 60
+priv const LOWER_Y: i64 = 206
+/// Nothing on a page may reach further down.
+pub const PAGE_END: i64 = 383
+
+/// Breaks a text into lines that are at most `w` pixels wide.
+pub fn lines_of(text: str, w: i64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        let more = if line.is_empty() { word.clone() } else { "$line $word" }
+        if words_width(more) > w && !line.is_empty() {
+            out.push(line)
+            line = word.clone()
+        } else { line = more }
+    }
+    if !line.is_empty() { out.push(line) }
+    out
+}
+
+/// Draws a text in lines, and answers where the next one can begin.
+pub fn Picture.passage(mut p: Picture, text: str, x: i64, y: i64, w: i64, color: u32, lead: i64 = LEADING) -> i64 {
+    let at = y
+    for line in lines_of(text, w) {
+        p.words(line, x, at, color)
+        at += lead
+    }
+    at
+}
+
+// ---- the mouse ----
+
+/// The tab at a place.
+pub fn tab_at(x: i64, y: i64) -> Option<Tab> {
+    if y < 3 || y >= 19 || x < TAB_X || x >= TAB_X + 3 * TAB_W { return .None }
+    let which = (x - TAB_X) / TAB_W
+    .Some(if which == 0 { .About } else if which == 1 { .How } else { .Inside })
+}
+
+priv fn also_x(i: u64) -> i64 { 8 + i.to_i64() * 73 }
+
+/// The device in the list of related ones at a place.
+pub fn Article.also_at(t: Article, x: i64, y: i64) -> Option<u64> {
+    for i in 0..t.also.len() { if x >= also_x(i) && x < also_x(i) + 70 && y >= ALSO_Y && y < ALSO_Y + 17 { return .Some(t.also[i]) } }
+    .None
+}
+
+// ---- the little windows ----
+
+priv fn wave(x: f64) -> f64 { std.f64.sin(x * 2.0 * std.f64.PI) }
+
+/// A number between -1 and 1 that looks random, but is always the same for the same place.
+priv fn speck(i: i64) -> f64 {
+    let x = std.f64.sin(i.to_f64() * 12.9898 + 4.1) * 43758.5453
+    (x - std.f64.floor(x)) * 2.0 - 1.0
+}
+
+priv fn part_of(x: f64) -> f64 { x - std.f64.floor(x) }
+
+/// A swell around a place, and 0 further away than `wide`.
+priv fn swell(x: f64, place: f64, wide: f64) -> f64 { std.f64.max(0.0, 1.0 - std.f64.abs(x - place) / wide) }
+
+/// The steps of eight that are set in the pictures about a sequencer.
+priv fn marked(at: i64) -> bool { at == 0 || at == 3 || at == 4 || at == 6 }
+
+/// A sound that starts at `place` and dies away.
+priv fn struck(x: f64, place: f64, fall: f64) -> f64 { if x < place { 0.0 } else { std.f64.exp(0.0 - (x - place) * fall) } }
+
+/// The height of a curve, from -1 to 1, at `x` from 0 to 1. `i` counts the pixels.
+pub fn window_at(c: Curve, x: f64, i: i64) -> f64 {
+    let talk = wave(x * 17.0) * 0.6 + wave(x * 29.0) * 0.3
+    let phrase = std.f64.abs(wave(x * 1.5 + 0.05)) * (0.6 + 0.4 * wave(x * 4.0))
+    match c {
+        .Sine => wave(x * 4.0) * 0.75
+        .Chord => wave(x * 9.0) * 0.4 + wave(x * 10.0) * 0.4
+        .Fade => wave(x * 14.0) * 0.9 * std.f64.min(1.0, x * 5.0) * (if x > 0.5 { std.f64.exp(0.0 - (x - 0.5) * 6.0) } else { 1.0 })
+        .Soft => wave(x * 4.0) * 0.6 + wave(x * 8.0) * 0.1
+        .Voice => talk * phrase
+        .Ghost => talk * phrase * 0.35
+        .Loud => wave(x * 4.0) * (0.15 + x * 0.85)
+        .Loop => {
+            let y = part_of(x * 3.0)
+            wave(y * 5.0) * (1.0 - y) * 0.9
+        }
+        .Wobble => wave(x * 7.0 + 0.5 * wave(x * 1.5)) * 0.75
+        .Hiss => wave(x * 3.0) * 0.5 + speck(i) * 0.22
+        .Flat => std.f64.clamp(wave(x * 4.0) * 2.6, -0.8, 0.8)
+        .Pluck => wave(x * 16.0) * struck(x, 0.06, 6.0) * 0.95
+        .Echo => wave(x * 24.0) * (struck(x, 0.04, 22.0) * 0.95 + struck(x, 0.3, 22.0) * 0.6 + struck(x, 0.56, 22.0) * 0.38 + struck(x, 0.82, 22.0) * 0.22)
+        .Late => wave(x * 24.0) * (struck(x, 0.3, 22.0) * 0.6 + struck(x, 0.56, 22.0) * 0.38 + struck(x, 0.82, 22.0) * 0.22)
+        .Crowd => {
+            let sum = 0.0
+            for k in ZERO..9 { sum += struck(x, 0.04 + k.to_f64() * 0.1 + speck(k) * 0.03, 40.0) * (0.9 - k.to_f64() * 0.09) }
+            wave(x * 24.0) * std.f64.min(sum, 1.0) * 0.95
+        }
+        .Hot => std.f64.clamp(wave(x * 16.0) * struck(x, 0.06, 6.0) * 4.0, -0.75, 0.75)
+        .Marks => if marked((x * 8.0).to_i64()) && part_of(x * 8.0) > 0.2 && part_of(x * 8.0) < 0.8 { 0.7 } else { 0.0 }
+        .Beats => if marked((x * 8.0).to_i64()) { wave(x * 32.0) * struck(part_of(x * 8.0), 0.1, 3.0) * 0.95 } else { 0.0 }
+        .Buzz => std.f64.exp(0.0 - part_of(x * 20.0 + 0.9) * 7.0) * 0.85
+        .Levels => std.f64.floor(part_of(x * 2.5) * 8.0) / 5.0 - 0.7
+        .Hall => speck(i) * struck(x, 0.05, 3.4) * 0.95
+        .Wide => wave(x * 4.0 + (if i % 2 == 0 { 0.0 } else { 0.17 })) * 0.7
+        .Saw => part_of(x * 4.0) * 1.6 - 0.8
+        .Bits => {
+            let t = (x * 4096.0).to_i64()
+            let shift = (t >> 9) & 7
+            (((t >> 3) * (shift + 1)) & 63).to_f64() / 40.0 - 0.8
+        }
+        .Square => if part_of(x * 5.0) < 0.5 { 0.7 } else { -0.7 }
+        .Steps => std.f64.floor(speck((x * 8.0).to_i64() + 3) * 4.0) / 5.0
+        .Pulse => if part_of(x * 6.0) < 0.5 + 0.35 * wave(x * 1.3) { 0.7 } else { -0.7 }
+        .Ring => wave(x * 15.0) * (struck(x, 0.05, 9.0) + struck(x, 0.5, 9.0)) * 0.85
+        .Grains => {
+            let y = part_of(x * 5.0)
+            wave(x * 40.0) * swell(y, 0.5, 0.33) * (0.5 + 0.5 * std.f64.abs(speck((x * 5.0).to_i64() + 7)))
+        }
+        .Cloud => {
+            let sum = 0.0
+            for k in ZERO..14 { sum += wave(x * (14.0 + (k % 5).to_f64() * 9.0)) * swell(x, 0.5 + speck(k + 20) * 0.45, 0.09) * 0.55 }
+            std.f64.clamp(sum, -0.95, 0.95)
+        }
+        .Clock => if part_of(x * 4.0 + 0.9) < 0.07 { 0.8 } else { 0.0 }
+        .Spark => {
+            let y = part_of(x * 6.0 + 0.85)
+            speck(i) * 0.3 * std.f64.exp(0.0 - y * 14.0) + std.f64.exp(0.0 - y * 20.0) * 0.65
+        }
+        .Layers => {
+            let y = part_of(x * 2.0)
+            wave(y * 5.0) * (1.0 - y) * 0.4 + wave(y * 13.0) * swell(y, 0.6, 0.35) * 0.5 + (if x > 0.5 { wave(x * 34.0) * 0.25 } else { 0.0 })
+        }
+    }
+}
+
+priv fn height_at(c: Curve, i: i64, w: i64) -> i64 { round(window_at(c, i.to_f64() / w.to_f64(), i) * (SCOPE_H / 2 - 3).to_f64()) }
+
+/// A window like that of an oscilloscope, with one curve in it.
+priv fn draw_scope(mut p: Picture, c: Curve, x: i64, y: i64, w: i64) {
+    p.box(x, y, w, SCOPE_H, 0xff0c0508)
+    for i in 1..4 { p.box(x + w * i.to_i64() / 4, y + 1, 1, SCOPE_H - 2, 0xff24121a) }
+    let middle = y + SCOPE_H / 2
+    p.box(x + 1, middle, w - 2, 1, 0xff3a1e28)
+    let last = height_at(c, 0, w)
+    for i in ZERO..w - 4 {
+        let here = height_at(c, i, w)
+        let top = std.num.max(last, here)
+        p.box(x + 2 + i, middle - top, 1, std.num.max(1, top - std.num.min(last, here) + 1), GOLD)
+        last = here
+    }
+}
+
+// ---- the pages ----
+
+/// The three tabs, with the open one in front.
+pub fn draw_tabs(mut p: Picture, open: Tab) {
+    let names: [str; 3] = ["About", "How it works", "Inside"]
+    let at: u64 = match open { .About => 0, .How => 1, .Inside => 2 }
+    for i in 0..3 {
+        let x = TAB_X + i.to_i64() * TAB_W
+        let on = i == at
+        p.soft(x, 3, TAB_W - 3, 16, if on { GOLD } else { INK })
+        p.soft(x + 1, 4, TAB_W - 5, 14, if on { 0xff7a2a2e } else { SHADE })
+        p.words(names[i], x + (TAB_W - 3 - words_width(names[i])) / 2, 7, if on { WHITE } else { TAN })
+    }
+}
+
+/// A short name, as it can stand on a button.
+pub fn short_title(kind: u64) -> str {
+    match kind {
+        TAPE_A => "Tape loop"
+        TAPE_B => "Walkman"
+        NEO => "8Bit Mixtape"
+        LINE => "Line in"
+        DRONE => "Drone box"
+        TESLA => "Tesla coil"
+        STEPPER => "Sequencer"
+        STICKER => "Noise fest"
+        JNB => "Jogja Noise"
+        BENGAWAN => "Bengawan"
+        _ => cased(make_node(kind).title)
+    }
+}
+
+/// Turns capitals into a name that is easy to read. Single letters stay as they are.
+pub fn cased(text: str) -> str {
+    let out = ""
+    for word in text.split(" ") {
+        let small = if word.len() < 2 { word.clone() } else if out.is_empty() { "${word[0..1].upper()}${word[1..].lower()}" } else { word.lower() }
+        out = if out.is_empty() { small } else { "$out $small" }
+    }
+    out
+}
+
+priv fn draw_also(mut p: Picture, t: Article, i: u64, bright: bool) {
+    let x = also_x(i)
+    let name = short_title(t.also[i])
+    p.soft(x, ALSO_Y, 70, 17, if bright { WHITE } else { INK })
+    p.soft(x + 1, ALSO_Y + 1, 68, 15, RED)
+    p.words(name, x + (70 - words_width(name)) / 2, ALSO_Y + 5, WHITE)
+}
+
+/// The picture of a device as it leaves the factory, in the middle of a plaque.
+priv fn draw_plate(mut p: Picture, kind: u64, y: i64, h: i64, ox: i64, oy: i64) {
+    p.soft(7, y - 1, LEFT_W + 2, h + 2, INK)
+    p.soft(8, y, LEFT_W, h, PLAQUE)
+    let middle = h.to_f64() / 2.0
+    p.dither(10, y + 2, LEFT_W - 4, h - 4, PLAQUE_GLOW, { u, v => 1.0 - ((u - 106.0) * (u - 106.0) * 0.6 + (v - middle) * (v - middle)) / 7800.0 })
+    let n = make_node(kind)
+    let x = 8 + (LEFT_W - n.w) / 2
+    let top = y + (h - n.h) / 2
+    p.move_to(ox + x - n.x, oy + top - n.y)
+    draw_shadow(mut p, n)
+    p.stamp(draw_still(n), n.x, n.y)
+    draw_moving(mut p, n, 0)
+    if kind == KEYS { draw_piano(mut p, n, make_piano()) }
+    if kind == STEPPER { draw_lanes(mut p, n, Bank.new(), .None) }
+    if kind == NEO { draw_display(mut p, n, .None, Vec.filled(60, 0.0f64), 0) }
+    p.move_to(ox, oy)
+}
+
+/// The first page: the article, with the picture and the facts beside it. Answers how far down the left and the right side reach.
+pub fn Article.draw_about(t: Article, mut p: Picture, kind: u64, ox: i64, oy: i64) -> (i64, i64) {
+    draw_plate(mut p, kind, 27, 178, ox, oy)
+    let y = 213
+    for f in t.facts {
+        p.words(f.name, 9, y, TAN)
+        y = p.passage(f.text, 58, y, LEFT_W - 50, CREAM) + 3
+    }
+    p.words("See also", 9, ALSO_Y - 12, TAN)
+    for i in 0..t.also.len() { draw_also(mut p, t, i, false) }
+    let at = p.passage(t.short, STORY_X, 28, STORY_W, WHITE, 12) + 6
+    for q in t.parts {
+        p.words(q.name, STORY_X, at, GOLD)
+        p.box(STORY_X + words_width(q.name) + 6, at + 3, STORY_W - words_width(q.name) - 6, 1, 0xff3a1e28)
+        at = p.passage(q.text, STORY_X, at + 13, STORY_W, CREAM, 12) + 6
+    }
+    p.words("Words to know", STORY_X, at, GOLD)
+    p.box(STORY_X + words_width("Words to know") + 6, at + 3, STORY_W - words_width("Words to know") - 6, 1, 0xff3a1e28)
+    at += 13
+    for q in t.words {
+        p.words(q.name, STORY_X, at, TAN)
+        at = p.passage(q.text, STORY_X + 78, at, STORY_W - 78, CREAM, 12)
+    }
+    (y, at - 3)
+}
+
+priv fn Article.card_w(t: Article) -> i64 { (DESK_W - 16 + CARD_GAP) / t.cards.len().to_i64() - CARD_GAP }
+
+priv fn Article.card_x(t: Article, i: u64) -> i64 { 8 + i.to_i64() * (t.card_w() + CARD_GAP) }
+
+/// The second page: a few cards from left to right, what it is like, and what the knobs do. Answers how far down the cards and the rest reach.
+pub fn Article.draw_how(t: Article, mut p: Picture, kind: u64) -> (i64, i64) {
+    p.words("Follow the sound from left to right.", 9, 28, CREAM)
+    let w = t.card_w()
+    let deep: i64 = 0
+    for i in 0..t.cards.len() {
+        let c: view Card = t.cards[i]
+        let x = t.card_x(i)
+        p.soft(x - 1, CARD_Y - 1, w + 2, CARD_H + 2, INK)
+        p.soft(x, CARD_Y, w, CARD_H, 0xff3b2633)
+        p.words("${i + 1}", x + 6, CARD_Y + 5, GOLD)
+        p.words(c.title, x + 16, CARD_Y + 5, WHITE)
+        draw_scope(mut p, c.curve, x + 5, CARD_Y + 17, w - 10)
+        deep = std.num.max(deep, p.passage(c.text, x + 6, CARD_Y + 83, w - 12, CREAM))
+        if i > 0 { path(mut p, [Spot { x: x - CARD_GAP + 2, y: CARD_Y + 46 }, Spot { x: x - 3, y: CARD_Y + 46 }], GOLD, false) }
+    }
+    if t.again is .Some(back) {
+        let low = CARD_Y + CARD_H
+        let a = t.card_x(back.from) + w / 2 + (if back.from == back.to { 40 } else { 0 })
+        let b = t.card_x(back.to) + w / 2 - (if back.from == back.to { 40 } else { 0 })
+        path(mut p, [Spot { x: a, y: low + 2 }, Spot { x: a, y: low + 12 }, Spot { x: b, y: low + 12 }, Spot { x: b, y: low + 3 }], RED, true)
+        p.words(back.text, (a + b - words_width(back.text)) / 2, low + 18, ORANGE)
+    }
+    let tall = 24 + lines_of(t.like, LEFT_W - 18).len().to_i64() * 12 + 7
+    p.soft(7, LOWER_Y - 1, LEFT_W + 2, tall + 2, INK)
+    p.soft(8, LOWER_Y, LEFT_W, tall, PLAQUE)
+    p.words("Think of it like this", 17, LOWER_Y + 8, GOLD)
+    let y = p.passage(t.like, 17, LOWER_Y + 24, LEFT_W - 18, CREAM, 12)
+    p.words("What you can turn and press", STORY_X, LOWER_Y + 2, GOLD)
+    p.box(STORY_X, LOWER_Y + 13, STORY_W, 1, 0xff3a1e28)
+    // Two columns, about equally long.
+    let n = make_node(kind)
+    let all: u64 = 0
+    for c in t.controls { all += lines_of(c.text, 122).len() }
+    let most = y
+    let x = STORY_X
+    let at = LOWER_Y + 19
+    let used: u64 = 0
+    for c in t.controls {
+        if x == STORY_X && used * 2 >= all {
+            x = STORY_X + STORY_W / 2 + 2
+            at = LOWER_Y + 19
+        }
+        let name = if c.name.is_empty() { n.knobs[c.knobs[0]].label.clone() } else { c.name.clone() }
+        p.words(name, x, at, if c.knobs.is_empty() { ORANGE } else { WHITE })
+        used += lines_of(c.text, 122).len()
+        at = p.passage(c.text, x + 68, at, 122, CREAM) + 3
+        most = std.num.max(most, at - 3)
+    }
+    (deep, most)
+}
+
+/// What moves on the second page: a light that runs through every window in turn, as the sound does.
+pub fn Article.draw_light(t: Article, mut p: Picture, step: i64) {
+    let w = t.card_w() - 14
+    let count = t.cards.len().to_i64()
+    let at = step * 3 % (w * count)
+    let i = at / w
+    let x = at % w
+    let c: view Card = t.cards[i.to_u64()]
+    let left = t.card_x(i.to_u64()) + 7
+    for k in ZERO..6 { if x >= k { p.box(left + x - k, CARD_Y + 17 + SCOPE_H / 2 - height_at(c.curve, x - k, w + 4), 2, 2, if k < 3 { WHITE } else { CREAM }) } }
+}
+
+/// What lights up under the mouse on the first page.
+pub fn Article.draw_hover(t: Article, mut p: Picture, x: i64, y: i64) {
+    if t.also_at(x, y) is .Some(kind) { for i in 0..t.also.len() { if t.also[i] == kind { draw_also(mut p, t, i, true) } } }
+}

@@ -110,12 +110,20 @@ Paths begin at that folder, and every line is one paragraph. Manticore turns the
 | LOOPER | Two pedals, layers, undo, reverse and variable speed |
 | KALIMBA | A thumb piano with a pickup and a preamp: pluck the tines, or drag across them |
 | SEQUENCER | Four rows of eight steps that play the soundbank, with swing, and tuning and level for each row |
-| STICKER, JNB, BENGAWAN | Merchandise, no sound: drop a sticker on a box and it moves with the box |
+| STICKER, JNB, BENGAWAN | Merchandise, no sound: drop a sticker on a box and it moves with the box. Press `I` to read about the scene behind it |
 | AMP | The speakers |
 
-Most boxes are small Pure Data patches, made when the box is put on the desk. The NEO's chip, FOG and LOOPER compute their sound in Blood. Press `I` over a box to see its patch:
+Most boxes are small Pure Data patches, made when the box is put on the desk. The NEO's chip, FOG and LOOPER compute their sound in Blood. Press `I` over a box to read about it. There are three pages:
 
-![The schematic of the Benjolin](docs/schematic.png)
+- **About**: what kind of instrument it is, where it comes from, how people play it on stage, something to try, and a few words to know.
+- **How it works**: the way of the sound in four pictures, and what the knobs do, in plain words.
+- **Inside**: the real Pure Data patch, step by step.
+
+![The article about the Benjolin](docs/article.png)
+
+![How FOG works](docs/how.png)
+
+![The patch of the Benjolin](docs/schematic.png)
 
 ## The engine
 

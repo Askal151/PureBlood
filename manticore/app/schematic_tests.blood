@@ -62,7 +62,7 @@ test "every knob is in the schematic, and every step is connected" {
     }
 }
 
-test "I opens the schematic of the box under the mouse, and Esc only closes it" {
+test "I opens the page about the box under the mouse, and Esc only closes it" {
     let a = App.new()
     a.step(1.0)
     let _ = a.draw(DESK_W, DESK_H)
@@ -72,9 +72,17 @@ test "I opens the schematic of the box under the mouse, and Esc only closes it" 
     assert a.key('I', true)
     assert a.sheet is .Some(_)
     let s = std.mem.take(mut a.sheet) ?? Sheet.new(AMP, .None)
-    assert s.sample.kind == ECHO
+    // The article comes first, and a step that lies under it takes no click.
+    assert s.sample.kind == ECHO && s.tab is .About
     let c = s.corner(3)
     a.sheet = .Some(s)
+    assert a.draw(DESK_W, DESK_H)
+    a.mouse_down((c.x + 5).to_f64(), (c.y + 5).to_f64(), false)
+    a.mouse_up()
+    if a.sheet is .Some(open) { assert open.chosen == 0 }
+    a.mouse_down(530.0, 10.0, false)
+    a.mouse_up()
+    if a.sheet is .Some(open) { assert open.tab is .Inside }
     assert a.draw(DESK_W, DESK_H)
     a.mouse_down((c.x + 5).to_f64(), (c.y + 5).to_f64(), false)
     a.mouse_up()

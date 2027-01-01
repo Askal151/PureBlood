@@ -1,4 +1,5 @@
-/// The schematic of a box: its steps, drawn from the patch that makes its sound, and the Pure Data objects of one step.
+/// The pages about a box. `wiki.blood` has the first two. Here is the third, the schematic: the steps of the box, drawn from the patch that
+/// makes its sound, and the Pure Data objects of one step.
 namespace manticore
 
 priv const PAPER0: u32 = 0xff14080c
@@ -9,7 +10,7 @@ priv const COLUMN: i64 = 104
 priv const ROW: i64 = 48
 /// Where the steps end and the objects of the chosen step begin.
 priv const DETAIL: i64 = 176
-priv const PARTS: i64 = 212
+priv const PARTS: i64 = 214
 priv const SHEET_H: i64 = 384
 
 /// Something in the lower half: an object, a message, or a sign that names another step.
@@ -28,6 +29,8 @@ pub struct Item {
 pub struct Way { pub from: u64, pub to: u64, pub memory: bool, pub places: Vec<Spot> }
 
 pub struct Sheet {
+    pub tab: Tab
+    pub article: Article
     /// The box on the desk, or nothing if it is a tool from the tray.
     pub box: Option<u64>
     pub sample: Node
@@ -48,7 +51,7 @@ pub fn Sheet.new(kind: u64, box: Option<u64>, serial: u64 = 1, frames: u64 = 0) 
     let sample = make_node(kind)
     sample.serial = serial
     let patch = make_patch(kind, serial, 2, frames)
-    let s = Sheet { box, sample, patch, chosen: 0, items: [], links: [], ways: [], knobs: [], columns: 0, rows: 0, paper: Picture.new(0, 0) }
+    let s = Sheet { tab: .About, article: article(kind), box, sample, patch, chosen: 0, items: [], links: [], ways: [], knobs: [], columns: 0, rows: 0, paper: Picture.new(0, 0) }
     for q in s.patch.stages {
         s.columns = std.num.max(s.columns, q.column + 1)
         s.rows = std.num.max(s.rows, q.row + 1)
@@ -146,6 +149,16 @@ priv fn Sheet.route(s: Sheet, from: u64, to: u64, lane: i64) -> Vec<Spot> {
     [Spot { x: right, y: a.y + middle + shift }, Spot { x: right + near, y: a.y + middle + shift }, Spot { x: right + near, y }, Spot { x: b.x - 16 + near, y }, Spot { x: b.x - 16 + near, y: b.y + middle + shift }, Spot { x: b.x - 1, y: b.y + middle + shift }]
 }
 
+/// Whether there is only an article, because it is about a sticker.
+pub fn Sheet.silent(s: Sheet) -> bool { is_sticker(s.sample.kind) }
+
+/// Turns to another page, if there is one.
+pub fn Sheet.turn_to(mut s: Sheet, tab: Tab) {
+    if s.silent() { return }
+    s.tab = tab
+    s.paper = Picture.new(0, 0)
+}
+
 /// Shows the objects of a step in the lower half.
 pub fn Sheet.choose(mut s: Sheet, which: u64) {
     s.chosen = which
@@ -164,12 +177,12 @@ pub fn Sheet.choose(mut s: Sheet, which: u64) {
         let to = s.patch.parts[l.to].stage
         if places[l.from] is .Some(a) {
             if places[l.to] is .Some(b) { s.link(a, b, l.inlet, l.outlet) } else if to != which {
-                let sign = s.sign("TO ${s.patch.stages[to].title}")
+                let sign = s.sign("To ${cased(s.patch.stages[to].title)}")
                 s.link(a, sign, 0, l.outlet)
             }
         } else if places[l.to] is .Some(b) {
             if from != which {
-                let sign = s.sign("FROM ${s.patch.stages[from].title}")
+                let sign = s.sign("From ${cased(s.patch.stages[from].title)}")
                 s.link(sign, b, l.inlet, 0)
             }
         }
@@ -177,7 +190,7 @@ pub fn Sheet.choose(mut s: Sheet, which: u64) {
     s.arrange()
 }
 
-priv fn Sheet.add_item(mut s: Sheet, text: str, message: bool, sign: bool) { s.items.push(Item { text: text.clone(), message, sign, x: 0, y: 0, w: text_width(text) + (if message { 14 } else { 9 }), level: 0, want: 0.0 }) }
+priv fn Sheet.add_item(mut s: Sheet, text: str, message: bool, sign: bool) { s.items.push(Item { text: text.clone(), message, sign, x: 0, y: 0, w: words_width(text) + (if message { 14 } else { 9 }), level: 0, want: 0.0 }) }
 
 priv fn Sheet.link(mut s: Sheet, from: u64, to: u64, inlet: u64, outlet: u64) {
     for l in s.links { if l.from == from && l.to == to && l.inlet == inlet { return } }
@@ -285,82 +298,67 @@ pub fn closes(x: i64, y: i64) -> bool { x >= DESK_W - 58 && y >= 4 && x < DESK_W
 
 /// What an object does, for the bar at the bottom.
 pub fn explain(q: Item) -> str {
-    if q.sign { return "ANOTHER STEP OF THIS BOX: CLICK IT ABOVE" }
-    if q.message { return "A MESSAGE: SENDS THIS WHEN SOMETHING ARRIVES. $$1 IS THE NUMBER THAT CAME IN" }
+    if q.sign { return "Another step of this box: click it above" }
+    if q.message { return "A message: sends this when something arrives. $$1 is the number that came in" }
     let word = q.text.split(" ")[0].clone()
     match word {
-        "r" => "RECEIVE: A KNOB, A BUTTON OR A PLUG SENDS ITS NUMBER HERE"
-        "t" => "TRIGGER: PASSES A MESSAGE ON IN A FIXED ORDER, FROM RIGHT TO LEFT"
-        "f" => "FLOAT: KEEPS A NUMBER UNTIL IT IS ASKED FOR"
-        "delay" => "WAITS SO MANY MILLISECONDS, THEN SENDS A SIGNAL"
-        "print" => "WRITES THE LEVEL OUT, SO THAT THE LAMPS CAN FOLLOW"
-        "*" => "MULTIPLIES A NUMBER"
-        "osc~" => "A SINE WAVE, THE PUREST TONE. THE NUMBER IS ITS PITCH IN HZ"
-        "phasor~" => "A SAW WAVE: CLIMBS FROM 0 TO 1 AND FALLS BACK, OVER AND OVER"
-        "noise~" => "RANDOM NUMBERS: ALL PITCHES AT ONCE"
-        "line~" => "GLIDES TO A NEW VALUE IN A GIVEN TIME"
-        "lop~" => "LOW PASS: LETS LOW SOUND THROUGH, TAKES HIGH SOUND AWAY"
-        "Grains.record" => "BLOOD: WRITES SOUND INTO THE MEMORY, AND FADES IN AGAIN AFTER A FREEZE"
-        "Grains.scatter" => "BLOOD: DECIDES WHEN A GRAIN STARTS AND WHERE, AND ADDS THEM ALL UP"
-        "Grain.play" => "BLOOD: READS THE MEMORY AT THE SPEED OF THE PITCH KNOB, AND FADES IN AND OUT"
-        "Stretch.search" => "BLOOD: TRIES WHERE THE NEXT PIECE FITS BEST, A FEW PLACES AT A TIME"
-        "Stretch.play" => "BLOOD: FADES FROM ONE PIECE TO THE NEXT"
-        "Loop.play" => "BLOOD: READS THE MEMORY A WHILE BACK, OR ROUND AND ROUND WHEN FROZEN"
-        "Shifter.play" => "BLOOD: TWO MOVING HEADS THAT FADE INTO EACH OTHER CHANGE THE PITCH"
-        "Spectral.think" => "BLOOD: A FOURIER TRANSFORM OF 4096 SAMPLES, AND BACK"
-        "Looper.turn" => "BLOOD: MOVES ON BY ONE SAMPLE, AND DECIDES WHAT TO DO WITH THE SOUND OF THIS MOMENT"
-        "Looper.write" => "BLOOD: PUTS SOUND WHERE THE LOOP WAS WHEN YOU HEARD IT, 1.5 MS AGO"
-        "Looper.read" => "BLOOD: READS THE LOOP AT ANY PLACE, ALSO BETWEEN TWO SAMPLES"
-        "Stepper.play" => "BLOOD: COUNTS THE STEPS, TO THE SAMPLE"
-        "Sampler.strike" => "BLOOD: STARTS A SOUND OF THE BANK, AND ENDS THE ONE BEFORE"
-        "Sampler.play" => "BLOOD: READS THE SOUNDS AT THE SPEED OF THE TUNE KNOBS, AND ADDS THEM UP"
-        "blur" => "BLOOD: SMEARS SOUND OVER 30 MS WITHOUT CHANGING ITS COLOUR"
-        "Grains.feed_back" => "BLOOD: TAKES AWAY THE LOW END AND LIMITS THE PEAKS, SO IT NEVER RUNS AWAY"
-        "Reverb.play" => "BLOOD: A REVERB AFTER GRIESINGER AND DATTORRO, WITH TWO SLOWLY MOVING DELAYS"
-        "Grains.tick" => "BLOOD: MIXES BOTH SOUNDS, AND HANDS THEM BACK TO PD"
-        "mtof~" => "TURNS A NOTE INTO HZ. 12 MORE IS ONE OCTAVE HIGHER"
-        "samphold~" => "KEEPS ITS LAST VALUE, AND TAKES A NEW ONE WHEN THE RIGHT INLET FALLS"
-        "rzero~" => "HOW MUCH SOUND CHANGED SINCE THE SAMPLE BEFORE"
-        "vcf~" => "A FILTER THAT RINGS. ITS PITCH FOLLOWS THE MIDDLE INLET, AND THE RIGHT ONE SAYS HOW LONG IT RINGS"
-        "metro" => "TICKS EVERY SO MANY MILLISECONDS"
-        "snapshot~" => "READS ONE NUMBER FROM A SIGNAL AT EACH TICK"
-        "rpole~" => "ADDS A PART OF ITS LAST ANSWER TO WHAT COMES IN. THE RIGHT INLET SAYS HOW MUCH"
-        "bp~" => "BAND PASS: LETS ONLY SOUND NEAR ONE PITCH THROUGH, AND RINGS A LITTLE"
-        "hip~" => "HIGH PASS: LETS HIGH SOUND THROUGH, TAKES LOW SOUND AWAY"
-        "*~" => "MULTIPLIES SOUND: A VOLUME CONTROL"
-        "+~" => "ADDS TWO SOUNDS, OR A FIXED NUMBER"
-        "-~" => "SUBTRACTS"
-        "/~" => "DIVIDES"
-        "abs~" => "MAKES EVERYTHING POSITIVE: HOW FAR FROM 0 IT IS"
-        "clip~" => "NEVER LETS SOUND GO BEYOND THESE TWO NUMBERS"
-        "delwrite~" => "WRITES INTO A DELAY LINE, A MEMORY THAT LASTS SO MANY MILLISECONDS"
-        "delread~" => "READS A DELAY LINE, A FIXED TIME BACK"
-        "delread4~" => "READS A DELAY LINE AT A TIME THAT CAN MOVE"
-        "send~" => if q.text.contains("side-") { "THE SECOND SIGNAL OF THE CABLE: HOW LEFT AND RIGHT DIFFER" } else if q.text.contains("out-") { "THE OUT JACK: GIVES SOUND TO EVERY BOX THAT LISTENS" } else { "GOES BACK TO AN EARLIER STEP OF THIS BOX, 1.5 MS LATER" }
-        "receive~" => if q.text.contains("side-") { "THE SECOND SIGNAL OF THE CABLE: HOW LEFT AND RIGHT DIFFER" } else if q.text.contains("out-") { "THE IN JACK: HEARS THE BOX AT THE OTHER END OF THE CABLE" } else { "COMES BACK FROM A LATER STEP OF THIS BOX, 1.5 MS LATE" }
-        "env~" => "MEASURES HOW LOUD SOUND IS, IN DECIBELS"
-        "adc~" => "SOUND THAT COMES INTO PURE DATA"
-        "dac~" => "SOUND THAT GOES TO THE SPEAKERS"
+        "r" => "Receive: a knob, a button or a plug sends its number here"
+        "t" => "Trigger: passes a message on in a fixed order, from right to left"
+        "f" => "Float: keeps a number until it is asked for"
+        "delay" => "Waits so many milliseconds, then sends a signal"
+        "print" => "Writes the level out, so that the lamps can follow"
+        "*" => "Multiplies a number"
+        "osc~" => "A sine wave, the purest tone. The number is its pitch in Hz"
+        "phasor~" => "A saw wave: climbs from 0 to 1 and falls back, over and over"
+        "noise~" => "Random numbers: all pitches at once"
+        "line~" => "Glides to a new value in a given time"
+        "lop~" => "Low pass: lets low sound through, takes high sound away"
+        "Grains.record" => "Blood: writes sound into the memory, and fades in again after a freeze"
+        "Grains.scatter" => "Blood: decides when a grain starts and where, and adds them all up"
+        "Grain.play" => "Blood: reads the memory at the speed of the PITCH knob, and fades in and out"
+        "Stretch.search" => "Blood: tries where the next piece fits best, a few places at a time"
+        "Stretch.play" => "Blood: fades from one piece to the next"
+        "Loop.play" => "Blood: reads the memory a while back, or round and round when frozen"
+        "Shifter.play" => "Blood: two moving heads that fade into each other change the pitch"
+        "Spectral.think" => "Blood: a Fourier transform of 4096 samples, and back"
+        "Looper.turn" => "Blood: moves on by one sample, and decides what to do with the sound of this moment"
+        "Looper.write" => "Blood: puts sound where the loop was when you heard it, 1.5 ms ago"
+        "Looper.read" => "Blood: reads the loop at any place, also between two samples"
+        "Stepper.play" => "Blood: counts the steps, to the sample"
+        "Sampler.strike" => "Blood: starts a sound of the bank, and ends the one before"
+        "Sampler.play" => "Blood: reads the sounds at the speed of the TUNE knobs, and adds them up"
+        "blur" => "Blood: smears sound over 30 ms without changing its colour"
+        "Grains.feed_back" => "Blood: takes away the low end and limits the peaks, so it never runs away"
+        "Reverb.play" => "Blood: a reverb after Griesinger and Dattorro, with two slowly moving delays"
+        "Grains.tick" => "Blood: mixes both sounds, and hands them back to Pd"
+        "mtof~" => "Turns a note into Hz. 12 more is one octave higher"
+        "samphold~" => "Keeps its last value, and takes a new one when the right inlet falls"
+        "rzero~" => "How much sound changed since the sample before"
+        "vcf~" => "A filter that rings. Its pitch follows the middle inlet, and the right one says how long it rings"
+        "metro" => "Ticks every so many milliseconds"
+        "snapshot~" => "Reads one number from a signal at each tick"
+        "rpole~" => "Adds a part of its last answer to what comes in. The right inlet says how much"
+        "bp~" => "Band pass: lets only sound near one pitch through, and rings a little"
+        "hip~" => "High pass: lets high sound through, takes low sound away"
+        "*~" => "Multiplies sound: a volume control"
+        "+~" => "Adds two sounds, or a fixed number"
+        "-~" => "Subtracts"
+        "/~" => "Divides"
+        "abs~" => "Makes everything positive: how far from 0 it is"
+        "clip~" => "Never lets sound go beyond these two numbers"
+        "delwrite~" => "Writes into a delay line, a memory that lasts so many milliseconds"
+        "delread~" => "Reads a delay line, a fixed time back"
+        "delread4~" => "Reads a delay line at a time that can move"
+        "send~" => if q.text.contains("side-") { "The second signal of the cable: how left and right differ" } else if q.text.contains("out-") { "The OUT jack: gives sound to every box that listens" } else { "Goes back to an earlier step of this box, 1.5 ms later" }
+        "receive~" => if q.text.contains("side-") { "The second signal of the cable: how left and right differ" } else if q.text.contains("out-") { "The IN jack: hears the box at the other end of the cable" } else { "Comes back from a later step of this box, 1.5 ms late" }
+        "env~" => "Measures how loud sound is, in decibels"
+        "adc~" => "Sound that comes into Pure Data"
+        "dac~" => "Sound that goes to the speakers"
         _ => ""
     }
 }
 
 // ---- the picture ----
-
-/// Splits a text into lines and draws them.
-priv fn paragraph(mut p: Picture, text: str, x: i64, y: i64, width: u64, color: u32) {
-    let line = ""
-    let row = y
-    for word in text.split(" ") {
-        if line.len() + word.len() + 1 > width {
-            p.text(line, x, row, color)
-            row += 8
-            line = ""
-        }
-        line = if line.is_empty() { word.clone() } else { "$line $word" }
-    }
-    p.text(line, x, row, color)
-}
 
 priv fn sign_of(x: i64) -> i64 { if x > 0 { 1 } else if x < 0 { -1 } else { 0 } }
 
@@ -396,11 +394,22 @@ priv fn Sheet.draw_paper(s: Sheet, w: i64, h: i64, ox: i64, oy: i64) -> Picture 
     let p = Picture.new(w, h)
     paper(mut p, w, h)
     p.move_to(ox, oy)
-    let title = "${s.sample.title}: HOW IT WORKS"
-    p.text(title, 9, 7, INK, 2)
-    p.text(title, 8, 6, CREAM, 2)
+    p.text(s.sample.title, 9, 7, INK, 2)
+    p.text(s.sample.title, 8, 6, CREAM, 2)
+    if !s.silent() { draw_tabs(mut p, s.tab) }
     p.soft(DESK_W - 58, 4, 50, 14, RED)
-    p.text("CLOSE", DESK_W - 43, 9, WHITE)
+    p.words("Close", DESK_W - 33 - words_width("Close") / 2, 7, WHITE)
+    match s.tab {
+        .About => { let _ = s.article.draw_about(mut p, s.sample.kind, ox, oy) }
+        .How => { let _ = s.article.draw_how(mut p, s.sample.kind) }
+        .Inside => s.draw_steps(mut p)
+    }
+    p.move_to(0, 0)
+    p
+}
+
+/// The third page, without what moves.
+priv fn Sheet.draw_steps(s: Sheet, mut p: Picture) {
     for l in s.ways { path(mut p, l.places, if l.memory { RED } else { GOLD }, l.memory) }
     for i in 0..s.patch.stages.len() {
         let q: view Stage = s.patch.stages[i]
@@ -413,18 +422,18 @@ priv fn Sheet.draw_paper(s: Sheet, w: i64, h: i64, ox: i64, oy: i64) -> Picture 
         p.soft(c.x - 1, c.y - 1, BLOCK_W + 2, BLOCK_H + 2, if on { WHITE } else { INK })
         p.soft(c.x, c.y, BLOCK_W, BLOCK_H, if on { 0xffad4430 } else { SHADE })
         p.box(c.x + 1, c.y + 10, BLOCK_W - 2, 1, if on { 0xfff0a06a } else { WOOD3 })
-        p.text(q.title, c.x + 4, c.y + 3, WHITE)
+        p.words(fitting(cased(q.title), BLOCK_W - (if q.copies > 1 { 18 } else { 6 })), c.x + 4, c.y + 2, WHITE)
         if q.copies > 1 { p.text("${q.copies}X", c.x + BLOCK_W - 10, c.y + 3, GOLD) }
     }
     let q: view Stage = s.patch.stages[s.chosen]
     p.box(8, DETAIL, DESK_W - 16, 1, WOOD3)
-    p.text(q.title, 8, DETAIL + 6, GOLD)
-    paragraph(mut p, q.what, 8, DETAIL + 15, 154, CREAM)
+    p.words(cased(q.title), 8, DETAIL + 4, GOLD)
+    let _ = p.passage(q.what, 8, DETAIL + 15, DESK_W - 16, CREAM)
     for l in s.links {
         let a: view Item = s.items[l.from]
         let b: view Item = s.items[l.to]
         // Sound is thick and numbers are thin, as in Pure Data.
-        let sound = a.sign || a.text.split(" ")[0].ends_with("~") || explain(a).starts_with("BLOOD:")
+        let sound = a.sign || a.text.split(" ")[0].ends_with("~") || explain(a).starts_with("Blood:")
         let x0 = (a.x + 3 + l.outlet.to_i64() * 8).to_f64()
         let x1 = (if l.inlet == 0 { b.x + 3 } else { b.x + b.w - 5 }).to_f64()
         let color = if sound { GOLD } else { TAN }
@@ -432,14 +441,12 @@ priv fn Sheet.draw_paper(s: Sheet, w: i64, h: i64, ox: i64, oy: i64) -> Picture 
         if sound { p.stroke(x0 + 1.0, (a.y + 11).to_f64(), x1 + 1.0, b.y.to_f64(), color) }
     }
     for i in 0..s.items.len() { draw_item(mut p, s.items[i], false) }
-    p.move_to(0, 0)
-    p
 }
 
 priv fn draw_item(mut p: Picture, q: Item, bright: bool) {
     if q.sign {
         p.soft(q.x, q.y, q.w, 11, 0xffad4430)
-        p.text(q.text, q.x + 5, q.y + 3, WHITE)
+        p.words(q.text, q.x + 5, q.y + 2, WHITE)
         return
     }
     let edge = if bright { WHITE } else { PAPER }
@@ -452,14 +459,24 @@ priv fn draw_item(mut p: Picture, q: Item, bright: bool) {
         for j in ZERO..4 { p.box(q.x + w - 1 - j / 2, q.y + 9 - j, 1 + j / 2, 1, edge) }
     }
     p.box(q.x + 2, q.y, 4, 2, GOLD)
-    p.text(q.text, q.x + 5, q.y + 3, CREAM)
+    p.words(q.text, q.x + 5, q.y + 2, CREAM)
 }
 
-/// Draws the schematic of a box. `n` is the box itself, with its knobs as they are now.
+/// Draws the open page about a box. `n` is the box itself, with its knobs as they are now.
 pub fn Sheet.draw(mut s: Sheet, mut p: Picture, n: Node, ox: i64, oy: i64, x: i64, y: i64, step: i64) {
     if s.paper.w != p.w || s.paper.h != p.h { s.paper = s.draw_paper(p.w, p.h, ox, oy) }
     p.copy_all(s.paper)
     p.move_to(ox, oy)
+    match s.tab {
+        .About => s.article.draw_hover(mut p, x, y)
+        .How => s.article.draw_light(mut p, step)
+        .Inside => s.draw_values(mut p, n, x, y, step)
+    }
+    p.move_to(0, 0)
+}
+
+/// The third page: the knobs as they are now, the sound on its way, and what is under the mouse.
+priv fn Sheet.draw_values(s: Sheet, mut p: Picture, n: Node, x: i64, y: i64, step: i64) {
     for i in 0..s.patch.stages.len() {
         let c = s.corner(i)
         // Two knobs fit in a step.
@@ -489,5 +506,23 @@ pub fn Sheet.draw(mut s: Sheet, mut p: Picture, n: Node, ox: i64, oy: i64, x: i6
         if i != s.chosen { for side in ZERO..2 { p.box(c.x, c.y - 1 + side * (BLOCK_H + 1), BLOCK_W, 1, CREAM) } }
     }
     if s.item_at(x, y) is .Some(i) { draw_item(mut p, s.items[i], true) }
-    p.move_to(0, 0)
+}
+
+/// Whether a click does something here.
+pub fn Sheet.answers(s: Sheet, x: i64, y: i64) -> bool {
+    if closes(x, y) || (!s.silent() && tab_at(x, y) is .Some(_)) { return true }
+    match s.tab {
+        .About => s.article.also_at(x, y) is .Some(_)
+        .How => false
+        .Inside => s.step_at(x, y) is .Some(_)
+    }
+}
+
+/// What the bar says.
+pub fn Sheet.tip(s: Sheet, x: i64, y: i64) -> str {
+    match s.tab {
+        .About => if s.article.also_at(x, y) is .Some(kind) { "Read about: ${article(kind).short}" } else if s.silent() { "I or Esc: back to the desk" } else { "The tabs above show how it works and what is inside.  I or Esc: back to the desk" }
+        .How => "The pictures show the idea, not a measurement.  I or Esc: back to the desk"
+        .Inside => if s.item_at(x, y) is .Some(i) { explain(s.items[i]) } else { "The real Pure Data patch. Click a step to see its objects, and point at one.  I or Esc: back to the desk" }
+    }
 }

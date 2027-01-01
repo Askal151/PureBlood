@@ -117,7 +117,7 @@ pub struct App {
     /// The NEO whose formula the player writes, and the place where the next sign goes.
     pub writing: Option<u64>
     pub caret: u64
-    /// The schematic that covers the desk, if one is open.
+    /// The page about a box that covers the desk, if one is open.
     pub sheet: Option<Sheet>
     /// The sound of the last file, and whether the loop cutter shows it.
     pub cutter: Option<Cutter>
@@ -1642,7 +1642,7 @@ priv fn App.set_knob(mut a: App, id: u64, which: u64, value: f64) {
     send_knob(mut a.out, a.nodes[id], which)
 }
 
-/// The right mouse button: the menu of a cable, or the schematic of a box or tool.
+/// The right mouse button: the menu of a cable, or the page about a box or tool.
 pub fn App.right_click(mut a: App, x: f64, y: f64) {
     a.mouse_move(x, y, false)
     a.tag = .None
@@ -1659,7 +1659,7 @@ pub fn App.right_click(mut a: App, x: f64, y: f64) {
     a.toggle_sheet()
 }
 
-/// Opens the schematic of the box or tool under the mouse, or closes it.
+/// Opens the page about the box or tool under the mouse, or closes it.
 pub fn App.toggle_sheet(mut a: App) {
     a.touched = true
     if a.cutting || a.banking || a.preparing { return }
@@ -1674,15 +1674,6 @@ pub fn App.toggle_sheet(mut a: App) {
     let at = a.find(px, py)
     // Key I asks about the box, even if the mouse is on a cable over it.
     if at is .Cable(_) { if a.box_at(px, py) is .Some(id) { at = .Body(id) } }
-    let silent = match at {
-        .Tool(kind) => is_sticker(kind)
-        .Body(id) => is_sticker(a.nodes[id].kind)
-        _ => false
-    }
-    if silent {
-        a.notice = "A STICKER MAKES NO SOUND, SO THERE IS NOTHING TO EXPLAIN"
-        return
-    }
     let sheet: Option<Sheet> = match at {
         .Tool(kind) => .Some(Sheet.new(kind, .None))
         .Knob { node, .. } | .Button { node, .. } | .Input { node, .. } | .Piano { node, .. } | .Tine { node, .. } => .Some(Sheet.new(a.nodes[node].kind, .Some(node), a.nodes[node].serial, a.nodes[node].frames))
@@ -1694,7 +1685,13 @@ pub fn App.toggle_sheet(mut a: App) {
     a.sheet = move sheet
 }
 
-/// A click while a schematic is open.
+/// The page about a kind of box: about one that is on the desk, if there is one.
+priv fn App.sheet_for(a: App, kind: u64) -> Sheet {
+    for id in a.order { if a.nodes[id].kind == kind { return Sheet.new(kind, .Some(id), a.nodes[id].serial, a.nodes[id].frames) } }
+    Sheet.new(kind, .None)
+}
+
+/// A click while a page about a box is open.
 priv fn App.click_sheet(mut a: App) {
     let o = a.centre()
     let x = a.x.to_i64() - o.x
@@ -1702,7 +1699,11 @@ priv fn App.click_sheet(mut a: App) {
     let .Some(s) = std.mem.take(mut a.sheet) else { return }
     if closes(x, y) { return }
     let sheet = s
-    if sheet.step_at(x, y) is .Some(i) { sheet.choose(i) }
+    if tab_at(x, y) is .Some(tab) { sheet.turn_to(tab) } else if sheet.tab is .Inside {
+        if sheet.step_at(x, y) is .Some(i) { sheet.choose(i) }
+    } else if sheet.tab is .About {
+        if sheet.article.also_at(x, y) is .Some(kind) { sheet = a.sheet_for(kind) }
+    }
     a.sheet = .Some(sheet)
 }
 
@@ -2154,7 +2155,7 @@ pub fn App.cursor(a: App) -> u32 {
     if a.sheet is .Some(s) {
         let x = a.x.to_i64() - a.centre().x
         let y = a.y.to_i64() - a.centre().y
-        return if closes(x, y) || s.step_at(x, y) is .Some(_) { 3 } else { 0 }
+        return if s.answers(x, y) { 3 } else { 0 }
     }
     if a.drag is .Nothing && a.hover is .Display(_) { return 4 }
     if a.drag is .Nothing { return if a.hover is .Nothing | .Tray { 0 } else if a.hover is .Body(_) | .Tool(_) | .Cable(_) { 1 } else { 3 } }
@@ -2174,8 +2175,7 @@ priv fn App.hint(a: App) -> str {
     if a.sheet is .Some(s) {
         let x = a.x.to_i64() - a.centre().x
         let y = a.y.to_i64() - a.centre().y
-        if s.item_at(x, y) is .Some(i) { return explain(s.items[i]) }
-        return "CLICK A STEP TO SEE ITS PURE DATA OBJECTS, AND POINT AT ONE.  I OR ESC: BACK"
+        return s.tip(x, y)
     }
     if !a.notice.is_empty() { return a.notice.clone() }
     if a.drag is .Wire { .. } { return "DROP IT ON AN IN JACK" }
@@ -2186,7 +2186,7 @@ priv fn App.hint(a: App) -> str {
         .Display(_) => "CLICK TO WRITE A FORMULA"
         .Cassette(id) => "${a.nodes[id].title}  CLICK THE CASSETTE FOR A SOUND FILE, OR DROP ONE: M4A, MP3, WAV"
         .More(_) => "THE DESK GOES ON HERE: CLICK, OR DRAG THE EMPTY DESK"
-        .Nothing => "DRAG CABLES FROM OUT TO IN.  I OVER A BOX: HOW IT WORKS.  ESC: FIRST SCREEN"
+        .Nothing => "DRAG CABLES FROM OUT TO IN.  I OVER A BOX: READ ABOUT IT.  ESC: FIRST SCREEN"
         .Knob { node, which } => "${a.nodes[node].title}  ${a.nodes[node].knobs[which].label}  ${show_knob(a.nodes[node], which)}"
         .Button { node, which } => {
             let word = match a.nodes[node].buttons[which].action {
@@ -2227,8 +2227,8 @@ priv fn App.hint(a: App) -> str {
         .Output(id) => "${a.nodes[id].title}  OUT: DRAG A NEW CABLE"
         .Tine { node, which } => "${a.nodes[node].title}  ${tine_name(which)}: PLUCK IT, OR DRAG ACROSS THE TINES. LOUDER NEAR THE TIPS"
         .Piano { .. } => "PLAY WITH A S D F, OR THE MOUSE"
-        .Body(id) => if is_sticker(a.nodes[id].kind) { "${a.nodes[id].title}  DRAG IT ONTO A BOX OR THE DESK.  DELETE: TAKE IT OFF" } else { "${a.nodes[id].title}  DRAG TO MOVE, OR BACK TO THE TOOLS.  I: HOW IT WORKS" }
-        .Tool(kind) => if is_sticker(kind) { "STICKER: ${make_node(kind).title}  DROP IT ON A BOX OR THE DESK" } else { "${make_node(kind).title}  CLICK, OR DRAG IT TO THE DESK.  I: HOW IT WORKS" }
+        .Body(id) => if is_sticker(a.nodes[id].kind) { "${a.nodes[id].title}  DRAG IT ONTO A BOX OR THE DESK.  DELETE: TAKE IT OFF.  I: READ ABOUT IT" } else { "${a.nodes[id].title}  DRAG TO MOVE, OR BACK TO THE TOOLS.  I: READ ABOUT IT" }
+        .Tool(kind) => if is_sticker(kind) { "STICKER: ${make_node(kind).title}  DROP IT ON A BOX OR THE DESK.  I: READ ABOUT IT" } else { "${make_node(kind).title}  CLICK, OR DRAG IT TO THE DESK.  I: READ ABOUT IT" }
         .Errand(d) => match d {
             .Save => "SAVE THE DESK: BOXES, KNOBS AND CABLES. SOUNDS ON TAPES AND IN LOOPERS ARE NOT SAVED"
             .SaveAs => "SAVE THE DESK IN A NEW FILE. SOUNDS ON TAPES AND IN LOOPERS ARE NOT SAVED"
@@ -2380,7 +2380,7 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
             s.draw(mut p, sample, o.x, o.y, x, y, step)
         }
         a.sheet = .Some(s)
-        draw_bar(mut p, a.hint())
+        draw_line(mut p, a.hint())
     } else {
         // The window may have grown.
         a.screen.w = w

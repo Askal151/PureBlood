@@ -1,0 +1,145 @@
+namespace manticore
+
+priv fn readable(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) < 32 || text.byte(i) > 126 { return false } }
+    !text.is_empty()
+}
+
+test "every device and sticker has an article that fits on its pages" {
+    for kind in 0..KINDS {
+        let t = article(kind)
+        let p = Picture.new(DESK_W, DESK_H)
+        let (facts, story) = t.draw_about(mut p, kind, 0, 0)
+        // The related devices stand below the facts, with a line of their own above them.
+        assert facts <= 350
+        assert story <= PAGE_END
+        assert readable(t.short)
+        if is_sticker(kind) { assert t.cards.is_empty() && t.controls.is_empty() } else {
+            let (cards, rest) = t.draw_how(mut p, kind)
+            assert cards <= 170
+            assert rest <= PAGE_END
+            assert readable(t.like)
+        }
+        assert t.facts.len() >= 4 && t.parts.len() == 4
+        for q in t.facts { assert readable(q.name) && readable(q.text) }
+        for q in t.parts { assert readable(q.name) && readable(q.text) }
+        assert t.words.len() >= 2
+        for q in t.words { assert readable(q.text) && words_width(q.name) <= 74 }
+        for c in t.controls { assert readable(c.text) && words_width(c.name) <= 66 }
+    }
+}
+
+test "the simple picture has few cards, and its way back goes back" {
+    for kind in 0..DEVICES {
+        let t = article(kind)
+        assert t.cards.len() >= 3 && t.cards.len() <= 5
+        for c in t.cards {
+            assert readable(c.title) && readable(c.text)
+            // The curve stays in its window, and it isn't flat.
+            let low = 1.0
+            let high = -1.0
+            for i in ZERO..120 {
+                let y = window_at(c.curve, i.to_f64() / 120.0, i)
+                low = std.f64.min(low, y)
+                high = std.f64.max(high, y)
+            }
+            assert low >= -1.0 && high <= 1.0 && high - low > 0.2
+        }
+        if t.again is .Some(back) { assert back.to <= back.from && back.from < t.cards.len() && readable(back.text) }
+    }
+}
+
+test "every knob is explained once, and related devices are others" {
+    for kind in 0..KINDS {
+        let t = article(kind)
+        let n = make_node(kind)
+        let times: Vec<u64> = Vec.filled(n.knobs.len(), 0)
+        for c in t.controls {
+            assert !c.knobs.is_empty() || !c.name.is_empty()
+            for k in c.knobs { times[k] += 1 }
+        }
+        for count in times { assert count == 1 }
+        assert t.also.len() == 3
+        for i in 0..3 {
+            assert t.also[i] < KINDS && t.also[i] != kind
+            assert words_width(short_title(t.also[i])) <= 66
+            for k in 0..i { assert t.also[k] != t.also[i] }
+        }
+    }
+}
+
+test "a related device opens its own article, and tabs turn the page" {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.draw(DESK_W, DESK_H)
+    a.mouse_move((a.nodes[6].x + 31).to_f64(), (a.nodes[6].y + 90).to_f64(), false)
+    assert a.key('I', true)
+    a.mouse_down(450.0, 10.0, false)
+    a.mouse_up()
+    if a.sheet is .Some(s) { assert s.tab is .How }
+    assert a.draw(DESK_W, DESK_H)
+    // Nothing else on this page takes clicks.
+    a.mouse_down(40.0, 370.0, false)
+    a.mouse_up()
+    if a.sheet is .Some(s) { assert s.sample.kind == ECHO && s.tab is .How }
+    a.mouse_down(400.0, 10.0, false)
+    a.mouse_up()
+    assert a.draw(DESK_W, DESK_H)
+    a.mouse_down(40.0, 370.0, false)
+    a.mouse_up()
+    assert a.sheet is .Some(_)
+    if a.sheet is .Some(s) { assert s.sample.kind == DELAY && s.tab is .About && s.box == .Some(10) }
+    assert a.cursor() == 3
+    assert a.key(27, true) && a.sheet is .None && a.started
+}
+
+test "capitals become names that are easy to read" {
+    assert cased("OSCILLATOR A") == "Oscillator A" && cased("IN 2") == "In 2" && cased("TIME AND WOBBLE") == "Time and wobble"
+    assert lines_of("one two three", words_width("one two")).len() == 2
+}
+
+test "a mixer that hears itself through WARM sings on its own, as its article says" {
+    let a = App.new()
+    let s = Sound.new(44100.0)
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    // Only the mixer, WARM and the AMP stay.
+    for id in a.order.clone() { if id != 4 && id != 5 && id != 8 { a.remove_box(id) } }
+    assert a.connect(5, 8, 0, 0)
+    assert play(mut a, mut s, 800) < 0.001
+    let keys = a.add_box(KEYS, 10, 238)
+    assert a.connect(keys, 5, 1, 0) && a.connect(5, 4, 0, 0)
+    assert a.key('A', true)
+    let _ = play(mut a, mut s, 700)
+    assert a.key('A', false)
+    a.remove_box(keys)
+    assert play(mut a, mut s, 4000) > 0.05
+}
+
+test "a sticker has an article, and no tabs" {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    for kind in DEVICES..KINDS {
+        let id = a.add_box(kind, 300, 200)
+        let _ = a.draw(DESK_W, DESK_H)
+        a.mouse_move((a.nodes[id].x + a.nodes[id].w / 2).to_f64(), (a.nodes[id].y + a.nodes[id].h / 2).to_f64(), false)
+        assert a.key('I', true)
+        assert a.sheet is .Some(_)
+        // Where the tabs would be.
+        a.mouse_down(530.0, 10.0, false)
+        a.mouse_up()
+        assert a.draw(DESK_W, DESK_H) && a.cursor() == 0
+        if a.sheet is .Some(s) { assert s.sample.kind == kind && s.tab is .About }
+        // The first related one opens from here too.
+        a.mouse_down(40.0, 370.0, false)
+        a.mouse_up()
+        if a.sheet is .Some(s) { assert s.sample.kind == article(kind).also[0] }
+        assert a.key(27, true) && a.sheet is .None
+        a.remove_box(id)
+    }
+}
