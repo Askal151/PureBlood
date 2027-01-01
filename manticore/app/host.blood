@@ -12,7 +12,7 @@ priv fn with_app<R>(handle: u64, move other: R, run: (mut App) -> R) -> R {
 }
 
 @export("mtc_new")
-pub fn host_new() -> u64 { std.hot.try_box_new_shared<App>(App.new()).ok() ?? 0 }
+pub fn host_new() -> u64 { std.hot.try_box_new_shared<App>(App.opening()).ok() ?? 0 }
 
 @export("mtc_free")
 pub fn host_free(handle: u64) -> bool { std.hot.try_box_drop<App>(handle) }

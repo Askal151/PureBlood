@@ -468,8 +468,10 @@ static void read_bank(void) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             Clip *c = NULL;
             NSString *path = nil;
-            NSString *from = [file hasPrefix:@"lib "] ? library_folder() : music_folder();
-            read_file([NSURL fileURLWithPath:[from stringByAppendingPathComponent:[file substringFromIndex:4]]], false, &c, &path);
+            NSString *name = [file substringFromIndex:4], *place = [[file hasPrefix:@"lib "] ? library_folder() : music_folder() stringByAppendingPathComponent:name];
+            // The sounds of the first desk are also in the program, for whoever has no library.
+            if ([file hasPrefix:@"lib "] && ![NSFileManager.defaultManager fileExistsAtPath:place]) place = [[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"Library"] stringByAppendingPathComponent:name];
+            read_file([NSURL fileURLWithPath:place], false, &c, &path);
             dispatch_async(dispatch_get_main_queue(), ^{
                 mtc_take_wav(app, (uint8_t *)word.bytes, word.length, c ? c->samples : (float *)"", c ? c->size : 0);
                 if (c) { free(c->samples); free(c); }
@@ -919,6 +921,7 @@ static int bench(void) {
     // The FOG in each of its modes, in 16 bit and in 8. The spectral mode does its work in a few blocks out of many.
     float fog[BLOCK * 2];
     mtc_scroll(app, -350);
+    // The FOG is now 290 pixels from the left.
     for (int i = 0; i < 8; i++) {
         double slow = 0, change = 0, all = 0;
         for (int b = 0; b < 3000; b++) {
@@ -929,8 +932,8 @@ static int bench(void) {
             if (b == 0) change = ms; else slow = MAX(slow, ms);
         }
         printf("sound, FOG mode %d, %2d bit     %8.3f ms, slowest %.3f, first %.3f\n", i % 4, i < 4 ? 16 : 8, all / 3000, slow, change);
-        mtc_mouse(app, 0, 692 - 350 + 48, 34 + 8); mtc_mouse(app, 4, 0, 0);
-        if (i % 4 == 3) { mtc_mouse(app, 0, 692 - 350 + 88, 34 + 8); mtc_mouse(app, 4, 0, 0); }
+        mtc_mouse(app, 0, 290 + 48, 30 + 8); mtc_mouse(app, 4, 0, 0);
+        if (i % 4 == 3) { mtc_mouse(app, 0, 290 + 88, 30 + 8); mtc_mouse(app, 4, 0, 0); }
         mtc_step(app, now += 1.0 / 60);
         double from = CACurrentMediaTime();
         pump();
@@ -939,7 +942,7 @@ static int bench(void) {
     mtc_scroll(app, 2000);
     // Sound: blocks of 64 frames last 1.45 ms, and the device asks for about 8 of them at a time.
     float out[BLOCK * 2];
-    TIME("sound block, 18 boxes", 4000, run_block(out));
+    TIME("sound block, 16 boxes", 4000, run_block(out));
     double slowest = 0;
     for (int i = 0; i < 5; i++) {
         mtc_mouse(app, 0, 58 + i % 13 * 41, 360);
@@ -951,13 +954,13 @@ static int bench(void) {
         slowest = MAX(slowest, (CACurrentMediaTime() - from) * 1000);
     }
     printf("%-28s %8.3f ms\n", "slowest block adding a box", slowest);
-    TIME("sound block, 23 boxes", 4000, run_block(out));
+    TIME("sound block, 21 boxes", 4000, run_block(out));
     mtc_step(app, now += 1.0 / 60);
     mtc_draw(app, w, h, w, px, w * h);
     mtc_mouse(app, 5, 300, 120);
     TIME("schematic", 1000, mtc_step(app, now += 1.0 / 29); mtc_draw(app, w, h, w, px, w * h));
     mtc_mouse(app, 5, 300, 120);
-    TIME("playing, 23 boxes", 1000, mtc_step(app, now += 1.0 / 29); mtc_draw(app, w, h, w, px, w * h));
+    TIME("playing, 21 boxes", 1000, mtc_step(app, now += 1.0 / 29); mtc_draw(app, w, h, w, px, w * h));
     return 0;
 }
 

@@ -221,7 +221,8 @@ pub struct App {
     priv map_picture: Picture
 }
 
-pub fn App.new() -> App {
+/// The program without any box.
+pub fn App.bare() -> App {
     let stills: Vec<Stamp> = []
     for kind in 0..KINDS { stills.push(draw_still(make_node(kind))) }
     let a = App {
@@ -231,13 +232,24 @@ pub fn App.new() -> App {
         screen: Picture.new(0, 0), shown: Picture.new(0, 0), splash: Splash.new(1, 1)
         tables: first_tables(), preparing: false, chosen: 0, held_at: .None, stage_hover: .Nothing, stage: Picture.new(0, 0), wood_old: true, tops: [], small_wood: Picture.new(0, 0), map: 1, map_view: Iso.none(), map_picture: Picture.new(0, 0)
     }
+    a
+}
+
+/// The program with one of almost every box, for trying things out in tests. Players get `App.opening`.
+pub fn App.new() -> App {
+    let a = App.bare()
     for q in first_places() { let _ = a.add_box(q.kind, q.x, q.y) }
     // The first NEO, the drone box, the Benjolin and the Tesla coil wait, so that the opening phrase is quiet.
     for id in 0..a.nodes.len() { if a.nodes[id].kind == NEO || a.nodes[id].kind == DRONE || a.nodes[id].kind == BENJOLIN || a.nodes[id].kind == TESLA { a.press(id, .Switch) } }
     for c in first_cables() { let _ = a.connect(c.from, c.to, c.port, c.color) }
+    a.settle()
+    a
+}
+
+/// What is on the desk now is neither a change that has to be saved nor a step for UNDO.
+pub fn App.settle(mut a: App) {
     a.kept = a.patch_text()
     a.history.present = a.scene()
-    a
 }
 
 /// Puts a new box on the desk and starts its patch.
@@ -330,17 +342,8 @@ priv fn App.clear_desk(mut a: App) {
     a.touched = true
 }
 
-/// Puts the desk of a file in the place of this one. If the file is no good, this one stays as it is.
-pub fn App.load_patch(mut a: App, name: str, text: str) -> bool {
-    a.touched = true
-    a.begin(.Single)
-    let s = read_patch(text)
-    if !s.why.is_empty() {
-        a.notice = "CAN'T LOAD THIS FILE: ${s.why}"
-        return false
-    }
-    a.clear_desk()
-    a.desk_number += 1
+/// Puts what a file says on an empty desk.
+pub fn App.lay_out(mut a: App, s: Saved) {
     a.show_sounds(s.sounds)
     a.tables = s.tables.clone()
     a.chosen = 0
@@ -352,7 +355,8 @@ pub fn App.load_patch(mut a: App, name: str, text: str) -> bool {
         let n = saved.clone()
         // The window may be smaller than the one in which it was saved.
         if n.stuck is .None { n.x = table_fit(a.tables, n.x, n.w) }
-        n.y = std.num.max(0 - o.y, std.num.min(a.tray_top() - n.h - 2, n.y))
+        // Before the first picture there is no window.
+        if a.screen.h > 0 { n.y = std.num.max(0 - o.y, std.num.min(a.tray_top() - n.h - 2, n.y)) }
         // A file doesn't switch the microphone on.
         if n.kind == LINE && !a.mic { n.on = false }
         // Until a wrong formula is mended, the chip is silent.
@@ -362,6 +366,20 @@ pub fn App.load_patch(mut a: App, name: str, text: str) -> bool {
     for c in s.cables { let _ = a.connect(c.from, c.to, c.port, c.color) }
     for i in 0..a.cables.len() { a.lay_cable(i, s.routes[i]) }
     for r in mut a.ropes { r.still = false }
+}
+
+/// Puts the desk of a file in the place of this one. If the file is no good, this one stays as it is.
+pub fn App.load_patch(mut a: App, name: str, text: str) -> bool {
+    a.touched = true
+    a.begin(.Single)
+    let s = read_patch(text)
+    if !s.why.is_empty() {
+        a.notice = "CAN'T LOAD THIS FILE: ${s.why}"
+        return false
+    }
+    a.clear_desk()
+    a.desk_number += 1
+    a.lay_out(s)
     a.kept = a.patch_text()
     a.notice = "LOADED: ${name.upper()}"
     true
@@ -681,6 +699,8 @@ pub fn App.start(mut a: App) {
     if a.played { return }
     a.played = true
     for r in mut a.ropes { r.still = false }
+    // Sequencers have been running behind the first screen. Now they begin with their first step, all together.
+    for on in [0.0f64, 1.0] { for id in a.order.clone() { if a.nodes[id].kind == STEPPER && a.nodes[id].on { a.send("~z${a.nodes[id].serial}", on) } } }
     let notes: [i64; 8] = [0, 7, 11, 14, 4, 12, 9, 2]
     let from: [f64; 8] = [0.3, 1.0, 1.7, 2.6, 3.4, 4.5, 6.0, 7.5]
     let long: [f64; 8] = [0.9, 0.9, 1.0, 1.1, 0.7, 1.2, 1.2, 1.5]

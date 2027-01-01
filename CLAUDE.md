@@ -84,6 +84,8 @@ Undo (`history.blood`) compares the whole desk, in the words of `save.blood`, af
 
 A cable is a `Rope` (`rope.blood`): loose and swinging, or `laid` along a route, which is saved and goes along when its boxes move. Whoever changes a box's place by other means than the mouse needs `App.follow_plugs` before the desk is compared or saved.
 
+The desk of the first start is the text in `starter.blood`, in the words of `save.blood`; `App.opening` makes it. `App.new` has the desk for tests, whose numbers many tests use. `build.sh` copies the recordings that `starter.blood` names into the app, where the host looks if the library doesn't have them.
+
 In tests, `click` uses places on the desk as if it hadn't moved. A box at the far right between y 150 and 190 lies under the tab at the window's edge, which takes the click. Move the box to a free place first.
 
 A device should look like the thing itself, standing on the desk, not like a picture of it on a panel. A box may have any shape: leave pixels at 0 and the desk shows there and takes the clicks. Such a box needs its own shape in `draw_shadow`.

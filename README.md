@@ -4,9 +4,9 @@ A desk of pixel art noise machines, and under it Pure Data, written in the [Bloo
 
 ![The first screen](docs/splash.png)
 
-![The desk, with tapes, effects, a mixer and an 8-bit synthesizer](docs/desk.png)
+![The first desk: a sequencer, two tapes, a kalimba, a keyboard, a mixer and effects](docs/desk.png)
 
-![The right side of the desk, with a Tesla coil, a looper and a kalimba](docs/desk-right.png)
+![The right side of the desk, with a second sequencer, a FOG, a mixer and a talempong](docs/desk-right.png)
 
 ## Build and run
 
@@ -31,6 +31,8 @@ After the first screen you set up the floor of your gig: up to four tables, smal
 While you play, the tables stand in a row from left to right. The photo in the corner shows how they really stand, and a yellow line marks the part that you see. Click a table in it to go there.
 
 ## Play
+
+The first desk plays by itself: a quiet beat with a gandang and a kolintang, a sape at half the tempo, and two tapes that record a slow phrase and repeat it. It is all in C major, and the white keys and the kalimba fit in. The second table has a talempong, springs, mosquito larvae and a looper to try. Seven recordings by Living Sonic Lab for this desk are inside the program, so it needs no library.
 
 - Drag a cable from an OUT jack to an IN jack. An input takes one cable, an output several. A new cable hangs freely.
 - Hold a cable with the mouse and run along it, as you smooth a thread between two fingers: the slower or the more often, the straighter it gets. Pull to a side to lay it somewhere else: where you let go, or rest for a moment, it stays, whatever you do with the rest of the cable. TIDY and LOOSE give these places up. Right click it for a small menu: TIDY evens out its bends, a bit more each time, LOOSE lets it hang, and UNPLUG takes it away.

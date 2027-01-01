@@ -262,3 +262,49 @@ test "the menu of a cable shows which cable it is for" {
     }
     assert white > 40
 }
+
+test "the first desk is well formed, and plays the beat, the sape and both tapes" {
+    let a = App.opening()
+    assert a.order.len() == 16 && a.cables.len() == 16 && a.tables.len() == 2
+    assert a.history.past.is_empty() && !a.history.due
+    // `App.start` counts on these places.
+    assert a.nodes[0].kind == KEYS && a.nodes[2].kind == TAPE_A && a.nodes[3].kind == TAPE_B
+    // No box stands on another one, and each cable lies on a way around them.
+    for i in 0..a.nodes.len() {
+        let n: view Node = a.nodes[i]
+        assert n.y >= 0 && n.y + n.h <= DESK_H - BAR - TRAY && n.x == table_fit(a.tables, n.x, n.w)
+        for k in 0..i {
+            let o: view Node = a.nodes[k]
+            assert n.x >= o.x + o.w || o.x >= n.x + n.w || n.y >= o.y + o.h || o.y >= n.y + n.h
+        }
+    }
+    // All recordings come from the library. Here a low hum stands for each one.
+    let hum: Vec<f32> = []
+    for i in ZERO..30000 { hum.push(std.f64.sin(i.to_f64() * 0.03).to_f32() * 0.5) }
+    let wants = a.bank.wants.clone()
+    assert wants.len() == 7
+    for w in wants {
+        assert w.starts_with("lib SonicLab/")
+        a.bank.take(w, hum)
+    }
+    let s = Sound.new(44100.0)
+    a.start()
+    bring_sounds(mut a, mut s)
+    let _ = play(mut a, mut s, 700)
+    assert a.nodes[2].record
+    for id in [4u64, 9] { assert a.nodes[id].kind == STEPPER && a.nodes[id].on }
+    // Each sequencer strikes its own sounds.
+    for id in [4u64, 9] {
+        let struck = false
+        for h in s.sampler.hits { if h.owner == a.nodes[id].serial { struck = true } }
+        assert struck
+    }
+    let loud = play(mut a, mut s, 9000)
+    assert loud > 0.02 && loud < 1.0 && s.engine.missing.len() == 0
+    // The tapes go on playing what they have recorded.
+    for id in [2u64, 3] { assert !a.nodes[id].record }
+    let _ = a.key(' ', true)
+    for id in [4u64, 9] { assert !a.nodes[id].on }
+    let _ = play(mut a, mut s, 4000)
+    assert play(mut a, mut s, 700) > 0.005
+}
