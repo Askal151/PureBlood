@@ -1,0 +1,575 @@
+name SonicLab
+about Living Sonic Lab is a digital platform of ISI Yogyakarta that documents and explores the sound of Indonesia's traditional musical instruments. The texts on the instruments are the lab's own, in Indonesian. The pictures are made from its photos.
+credit Recordings, texts and photos: Living Sonic Lab, Etnomusikologi ISI Yogyakarta. sonic-lab.isi.ac.id
+more The site states no licence. Ask the lab before you publish or sell anything made with these sounds.
+more Principal investigator: Dr. Citra Aryandari, M.A. (ISI Yogyakarta). Research associates: M. Yoga Supeno, M.Sn., Sopandu Manurung, M.A., Ribeth Nurvijayanto, M.A., Subagyo, S.Sn. (ISI Yogyakarta), Markus Rumbino, M.Sn. (ISBI Papua), Gigih Alfajar N.W, M.Sn. (Univ. Teknologi Sumbawa). The site does not name who played or recorded each sound.
+
+group IDSA|Kolintang|Minahasa, Sulawesi Utara
+text Kolintang adalah alat musik pukul tradisional khas Minahasa, Sulawesi Utara. Alat ini terbuat dari bilah-bilah kayu yang disusun berjajar di atas kotak resonansi dan dimainkan dengan cara dipukul menggunakan stik. Kayunya biasanya jenis kayu yang ringan tetapi kuat, seperti cempaka, wenang, atau waru, sehingga bunyinya nyaring dan merdu. Nama kolintang berasal dari bunyi yang dihasilkannya, yaitu "tong" untuk nada rendah, "ting" untuk nada tinggi, dan "tang" untuk nada tengah. Pada awalnya, kolintang digunakan dalam upacara adat dan ritual pemujaan leluhur masyarakat Minahasa. Seiring perkembangan zaman, kolintang disesuaikan dengan tangga nada diatonis sehingga dapat memainkan berbagai jenis lagu, mulai dari lagu daerah dan lagu pop hingga musik klasik. Kolintang umumnya dimainkan secara berkelompok. Setiap alat memiliki peran tersendiri, seperti bass, melodi, dan pengiring, sehingga permainannya terdengar seperti sebuah orkestra kecil. Keistimewaan kolintang juga diakui dunia ketika UNESCO menetapkannya sebagai Warisan Budaya Takbenda pada 5 Desember 2024. Kini, kolintang menjadi kebanggaan masyarakat Sulawesi Utara sekaligus simbol kekayaan budaya Indonesia.
+more Read more: "Tong, Ting, Tang: Kolintang Minahasa dari Ritual Leluhur ke Warisan Dunia", by Nurul Azmi, M.Sn. A PDF on the site of the lab.
+part IDSA/INA/AUDIO|Ina
+picture IDSA/INA/picture.png
+text Ina (Melody) adalah instrumen kolintang paling awal dalam sejarah musik ini. Sebelum berkembang menjadi ansambel lengkap, kolintang mulanya hanya terdiri dari instrumen melodi saja. Bilahnya disusun dari nada rendah ke tinggi di atas rak resonator kayu keras beresonansi tinggi, dan menjadi instrumen sentral yang membawakan lagu pokok dalam berbagai kegiatan budaya masyarakat Mnahasa, mulai dari upacara adat hingga hiburan. Dalam susunan panggung, Ina ditempatkan di posisi depan-tengah, menegaskan perannya sebagai pusat perhatian ansambel.
+sound do-1.wav
+sound di-1.wav
+sound re-1.wav
+sound ri-1.wav
+sound mi-1.wav
+sound fa-1.wav
+sound fi-1.wav
+sound sol-1.wav
+sound sel-1.wav
+sound le-1.wav
+sound la-1.wav
+sound si-1.wav
+sound do-2.wav
+sound di-2.wav
+sound re-2.wav
+sound ri-2.wav
+sound mi-2.wav
+sound fa-2.wav
+sound fi-2.wav
+sound sol-2.wav
+sound sel-2.wav
+sound le-2.wav
+sound la-2.wav
+sound si-2.wav
+sound do-3.wav
+sound di-3.wav
+sound re-3.wav
+sound ri-3.wav
+sound mi-3.wav
+sound fa-3.wav
+sound fi-3.wav
+sound sol-3.wav
+sound sel-3.wav
+sound le-3.wav
+sound la-3.wav
+sound si-3.wav
+sound do-4.wav
+sound di-4.wav
+sound re-4.wav
+sound ri-4.wav
+sound mi-4.wav
+sound fa-4.wav
+part IDSA/WANGKO/AUDIO|Wangko
+picture IDSA/WANGKO/picture.png
+text Sebelum berkembang menjadi ansambel lengkap, kolintang mulanya hanya terdiri dari instrumen melodi saja dan Wangko merupakan melodi 2 dari ansambel tersebut. Bilahnya disusun dari nada rendah ke tinggi di atas rak resonator kayu keras beresonansi tinggi, dan menjadi instrumen sentral yang membawakan lagu pokok dalam berbagai kegiatan budaya masyarakat Minahasa, mulai dari upacara adat hingga hiburan.
+sound do-1.wav
+sound di-1.wav
+sound re-1.wav
+sound ri-1.wav
+sound mi-1.wav
+sound fa-1.wav
+sound fi-1.wav
+sound sol-1.wav
+sound sel-1.wav
+sound le-1.wav
+sound la-1.wav
+sound si-1.wav
+sound do-2.wav
+sound di-2.wav
+sound re-2.wav
+sound ri-2.wav
+sound mi-2.wav
+sound fa-2.wav
+sound fi-2.wav
+sound sol-2.wav
+sound sel-2.wav
+sound le-2.wav
+sound la-2.wav
+sound si-2.wav
+sound do-3.wav
+sound di-3.wav
+sound re-3.wav
+sound ri-3.wav
+sound mi-3.wav
+sound fa-3.wav
+sound fi-3.wav
+sound sol-3.wav
+sound sel-3.wav
+sound le-3.wav
+sound la-3.wav
+sound si-3.wav
+sound do-4.wav
+sound di-4.wav
+sound re-4.wav
+part IDSA/UNER/AUDIO|Uner
+picture IDSA/UNER/picture.png
+text Uner (Alto 1) berada di register menengah dalam keluarga kolintang, dengan bilah kayu yang disusun menurut urutan nada di atas rangka resonator kayu, menggunakan kayu keras berkualitas resonansi tinggi. Fungsinya mengisi harmoni sekaligus melengkapi melodi utama, Uner menjembatani suara antara instrumen bernada rendah (Loway, Sela) dan instrumen pembawa melodi, sehingga tekstur musik terdengar penuh dan tidak berongga. Dalam ansambel lengkap, terkadang terdapat lebih dari satu Uner untuk memperkaya lapisan harmoni
+sound si-1.wav
+sound do-2.wav
+sound di-2.wav
+sound re-2.wav
+sound ri-2.wav
+sound mi-2.wav
+sound fa-2.wav
+sound fi-2.wav
+sound sol-2.wav
+sound sel-2.wav
+sound le-2.wav
+sound la-2.wav
+sound si-2.wav
+sound do-3.wav
+sound di-3.wav
+sound re-3.wav
+sound ri-3.wav
+sound mi-3.wav
+sound fa-3.wav
+sound fi-3.wav
+sound sol-3.wav
+sound sel-3.wav
+sound la-3.wav
+part IDSA/UNER_RUA/AUDIO|Uner Rua
+picture IDSA/UNER_RUA/picture.png
+text Uner Rua (Alto 2) berada di register menengah dalam keluarga kolintang, dengan bilah kayu yang disusun menurut urutan nada di atas rangka resonator kayu, menggunakan kayu keras berkualitas resonansi tinggi. Fungsinya mengisi harmoni sekaligus melengkapi melodi utama, Uner menjembatani suara antara instrumen bernada rendah (Loway, Sela) dan instrumen pembawa melodi, sehingga tekstur musik terdengar penuh dan tidak berongga. Dalam ansambel lengkap, terkadang terdapat lebih dari satu Uner untuk memperkaya lapisan harmoni
+sound do-1.wav
+sound di-1.wav
+sound re-1.wav
+sound ri-1.wav
+sound mi-1.wav
+sound fa-1.wav
+sound fi-1.wav
+sound sol-1.wav
+sound sel-1.wav
+sound le-1.wav
+sound la-1.wav
+sound si-1.wav
+sound do-2.wav
+sound di-2.wav
+sound ri-2.wav
+sound mi-2.wav
+sound fa-2.wav
+sound fi-2.wav
+sound sol-2.wav
+sound sel-2.wav
+sound le-2.wav
+sound la-2.wav
+sound si-2.wav
+sound do-3.wav
+part IDSA/KARUA/AUDIO|Karua
+picture IDSA/KARUA/picture.png
+text Karua (Tenor 1) menempati register antara Uner dan Ina, dengan struktur bilah kayu dan rangka resonator yang sama dengan instrumen kolintang lainnya. Fungsi utamanya adalah pengiring. Karua harus selaras dengan instrumen lain dalam ansambel, dan keselarasan ini secara budaya dimaknai sebagai cerminan nilai kerja sama, saling melengkapi, dan keharmonisan yang dijunjung masyarakat Minahasa dalam setiap pertunjukan kolektif.
+sound sol-1.wav
+sound le-1.wav
+sound la-1.wav
+sound si-1.wav
+sound do-2.wav
+sound di-2.wav
+sound re-2.wav
+sound ri-2.wav
+sound mi-2.wav
+sound fa-2.wav
+sound fi-2.wav
+sound sol-2.wav
+sound sel-2.wav
+sound le-2.wav
+sound la-2.wav
+sound si-2.wav
+sound do-3.wav
+sound di-3.wav
+sound re-3.wav
+sound ri-3.wav
+sound mi-3.wav
+sound fa-3.wav
+part IDSA/KARUA_RUA/AUDIO|Karua-Rua
+picture IDSA/KARUA_RUA/picture.png
+text Karua-Rua (Tenor 2) menempati register antara Uner dan Ina, dengan struktur bilah kayu dan rangka resonator yang sama dengan instrumen kolintang lainnya. Fungsi utamanya adalah pengiring. Karua harus selaras dengan instrumen lain dalam ansambel, dan keselarasan ini secara budaya dimaknai sebagai cerminan nilai kerja sama, saling melengkapi, dan keharmonisan yang dijunjung masyarakat Minahasa dalam setiap pertunjukan kolektif.
+sound sol-1.wav
+sound sel-1.wav
+sound le-1.wav
+sound la-1.wav
+sound si-1.wav
+sound do-2.wav
+sound di-2.wav
+sound re-2.wav
+sound ri-2.wav
+sound mi-2.wav
+sound fa-2.wav
+sound fi-2.wav
+sound sol-2.wav
+sound sel-2.wav
+sound le-2.wav
+sound la-2.wav
+sound si-2.wav
+sound do-3.wav
+sound di-3.wav
+sound re-3.wav
+sound ri-3.wav
+sound mi-3.wav
+sound fa-3.wav
+part IDSA/SELA_1/AUDIO|Sela 1
+picture IDSA/SELA_1/picture.png
+text Sela (Cello) kolintang berukuran sedikit lebih kecil dari Loway, dengan bilah kayu yang disusun dari nada rendah ke tinggi di atas rak resonator yang sama prinsipnya dengan Loway. Berbeda dari Loway yang murni menopang, Sela punya fungsi ganda: mengisi harmoni sekaligus ritme, sehingga perannya lebih fleksibel tergantung karakter lagu dan kemampuan pemainnya berimprovisasi. Dalam susunan panggung ansambel kolintang, Sela biasanya ditempatkan di belakang kiri, bersebrangan dengan Loway di belakang kanan. Posisi ini membantu menyeimbangkan bunyi register rendah dari kedua sisi panggung
+sound do-1.wav
+sound di-1.wav
+sound re-1.wav
+sound ri-1.wav
+sound mi-1.wav
+sound fa-1.wav
+sound fi-1.wav
+sound sol-1.wav
+sound sel-1.wav
+sound le-1.wav
+sound la-1.wav
+sound si-1.wav
+sound do-2.wav
+sound di-2.wav
+sound re-2.wav
+sound ri-2.wav
+sound mi-2.wav
+sound fa-2.wav
+sound fi-2.wav
+sound sol-2.wav
+part IDSA/SELA_2/AUDIO|Sela 2
+picture IDSA/SELA_2/picture.png
+text Sela (Cello) kolintang berukuran sedikit lebih kecil dari Loway, dengan bilah kayu yang disusun dari nada rendah ke tinggi di atas rak resonator yang sama prinsipnya dengan Loway. Berbeda dari Loway yang murni menopang, Sela punya fungsi ganda: mengisi harmoni sekaligus ritme, sehingga perannya lebih fleksibel tergantung karakter lagu dan kemampuan pemainnya berimprovisasi. Dalam susunan panggung ansambel kolintang, Sela biasanya ditempatkan di belakang kiri, bersebrangan dengan Loway di belakang kanan. Posisi ini membantu menyeimbangkan bunyi register rendah dari kedua sisi panggung
+sound do-1.wav
+sound re-1.wav
+sound mi-1.wav
+sound fa-1.wav
+sound fi-1.wav
+sound sol-1.wav
+sound le-1.wav
+sound la-1.wav
+sound si-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound fa-2.wav
+sound fi-2.wav
+sound sol-2.wav
+sound sel-2.wav
+part IDSA/LOWAY_1/AUDIO|Loway 1
+picture IDSA/LOWAY_1/picture.png
+text Loway (Bass) adalah instrumen kolintang berukuran paling besar dalan ansambel, tergolong idiofon bilah (mirip xylophone) karena bunyinya dihasilkan dari getaran bilah kayu yang berfungsi sebagai kotak resonansi, dengan ukuran bilah paling panjang dan tebal di antara instrmen kolintang lainnya sehingga menghasilkan nada paling rendah. Kayu yang digunakan biasanya kayu telur, wenuang, atau cempaka - jenis kayu lokal yang ringan namun padat dan berserat rapi, sehingga tahan lama namun tetap resonan. Secara budaya, Loway berperan sebagai fondasi harmoni. Ia menopang seluruh susunan nada instrumen lain dan menjaga kestabilan ansambel, mencerminkan nilai gotong royong khas Minahasa di mana setiap instrumen punya peran yang saling menopang.
+sound fa-1.wav
+sound sol-1.wav
+sound le-1.wav
+sound la-1.wav
+sound si-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound fa-2.wav
+sound fi-2.wav
+sound sol-2.wav
+sound la-2.wav
+part IDSA/LOWAY_2/AUDIO|Loway 2
+picture IDSA/LOWAY_2/picture.png
+text Loway (Bass) adalah instrumen kolintang berukuran paling besar dalan ansambel, tergolong idiofon bilah (mirip xylophone) karena bunyinya dihasilkan dari getaran bilah kayu yang berfungsi sebagai kotak resonansi, dengan ukuran bilah paling panjang dan tebal di antara instrmen kolintang lainnya sehingga menghasilkan nada paling rendah. Kayu yang digunakan biasanya kayu telur, wenuang, atau cempaka - jenis kayu lokal yang ringan namun padat dan berserat rapi, sehingga tahan lama namun tetap resonan. Secara budaya, Loway berperan sebagai fondasi harmoni. Ia menopang seluruh susunan nada instrumen lain dan menjaga kestabilan ansambel, mencerminkan nilai gotong royong khas Minahasa di mana setiap instrumen punya peran yang saling menopang.
+sound mi-1.wav
+sound fa-1.wav
+sound fi-1.wav
+sound sol-1.wav
+sound sel-1.wav
+sound le-1.wav
+sound la-1.wav
+sound si-1.wav
+sound do-2.wav
+sound di-2.wav
+sound re-2.wav
+sound ri-2.wav
+sound mi-2.wav
+sound fa-2.wav
+sound fi-2.wav
+sound sol-2.wav
+sound sel-2.wav
+sound la-2.wav
+
+group IDSB_DUDUAK|Talempong Duduak|Minangkabau, Sumatera Barat
+text Talempong duduak memiliki arti talempong duduk yakni talempong yang diletakkan. Gong-gong kecil dari logam yang biasanya dijinjing dalam arak-arakan kini dibaringkan di atas rak kayu rendah yang disebut rea, lalu dimainkan sambil duduk bersimpuh di atas tikar. Perubahan posisi ini mengubah musiknya. Talempong pacik membangun lagu dari tiga pemain yang saling mengisi. Talempong duduak memungkinkan satu atau dua pemain membawakan melodi sendiri (Syeilendra, 2000, dikutip dalam Nengsih, 2019; Wimbrayardi & Parmadi, 2021).
+more Read more: "Talempong yang Bersimpuh: Perempuan, Rea, dan Melodi di Atas Tikar", by Citra Aryandari, M. Yoga Supeno. A PDF on the site of the lab.
+part IDSB_DUDUAK/MELODI/AUDIO|Melodi
+picture IDSB_DUDUAK/MELODI/picture.png
+text Talempong melodi membawakan alur lagu utama yang menjadi pegangan pemain lain dalam ansambel talempong duduak.
+sound do-1.wav
+sound re-1.wav
+sound mi-1.wav
+sound fa-1.wav
+sound sol-1.wav
+part IDSB_DUDUAK/AKORD_BAWAH/AUDIO|Akord Bawah
+picture IDSB_DUDUAK/AKORD_BAWAH/picture.png
+text Akord bawah memberi isian harmoni pada register tengah sebagai penopang talempong melodi dan canang.
+sound sol-1.wav
+sound la-1.wav
+sound si-1.wav
+sound do-2.wav
+sound re-2.wav
+part IDSB_DUDUAK/AKORD_ATAS/AUDIO|Akord Atas
+picture IDSB_DUDUAK/AKORD_ATAS/picture.png
+text Akord atas memberi isian harmoni pada register tinggi untuk menebalkan bunyi ansambel.
+sound mi-2.wav
+sound fa-2.wav
+sound sol-2.wav
+sound la-2.wav
+sound si-2.wav
+part IDSB_DUDUAK/CANANG_BAWAH/AUDIO|Canang Bawah
+picture IDSB_DUDUAK/CANANG_BAWAH/picture.png
+text Canang bawah melanjutkan rentang canang dengan nada si hingga sol oktaf berikutnya, saling-isi dengan canang atas.
+sound do-1.wav
+sound re-1.wav
+sound mi-1.wav
+sound fa-1.wav
+sound sol-1.wav
+sound la-1.wav
+part IDSB_DUDUAK/CANANG_ATAS/AUDIO|Canang Atas
+picture IDSB_DUDUAK/CANANG_ATAS/picture.png
+text Canang atas mengisi nada-nada di register bawah (do hingga la) sebagai pengiring yang menjalin pola dengan talempong melodi.
+sound si-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound fa-2.wav
+sound sol-2.wav
+part IDSB_DUDUAK/GANDANG/AUDIO|Gandang
+picture IDSB_DUDUAK/GANDANG/picture.png
+text Gandang adalah gendang dua sisi yang menjaga tempo dan memberi aksen ritmis bagi seluruh pemain talempong.
+sound tak.wav
+sound bass.wav
+
+group IDSB_PACIK|Talempong Pacik|Minangkabau, Sumatera Barat
+text Talempong Pacik adalah salah satu dari dua genre utama permainan talempong di Minangkabau, Sumatera Barat. Kata pacik berarti "pegang", merujuk pada cara memainkannya: talempong dipegang di tangan kiri dan dipukul dengan stik kayu di tangan kanan, baik sambil berdiri, duduk, maupun berjalan dalam arak-arakan. Ansambel ini mengiringi silek (silat), Tari Gelombang penyambutan tamu kehormatan, dan baralek gadang (pesta pernikahan adat). Prinsip permainannya interlocking (hoket): tiap pemain memegang satu hingga tiga talempong dan memukul pola nada yang saling mengisi celah pola pemain lain, sehingga melodi utuh baru terdengar saat semua bermain bersama. Pola ini mencerminkan filosofi kebersamaan dan saling melengkapi dalam budaya Minangkabau. Peran pemainnya meliputi talempong induk (pembawa melodi), paningkah (penyambung nada), dan anak (pengikat tempo), diperkuat gandang sebagai penggerak ritme.
+more Read more: "Melodi di Antara Tangan: Talempong Pacik, Nagari, dan Bunyi yang Tidak Dimiliki Seorang Pun", by Citra Aryandari, M Yoga Supeno. A PDF on the site of the lab.
+part IDSB_PACIK/PANINGKAH/AUDIO|Paningkah
+picture IDSB_PACIK/PANINGKAH/picture.png
+text Paningkah biasanya terdiri dari 1-2 buah talempong dengan susunan nada yang fungsinya menyambung atau mengaitkan nada re dan nada fa. Perannya krusial dalam membentuk pola interlocking: saat bagian paningkah beristirahat, bagian lain mengisi, dan begitu sebaliknya sehingga menciptakan melodi komposit yang lebih padat dari gabungan seluruh pemain.
+sound re.wav
+sound fa.wav
+part IDSB_PACIK/ANAK/AUDIO|Anak
+picture IDSB_PACIK/ANAK/picture.png
+text Talempong anak terdiri dari 1 buah talempong yang terbuat dari kuningan atau tembaga dengan tonjolan menyerupai telur di bagian tengah bidang atasnya. Talempong anak dianggap sebagai pengikat tempo dan mengatur ritme permainan. Selain itu talempong anak juga memiliki bagian pola tabuhan yang paling dasar dan sering menjadi pembuka permainan, menjalankan pola nada berulang yang menjadi fondasi bagi pola-pola lain yang lebih rumit di atasnya.
+sound sol.wav
+part IDSB_PACIK/INDUAK/AUDIO|Induak
+picture IDSB_PACIK/INDUAK/picture.png
+text Induak adalah fondasi utama yang berperan dalam pembentukan melodi utama,prinsip permainan di perlakukan dalam bentuk pola repetisi dan menjadi bagian yang paling mudah dikenali pendengar sebagai lagu dari keseluruhan komposisi talempong.
+sound do.wav
+sound mi.wav
+part IDSB_PACIK/GANDANG/AUDIO|Gandang
+picture IDSB_PACIK/GANDANG/picture.png
+text Gandang adalah instrumen membranofon berbentuk tabung dengan dua sisi membran yang bisa dipukul, menjadi satu-satunya instrumen non-logam dalam ansambel Talempong Pacik. Instrumen ini berperan sebagai penggerak tempo dan pemberi aba-aba transisi antar pola tabuhan (anak sebagai pembuka, dilanjutkan pola-pola lain secara bertahap), sehingga menjadikannya elemen pemimpin ritmis pertunjukan.
+sound tak.wav
+sound bass.wav
+
+group IDJT_PELOG_NEM|Calung Pelog Nem|Banyumas, Jawa Tengah
+text Calung Banyumas adalah gamelan yang berbicara dengan logat ngapak. Namanya sama dengan gamelan keraton (gambang, slenthem atau dhendhem, kenong, gong, kendang), susunan perannya pun mirip. Tetapi bilahnya dari bambu wulung, gongnya ditiup, dan larasnya disetel menurut cara orang Banyumas bernyanyi. Ansambel ini lahir dari desa-desa pertanian di tlatah Banyumas, wilayah perbatasan antara budaya Jawa "wetanan" (Surakarta-Yogyakarta) dan budaya Sunda di sebelah barat.
+more Read more: "Gamelan Berlogat Ngapak. Calung Banyumas: Bambu Wulung, Napas, dan Seni Menerjemahkan Gamelan", by Citra Aryandari. A PDF on the site of the lab.
+part IDJT_PELOG_NEM/GAMBANG_1/AUDIO|Gambang 1
+picture IDJT_PELOG_NEM/GAMBANG_1/picture.png
+text Instrumen idiofon bilah bambu yang membawakan melodi utama ansambel Calung Banyumas, disetel khusus pada pathet nem dari laras pelog. Bilah-bilah bambu disusun sesuai urutan nada di atas rangka kayu/bambu yang berfungsi sebagai penyangga sekaligus resonator. Sebagai pembawa melodi pokok, gambang pelog nem memberi warna khas yang sedikit berbeda nuansanya dari pathet pelog lain, menunjukkan kekayaan variasi tangga nada dalam tradisi calung Banyumasan.
+sound mi-1.wav
+sound sol-1.wav
+sound la-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound sol-2.wav
+sound la-2.wav
+sound do-3.wav
+sound re-3.wav
+sound mi-3.wav
+sound sol-3.wav
+sound la-3.wav
+sound do-4.wav
+sound re-4.wav
+sound mi-4.wav
+sound sol-4.wav
+part IDJT_PELOG_NEM/GAMBANG_2/AUDIO|Gambang 2
+picture IDJT_PELOG_NEM/GAMBANG_2/picture.png
+text Instrumen idiofon bilah bambu yang membawakan melodi utama ansambel Calung Banyumas, disetel khusus pada pathet nem dari laras pelog. Bilah-bilah bambu disusun sesuai urutan nada di atas rangka kayu/bambu yang berfungsi sebagai penyangga sekaligus resonator. Sebagai pembawa melodi pokok, gambang pelog nem memberi warna khas yang sedikit berbeda nuansanya dari pathet pelog lain, menunjukkan kekayaan variasi tangga nada dalam tradisi calung Banyumasan.
+sound mi-1.wav
+sound sol-1.wav
+sound la-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound sol-2.wav
+sound la-2.wav
+sound do-3.wav
+sound re-3.wav
+sound mi-3.wav
+sound sol-3.wav
+sound la-3.wav
+sound do-4.wav
+sound re-4.wav
+sound mi-4.wav
+sound sol-4.wav
+part IDJT_PELOG_NEM/KETHUK_KENONG/AUDIO|Kethuk Kenong
+picture IDJT_PELOG_NEM/KETHUK_KENONG/picture.png
+text Berbeda dari kethuk-kenong gamelan Jawa yang berbahan logam, versi Calung ini dibuat dari bambu yang disetel mengikuti pathet nem dari laras pelog. Berfungsi menjaga ritme dan struktur lagu, mengiringi pertunjukan seni dan kegiatan adat masyarakat Banyumas, sekaligus menjadi penanda yang membantu pemain lain mengenali pathet yang sedang dimainkan.
+sound re-1.wav
+sound mi-1.wav
+sound sol-1.wav
+sound la-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound sol-2.wav
+part IDJT_PELOG_NEM/KENDANG_KULANTER/AUDIO|Kendang Kulanter
+picture IDJT_PELOG_NEM/KENDANG_KULANTER/picture.png
+text Kendang berfungsi sebagai kendang indung (induk) berukuran besar yang menghasilkan nada rendah, dipasangkan dengan kulanter - sepasang kendang kecil berkepala dua yang menghasilkan nada lebih tinggi. Istilah "kulanter" sendiri umum dipakai dalam tradisi kendang Sunda/Banyumasan untuk menyebut pasangan kendang kecil pendamping kendang induk. Bersama-sama, kendang dan kulanter menjadi penggerak utama tempo, dinamika, dan perubahan irama dalam penyajian musik Calung Banyumasan.
+sound jiblon-dhen.wav
+sound jiblon-tak.wav
+sound jiblon-det.wav
+sound jiblon-tok.wav
+sound jiblon-tung.wav
+sound jiblon-lung.wav
+sound jiblon-ket.wav
+sound ketipung-tak.wav
+sound ketipung-ping.wav
+sound ketipung-tok.wav
+sound ketipung-ket.wav
+part IDJT_PELOG_NEM/DHENDEM/AUDIO|Dhendem
+picture IDJT_PELOG_NEM/DHENDEM/picture.png
+text Versi pathet nem dari Dhendem, dengan bilah bambu berukuran besar dari bambu tua yang menghasilkan nada rendah, dalam, dan stabil. Berfungsi menopang ritme dan harmoni pada register bawah ansambel, melengkapi warna khas pelog nem yang dibawakan Gambang dan Kethuk Kenong.
+sound re-1.wav
+sound mi-1.wav
+sound sol-1.wav
+sound la-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+part IDJT_PELOG_NEM/GONG_BUMBUNG/AUDIO|Gong Bumbung
+picture IDJT_PELOG_NEM/GONG_BUMBUNG/picture.png
+text Instrumen yang hanya ditemukan dalam perangkat Calung Banyumasan, simbol kekhasan musik daerah ini. Terbuat dari dua ruas bambu berbeda diameter: ruas besar sebagai ruang resonansi, ruas kecil sebagai corong sebul (tiup). Karena bunyinya berasal dari getaran udara yang ditiupkan pemain, secara organologis tergolong aerofon, meski kerap dikelompokkan bersama instrumen bambu lain karena bahan dan tampilan serupa idiofon.
+sound gong.wav
+sound kempul.wav
+sound kempul-panjang.wav
+
+group IDLA|Cetik|Lampung Raya
+text Cetik adalah instrumen idiofon berbentuk xilofon, tersusun dari 7-8 lempengan (bilah) bambu dengan kisaran nada lebih dari satu oktaf (1 2 3 5 6 7 - tanpa nada 4/fa dalam laras aslinya). Bilah-bilah bambu diikat bersambung menggunakan tali rotan atau nilon yang disusupkan melalui lubang di tiap lempeng, lalu digantung bebas di atas wadah/tabung kayu (baluk) yang berfungsi sebagai resonator. Semakin tebal dan pendek bilahnya, semakin tinggi nadanya; semakin tipis dan panjang, semakin rendah. Bambu yang dipakai umumnya bambu betung karena bertekstur padat, berdiameter besar, dan tahan lama. Secara budaya, proses pembuatannya sarat kepercayaan lokal - misalnya bambu harus ditebang pada malam gelap gulita agar nadanya stabil dan tidak dimakan rayap.
+more Read more: "Cetik Lampung: Bunyi dari Bambu Tua", by Citra Aryandari. A PDF on the site of the lab.
+part IDLA/CETIK/AUDIO|Cetik
+picture IDLA/CETIK/picture.png
+text Cetik adalah instrumen idiofon berbentuk xilofon, tersusun dari 7-8 lempengan (bilah) bambu dengan kisaran nada lebih dari satu oktaf (1 2 3 5 6 7 - tanpa nada 4/fa dalam laras aslinya). Bilah-bilah bambu diikat bersambung menggunakan tali rotan atau nilon yang disusupkan melalui lubang di tiap lempeng, lalu digantung bebas di atas wadah/tabung kayu (baluk) yang berfungsi sebagai resonator. Semakin tebal dan pendek bilahnya, semakin tinggi nadanya; semakin tipis dan panjang, semakin rendah. Bambu yang dipakai umumnya bambu betung karena bertekstur padat, berdiameter besar, dan tahan lama. Secara budaya, proses pembuatannya sarat kepercayaan lokal - misalnya bambu harus ditebang pada malam gelap gulita agar nadanya stabil dan tidak dimakan rayap.
+sound do-1.wav
+sound re-1.wav
+sound mi-1.wav
+sound sol-1.wav
+sound la-1.wav
+sound si-1.wav
+sound do-2.wav
+
+group IDBA_RINDIK|Rindik|Bali
+text Rindik adalah gamelan bambu khas Bali yang menjadi inti ansambel Joged Bumbung, pengiring tari pergaulan Joged. Secara organologis ia tergolong idiofon xilofon: 11-14 bilah bambu berukuran berbeda disusun berjajar pada rak resonator, lalu dipukul dengan dua tabuh kayu. Rindik berlaras slendro dan dibuat berpasangan dalam sistem pengumbang dan pengisep, dua unit dengan penyetelan sedikit berbeda yang menghasilkan efek ombak, yaitu denyut bunyi bergelombang khas gamelan Bali. Dalam ansambel, rindik dilengkapi suling, kendang, dan ceng-ceng. Berbeda dari banyak gamelan Bali yang sakral, musik ini bersifat sekuler dan telah menjadi musik rakyat Bali. Kini rindik juga hadir pada penyambutan tamu, resepsi pernikahan, serta suasana hotel dan restoran.
+more Read more: "Rindik Bali. Bambu di Latar Belakang: dari Pondok Sawah ke Lobi Hotel", by Nurul Azmi. A PDF on the site of the lab.
+part IDBA_RINDIK/PENGUMBANG/AUDIO|Pengumbang
+picture IDBA_RINDIK/PENGUMBANG/picture.png
+text Rindik adalah instrumen idiofon xilofon bambu dengan 11-14 bilah berukuran panjang berbeda, disusun berjajar di atas rak/resonator. Rindik pengumbang adalah unit yang disetel sedikit lebih rendah dari pasangannya (pengisep), menghasilkan karakter suara lebih nyaring dan lantang. Sebagai instrumen utama dalam gamelan joged bumbung, rindik berlaras slendro dan menjadi identitas suara khas tari Joged - tarian pergaulan yang populer sebagai hiburan rakyat, penyambutan tamu, dan resepsi pernikahan di Bali.
+sound sol-1.wav
+sound la-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound sol-2.wav
+sound la-2.wav
+sound do-3.wav
+sound re-3.wav
+sound mi-3.wav
+sound sol-3.wav
+part IDBA_RINDIK/PENGISEP/AUDIO|Pengisep
+picture IDBA_RINDIK/PENGISEP/picture.png
+text Secara fisik identik dengan rindik pengumbang - xilofon bambu 11-14 bilah - namun disetel sedikit lebih tinggi. Sebagai unit "betina" dalam pasangan, karakter suaranya lebih halus. Perbedaan frekuensi kecil antara pengumbang dan pengisep inilah yang menghasilkan efek ombak (denyut bergelombang) khas akustik gamelan Bali, memberi kesan suara yang hidup dan bergema meski instrumennya terbuat dari bambu, bukan logam.
+sound sol-1.wav
+sound la-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound sol-2.wav
+sound la-2.wav
+sound do-3.wav
+sound re-3.wav
+sound mi-3.wav
+sound sol-3.wav
+part IDBA_RINDIK/PETIT/AUDIO|Petit
+picture IDBA_RINDIK/PETIT/picture.png
+text Dimainkan secara vertikal dengan teknik tiup standar suling bambu, mengandalkan kontrol embusan napas dan penjarian pada lubang nada untuk menghasilkan melodi yang mengalun bebas, sering berimprovisasi mengikuti dan memperindah pola melodi rindik.
+sound sol-1.wav
+sound la-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound sol-2.wav
+sound la-2.wav
+sound do-3.wav
+sound re-3.wav
+
+group IDKI|Sape|Kalimantan Timur
+text Sape adalah kordofon petik Dayak yang dijuluki boat lute karena bentuknya memanjang menyerupai perahu. Instrumen ini dikenal dengan nama sampe' dalam bahasa Kenyah dan sape' dalam bahasa Kayaan, dan kata itu berarti memetik dengan jari atau menggaruk. Secara tradisional sape dibuat dari satu balok kayu utuh yang dilubangi tengahnya, dengan kayu adau dan kayu marang yang ringan dan beresonansi baik. Bagian atas resonator ditutup kayu tipis, sisi belakangnya dibiarkan terbuka sebagian, dan ujung leher dihiasi ukiran taring serta kepala burung enggang. Dawainya semula berupa untaian rotan halus, kini umumnya kawat baja, dengan dua sampai empat senar. Bentuk asli sape bersenar dua, dan jenis berdawai dua yang disebut sape karaang dipakai mengiringi tari bergerak menghentak. Secara budaya, sape punya dua fungsi tradisional: sampeq bali untuk penyembuhan penyakit lewat perantara dayong (dukun), dan sampeq kanjet untuk mengiringi tari. Sape mengiringi Tari Kancet Ledo, Datun Julud, Kancet Lasan, dan Kancet Papatai, serta Tari Hudoq dalam acara adat Lomplai. Legenda asalnya menyebut sape diciptakan seseorang yang berperahu lalu karam di tengah riam; setelah terbangun, ia terinspirasi membuat alat petik berbentuk perahu dan menirukan nada yang didengarnya. Bahan kayunya juga dimaknai sebagai pesan menjaga hutan, karena kayu harus diambil dari alam dan dikelola secara bijaksana.
+more Read more: "Bunyi yang Menemani Kata: Enam Instrumen Dayak di Sonic Lab", by Citra Aryandari. A PDF on the site of the lab.
+part IDKI/SAPE/AUDIO|Sape
+picture IDKI/SAPE/picture.png
+text Sape adalah kordofon petik Dayak yang dijuluki boat lute karena bentuknya memanjang menyerupai perahu. Instrumen ini dikenal dengan nama sampe' dalam bahasa Kenyah dan sape' dalam bahasa Kayaan, dan kata itu berarti memetik dengan jari atau menggaruk. Secara tradisional sape dibuat dari satu balok kayu utuh yang dilubangi tengahnya, dengan kayu adau dan kayu marang yang ringan dan beresonansi baik. Bagian atas resonator ditutup kayu tipis, sisi belakangnya dibiarkan terbuka sebagian, dan ujung leher dihiasi ukiran taring serta kepala burung enggang. Dawainya semula berupa untaian rotan halus, kini umumnya kawat baja, dengan dua sampai empat senar. Bentuk asli sape bersenar dua, dan jenis berdawai dua yang disebut sape karaang dipakai mengiringi tari bergerak menghentak. Secara budaya, sape punya dua fungsi tradisional: sampeq bali untuk penyembuhan penyakit lewat perantara dayong (dukun), dan sampeq kanjet untuk mengiringi tari. Sape mengiringi Tari Kancet Ledo, Datun Julud, Kancet Lasan, dan Kancet Papatai, serta Tari Hudoq dalam acara adat Lomplai. Legenda asalnya menyebut sape diciptakan seseorang yang berperahu lalu karam di tengah riam; setelah terbangun, ia terinspirasi membuat alat petik berbentuk perahu dan menirukan nada yang didengarnya. Bahan kayunya juga dimaknai sebagai pesan menjaga hutan, karena kayu harus diambil dari alam dan dikelola secara bijaksana.
+sound do-1.wav
+sound re-1.wav
+sound mi-1.wav
+sound sol-1.wav
+sound la-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound sol-2.wav
+sound la-2.wav
+sound do-3.wav
+sound idat-re-1.wav
+sound idat-mi-1.wav
+sound idat-sol-1.wav
+sound idat-la-1.wav
+sound idat-do-2.wav
+sound idat-re-2.wav
+sound idat-mi-2.wav
+sound idat-sol-2.wav
+sound idat-la-2.wav
+sound idat-do-3.wav
+sound senar2-do-1.wav
+sound senar3-sol-1.wav
+sound senar4-sol-1.wav
+
+group IDKT|Kalimantan Tengah|Kalimantan Tengah
+text Musik tradisional Kalimantan Tengah berakar dari budaya suku Dayak, terutama Dayak Ngaju, Ot Danum, dan Ma'anyan. Bagi masyarakat Dayak, musik tidak hanya berfungsi sebagai hiburan, tetapi juga punya peran penting dalam ritual adat dan kepercayaan leluhur Kaharingan. Salah satu alat musik khasnya adalah kecapi Dayak, alat musik petik berdawai yang suaranya lembut, serta suling balawung dari bambu. Kecapi biasanya mengiringi karungut, yaitu seni bertutur sambil bernyanyi dalam bahasa Dayak Ngaju. Karungut berisi pantun, nasihat, sejarah, maupun ucapan selamat, dan sering dibawakan saat menyambut tamu atau dalam acara adat. Secara umum, musik tradisional Kalimantan Tengah mencerminkan hubungan erat masyarakat Dayak dengan alam, leluhur, dan nilai-nilai kebersamaan.
+more Read more: "Bunyi yang Menemani Kata: Enam Instrumen Dayak di Sonic Lab", by Citra Aryandari. A PDF on the site of the lab.
+part IDKT/KACAPI_KARUNGUT/AUDIO|Kacapi Karungut
+picture IDKT/KACAPI_KARUNGUT/picture.png
+text Kecapi Dayak Ngaju adalah kordofon panjang dengan dua atau tiga dawai. Bentuknya menyerupai dayung atau perahu (besei lasang dalam bahasa Ngaju). Kayu pembuatnya adalah hanjalutong (Dyera costulata), jenis kayu yang banyak tumbuh di Kalimantan. Tangga nadanya pentatonis minor tanpa semiton, dan secara organologis berbeda dari sape' atau sampek di Kalimantan Barat dan Timur. Dalam kepercayaan lama, kacapi dikisahkan berasal dari lewu telu (langit ketiga) dan dibawa turun ke bumi untuk memanggil Sangiang (leluhur). Fungsi awalnya mengiringi Sangiang dalam pengobatan tradisional dan untuk menenung (meminta petunjuk).
+sound re-1.wav
+sound mi-1.wav
+sound sol-1.wav
+sound la-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound sol-2.wav
+sound la-2.wav
+part IDKT/RABAB_SANGIANG/AUDIO|Rabab Sangiang
+picture IDKT/RABAB_SANGIANG/picture.png
+text Rabab Sangiang adalah alat musik gesek dalam tradisi Dayak Ngaju. Namanya merujuk pada Sangiang, sebutan untuk leluhur atau roh dalam kepercayaan Dayak Ngaju, sama seperti kacapi yang awalnya dipakai sebagai sarana pemanggil Sangiang.
+sound mi-1.wav
+sound sol-1.wav
+sound la-1.wav
+sound si-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound sol-2.wav
+sound la-2.wav
+part IDKT/RABAB_SANGGILING_BULAU/AUDIO|Rabab Sanggiling Bulau
+picture IDKT/RABAB_SANGGILING_BULAU/picture.png
+text Rabab Sanggiling Bulau adalah alat musik gesek tradisional suku Dayak yang dipakai untuk ritual keagamaan sekaligus hiburan. Penelitian Universitas Palangka Raya menilainya memiliki nilai spiritual dan menjadi simbol identitas budaya yang kaya. Bentuk dan cara mainnya sedikit berbeda dari rabab Dayak lain. Keberadaannya terancam karena dokumentasi yang minim, regenerasi yang kurang, dan dominasi budaya populer.
+sound la-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound sol-2.wav
+sound la-2.wav
+sound do-3.wav
+sound re-3.wav
+sound mi-3.wav
+part IDKT/KANONG/AUDIO|Kanong
+picture IDKT/KANONG/picture.png
+text Instrument ini adalah instrument yang tergolong ke dalam idiofon, sejenis gong kecil lima buah dari tembaga. Namanya umum dipakai oleh Dayak Ngaju, Ma'anyan, Taboyan, Lawangan, dan Dusun. Kangkanung terdiri dari lima kenong dalam rak kayu. Versi perunggu berasal dari luar Jawa, sedangkan versi kayu dibuat masyarakat Dayak Kalimantan Tengah. Ada juga versi bambu dengan lima bilah bernada berbeda menurut ukurannya. Kanong mengiringi tari dan lagu pada acara sakral seperti Tari Balian dan Tari Kanjan, serta kesenian profan. Ia juga berfungsi sebagai penanda bahaya, alat tukar barter, dan alat penilai barang atau jasa. Dalam ritual Kaharingan, ia mengiringi sastra lisan Karungut dan menjadi pengikat solidaritas masyarakat.
+sound la-1.wav
+sound do-2.wav
+sound re-2.wav
+sound mi-2.wav
+sound sol-2.wav
+sound la-2.wav

@@ -90,7 +90,7 @@ sound re-1.wav
 
 Paths begin at that folder, and every line is one paragraph. Manticore turns the photo into pixel art by itself; one without a background looks best. Without a `library.txt`, it takes the first picture in the folder of an instrument. The credit is always in sight, also in the soundbank when a slot has one of these sounds. Desks only keep the place of a file, so the sounds have to stay in the library.
 
-Manticore comes without recordings. Living Sonic Lab of ISI Yogyakarta has notes of many Indonesian instruments to listen to at [sonic-lab.isi.ac.id](https://sonic-lab.isi.ac.id). The site states no licence, so ask there before you publish something with its sounds.
+`library/SonicLab` has notes of 35 Indonesian instruments, with texts and photos, from [Living Sonic Lab](https://sonic-lab.isi.ac.id) of ISI Yogyakarta. To use them, copy that folder into `Music/Manticore/Library`. They belong to the lab, and its site states no licence: ask there before you pass them on or publish something made with them. [INDEX.md](library/SonicLab/INDEX.md) lists all files and where they come from.
 
 ## The boxes
 
@@ -138,7 +138,7 @@ Two programs compare the ports with the originals:
 
 ## Credits
 
-- The library was made for the recordings, texts and photos of [Living Sonic Lab](https://sonic-lab.isi.ac.id), Etnomusikologi ISI Yogyakarta, led by Dr. Citra Aryandari. They aren't part of this project
+- The recordings, texts and photos in `library/SonicLab` are by [Living Sonic Lab](https://sonic-lab.isi.ac.id), Etnomusikologi ISI Yogyakarta, led by Dr. Citra Aryandari. No licence of this project covers them
 - Pure Data by Miller Puckette and others ([license](pd-blood/LICENSE-PD.txt))
 - Clouds by Emilie Gillet, Mutable Instruments ([license](manticore/LICENSE-CLOUDS.txt))
 - The Benjolin by Rob Hordijk, and the 8Bit Mixtape Neo, were models for the boxes here. None of these makers is connected with this project.

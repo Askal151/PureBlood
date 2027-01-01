@@ -90,6 +90,6 @@ The soundbank (`bank.blood`) is for every box that plays samples. Such a box kee
 
 A slot says where its sound comes from: `kit 3`, `wav NAME.wav` in our folder in Music, or `lib FOLDER/PATH` in the library there. Desk files and undo only have that and the cut. The host reads a file again when `Bank.wants` names it.
 
-The library (`library.blood`) lies over the bank's screen. `read_library` in `mac/host.m` makes one text of all folders, from their `library.txt` or from the names of the files. The sound that is tried out sits in the cutter, so that cutting needs nothing more. `photo.blood` turns photos into pixel art when the host has read them. Recordings of others, their photos, pictures made from those, and texts about them stay out of Git, also in `docs/`: put them in `Music/Manticore/Library` with a `credit`.
+The library (`library.blood`) lies over the bank's screen. `read_library` in `mac/host.m` makes one text of all folders, from their `library.txt` or from the names of the files. The sound that is tried out sits in the cutter, so that cutting needs nothing more. `photo.blood` turns photos into pixel art when the host has read them. `library/SonicLab` is the work of Living Sonic Lab, without a stated licence; it is in Git because the owner of this project asked for it. Don't add other people's recordings, photos or texts without asking, and always give a `credit`.
 
 Freeing much memory on the audio thread is as slow as asking for it. The host keeps loopers of removed boxes for the next ones.
