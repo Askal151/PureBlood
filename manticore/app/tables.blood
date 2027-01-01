@@ -179,7 +179,8 @@ priv fn draw_table(t: Table, h: i64) -> Picture {
         }
     }
     scratch(mut p, seed, t.look)
-    if t.look != PLAIN { scribble(mut p, seed, t.look) }
+    // People only write on the tables of a school.
+    if t.look == BARE { scribble(mut p, seed) }
     // The two ends. Where two tables meet, this is the line between them.
     let rim: [u32; 3] = if is_wood(t.look) { [0xff23151c, 0xff94603f, 0xff6b4742] } else if t.look == CLOTHED { [0xff0c0b0f, 0xff34313d, 0xff23212a] } else { [0xff15101a, 0xffd8dce0, 0xff7c8294] }
     for i in 0..3 {
@@ -189,21 +190,20 @@ priv fn draw_table(t: Table, h: i64) -> Picture {
     p
 }
 
-/// Years of keys, compasses and hard cases. Clean wood has only a few short ones.
+/// Years of keys, compasses and hard cases. Only school wood has many. Cloth doesn't scratch: boxes that were pushed over it leave faint lines.
 priv fn scratch(mut p: Picture, seed: i64, look: u64) {
-    if look == CLOTHED { return }
-    let light: u32 = if is_wood(look) { 0xff8f6254 } else { 0xff6d707c }
-    for k in ZERO..p.w / (if look == PLAIN { 36 } else { 15 }) {
+    let light: u32 = if is_wood(look) { 0xff8f6254 } else if look == CLOTHED { 0xff3b3846 } else { 0xff6d707c }
+    for k in ZERO..p.w / (if look == BARE { 15 } else if look == CLOTHED { 60 } else { 36 }) {
         let x = grit(k, seed * 31 + 1) * p.w.to_f64()
         let y = grit(k, seed * 31 + 2) * (p.h - 70).to_f64()
-        let long = 6.0 + grit(k, seed * 31 + 3) * grit(k, seed * 31 + 4) * (if look == PLAIN { 60.0 } else { 90.0 })
+        let long = 6.0 + grit(k, seed * 31 + 3) * grit(k, seed * 31 + 4) * (if look == BARE { 90.0 } else { 60.0 })
         let way = (grit(k, seed * 31 + 5) - 0.5) * 1.7
         let dx = std.f64.cos(way) * long
         let dy = std.f64.sin(way) * long
-        p.stroke(x, y + 1.0, x + dx, y + dy + 1.0, INK)
+        if look != CLOTHED { p.stroke(x, y + 1.0, x + dx, y + dy + 1.0, INK) }
         p.stroke(x, y, x + dx, y + dy, light)
         // The point was lifted here and there.
-        for i in ZERO..3 { p.box(round(x + dx * grit(i, k + seed)), round(y + dy * grit(i, k + seed)), 2, 2, if is_wood(look) { 0xff4a2e36 } else { 0xff25262d }) }
+        for i in ZERO..3 { p.box(round(x + dx * grit(i, k + seed)), round(y + dy * grit(i, k + seed)), 2, 2, if is_wood(look) { 0xff4a2e36 } else if look == CLOTHED { 0xff1a181f } else { 0xff25262d }) }
     }
     if look != BARE { return }
     for k in ZERO..p.w / 210 {
@@ -308,7 +308,7 @@ priv fn draw_arc(mut p: Picture, hand: Hand, x: f64, y: f64, r: f64, from: f64, 
 }
 
 /// What bored people leave on a school table in Indonesia.
-priv fn scribble(mut p: Picture, seed: i64, look: u64) {
+priv fn scribble(mut p: Picture, seed: i64) {
     // A slash begins a new line.
     let words: [str; 38] = [
         "NGANTUK", "BOLOS YUK", "LAPAR", "JAM KOSONG", "DIAM!", "MANTAP", "TURU", "CABUT", "SKS!!", "UTS = UH", "REMED/LAGI", "BAYAR KAS!"
@@ -320,10 +320,9 @@ priv fn scribble(mut p: Picture, seed: i64, look: u64) {
     let written = seed.to_u64() * 7
     // How much room each one takes, so that they don't lie on each other.
     let taken: Vec<(f64, f64, f64, f64)> = []
-    for k in ZERO..p.w * (p.h - 76) / (if look == BARE { 8600 } else { 17000 }) {
+    for k in ZERO..p.w * (p.h - 76) / 8600 {
         let g = grit(k, seed * 17 + 303)
-        // Only wood can be carved.
-        let tool = if look != BARE || g < 0.55 { TIPEX } else { CARVED }
+        let tool = if g < 0.55 { TIPEX } else { CARVED }
         // Half of it is drawn and half written. Nothing comes again before everything else has had its turn.
         let what: u64 = 0
         let names = if k % 2 == 0 { "A+S" } else { "BUDI+SITI" }
