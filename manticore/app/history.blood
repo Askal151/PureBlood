@@ -1,0 +1,264 @@
+/// Undo and redo. A step is the whole desk as it was, in the same words as a file, so everything that a file keeps can be undone.
+/// Going to another step only touches what is different there: the other boxes keep playing.
+namespace manticore
+
+/// The most steps that are kept.
+priv const STEPS: u64 = 200
+/// Turns of the wheel, signs of a formula and taps that come this soon after each other are one step.
+priv const SOON: f64 = 1.0
+
+/// The desk at one moment.
+pub struct Scene {
+    /// As in a file, but with the boxes in the order of their serial numbers, so that it doesn't change when one is put on top.
+    pub text: str
+    pub serials: Vec<u64>
+    /// The serial numbers from the lowest box to the topmost.
+    pub order: Vec<u64>
+    /// Which desk it is: loading and clearing begin another one.
+    pub desk: u64
+}
+
+/// What the player does in many small actions.
+@derive(Copy, Eq)
+pub enum Grip { Single, Wheel { node: u64, which: u64 }, Writing(u64), Tapping(u64) }
+
+pub struct History {
+    pub past: Vec<Scene>
+    pub present: Scene
+    pub future: Vec<Scene>
+    /// The player did something, and nobody has looked yet whether it changed the desk.
+    pub due: bool
+    pub grip: Grip
+    /// The grip and the time of the last step.
+    priv last: Grip
+    priv at: f64
+}
+
+pub fn History.new() -> History { History { past: [], present: Scene { text: "", serials: [], order: [], desk: 0 }, future: [], due: false, grip: .Single, last: .Single, at: 0.0 } }
+
+priv fn same(a: Scene, b: Scene) -> bool { a.text == b.text && a.serials == b.serials }
+
+/// Whether a box holds a sound that can't be made again. Such a box sleeps when it is taken away, as long as a step has it.
+pub fn holds_sound(n: Node) -> bool { n.model is .Walkman || (n.model is .Looper && n.reel.state != EMPTY) }
+
+pub fn App.scene(a: App) -> Scene {
+    let ids = a.order.clone()
+    ids.sort_by { i, k => a.nodes[i].serial.cmp(a.nodes[k].serial) }
+    let cables = a.cables.clone()
+    cables.sort_by { c, d => (a.nodes[c.to].serial * 8 + c.port).cmp(a.nodes[d.to].serial * 8 + d.port) }
+    let s = Scene { text: write_patch(a.nodes, ids, cables, a.tables), serials: [], order: [], desk: a.desk_number }
+    for id in ids { s.serials.push(a.nodes[id].serial) }
+    for id in a.order { s.order.push(a.nodes[id].serial) }
+    s
+}
+
+/// The player begins to do something. What came before is a step of its own.
+pub fn App.begin(mut a: App, grip: Grip) {
+    a.remember()
+    a.history.grip = grip
+    a.history.due = true
+}
+
+/// Makes a step if the desk has changed. Waits as long as the mouse holds something.
+pub fn App.remember(mut a: App) {
+    if !a.history.due || !a.idle() { return }
+    a.history.due = false
+    let now = a.scene()
+    if same(now, a.history.present) {
+        // Only which box is on top can be different, and that is no step.
+        a.history.present = move now
+        return
+    }
+    let grip = a.history.grip
+    let goes_on = grip != .Single && grip == a.history.last && a.now - a.history.at < SOON && !a.history.past.is_empty()
+    let old = std.mem.replace(mut a.history.present, move now)
+    if !goes_on {
+        a.history.past.push(move old)
+        if a.history.past.len() > STEPS { let _ = a.history.past.remove(0) catch { NotFound {} => return } }
+    } else if same(a.history.past[a.history.past.len() - 1], a.history.present) {
+        // It ended where it began.
+        a.history.past.truncate(a.history.past.len() - 1)
+        grip = .Single
+    }
+    a.history.future.clear()
+    a.history.last = grip
+    a.history.at = a.now
+    a.forget_sleepers()
+}
+
+/// Goes back by one step, or with `again`, forward. Answers false if there is none.
+pub fn App.travel(mut a: App, again: bool) -> bool {
+    if a.cutting || !(a.started || a.preparing) || !a.idle() { return false }
+    a.touched = true
+    a.armed = .None
+    a.remember()
+    let next: Option<Scene> = if again { try a.history.future.pop() } else { try a.history.past.pop() }
+    let .Some(there) = move next else {
+        a.notice = if again { "THERE IS NOTHING TO REDO" } else { "THERE IS NOTHING TO UNDO" }
+        return false
+    }
+    a.show(there)
+    let here = std.mem.replace(mut a.history.present, a.scene())
+    if again { a.history.past.push(move here) } else { a.history.future.push(move here) }
+    a.history.due = false
+    a.history.last = .Single
+    let left = if again { a.history.future.len() } else { a.history.past.len() }
+    a.notice = "${if again { "REDONE" } else { "UNDONE" }}. ${if left == 0 { "NO MORE STEPS" } else if left == 1 { "ONE MORE STEP" } else { "$left MORE STEPS" }}"
+    true
+}
+
+/// The box with a serial number.
+priv fn App.box_of(a: App, serial: u64) -> Option<u64> {
+    for id in a.order { if a.nodes[id].serial == serial { return .Some(id) } }
+    .None
+}
+
+/// Everything that the sound engine has to know about the settings of a box.
+priv fn settings(n: Node) -> Vec<Message> {
+    let out: Vec<Message> = []
+    send_settings(mut out, n)
+    out
+}
+
+/// Makes the desk look like a scene.
+priv fn App.show(mut a: App, there: Scene) {
+    let writes = if a.writing is .Some(id) { a.nodes[id].serial } else { 0 }
+    a.sheet = .None
+    a.hover = .Nothing
+    for id in a.order { a.nodes[id].stuck = .None }
+    for id in a.order.clone() { if !there.serials.contains(a.nodes[id].serial) { a.remove_box(id) } }
+    // The settings go on top of what the boxes are at the moment, so the reels and everything else that moves goes on.
+    let before: Vec<Option<Node>> = []
+    for serial in there.serials {
+        let found: Option<Node> = .None
+        if a.box_of(serial) is .Some(id) { found = .Some(a.nodes[id].clone()) }
+        for n in a.asleep { if n.serial == serial { found = .Some(n.clone()) } }
+        before.push(move found)
+    }
+    let s = read_patch(there.text, before)
+    let same_tables = s.tables.len() == a.tables.len()
+    if same_tables { for i in 0..s.tables.len() { if s.tables[i] != a.tables[i] { same_tables = false } } }
+    if !same_tables {
+        a.tables = s.tables.clone()
+        a.chosen = std.num.min(a.chosen, a.tables.len() - 1)
+        a.wood_old = true
+        for r in mut a.ropes { r.still = false }
+    }
+    let ids: Vec<u64> = []
+    let seen: Option<u64> = .None
+    for i in 0..s.nodes.len() {
+        let n = s.nodes[i].clone()
+        n.serial = there.serials[i]
+        n.stuck = .None
+        if n.kind == LINE && !a.mic { n.on = false }
+        let changed = true
+        let formula = false
+        let news = settings(n)
+        if before[i] is .Some(old) {
+            let known = settings(old)
+            // Only what is new, so that nothing that plays is disturbed.
+            if known.len() == news.len() {
+                let k: u64 = 0
+                news.retain { m =>
+                    k += 1
+                    m.name != known[k - 1].name || m.value != known[k - 1].value
+                }
+            }
+            formula = n.kind == NEO && n.board.formulas[n.board.which] != old.board.formulas[old.board.which]
+            changed = !news.is_empty() || formula || n.x != old.x || n.y != old.y
+        }
+        let id: u64 = 0
+        if a.box_of(n.serial) is .Some(living) {
+            id = living
+            a.nodes[id] = move n
+        } else {
+            id = a.open_box(move n)
+            changed = true
+        }
+        if before[i] is .Some(_) { for m in news { a.out.push(Message { name: m.name.clone(), value: m.value }) } }
+        if formula { a.formula_changed(id) }
+        if changed && seen is .None { seen = .Some(id) }
+        ids.push(id)
+    }
+    for i in 0..s.nodes.len() { if s.nodes[i].stuck is .Some(to) { a.nodes[ids[i]].stuck = .Some(ids[to]) } }
+    a.order.clear()
+    for serial in there.order { for i in 0..ids.len() { if there.serials[i] == serial { a.order.push(ids[i]) } } }
+    // Cables that are in both stay as they lie.
+    let i: u64 = 0
+    while i < a.cables.len() {
+        let c = a.cables[i]
+        let stays = false
+        for d in s.cables { if ids[d.from] == c.from && ids[d.to] == c.to && d.port == c.port && d.color == c.color { stays = true } }
+        if stays { i += 1 } else { let _ = a.unplug(i) }
+    }
+    for d in s.cables { if a.plugged(ids[d.to], d.port) is .None { let _ = a.connect(ids[d.from], ids[d.to], d.port, d.color) } }
+    a.writing = .None
+    if writes != 0 {
+        if a.box_of(writes) is .Some(id) {
+            a.writing = .Some(id)
+            a.caret = std.num.min(a.caret, a.nodes[id].board.formulas[a.nodes[id].board.which].len())
+        }
+    }
+    if there.desk != a.desk_number {
+        // The host's file belongs to another desk. Saving must not write over it.
+        a.desk_number = there.desk
+        a.wants = .Some(.Clear)
+    }
+    a.base_old = true
+    if seen is .Some(id) { a.look_at(id) }
+}
+
+// ---- boxes that are gone ----
+
+/// Takes the patch of a box off the desk. A box that holds a sound sleeps, and the others close once their cables have faded out.
+pub fn App.put_to_sleep(mut a: App, id: u64) {
+    if a.nodes[id].record { a.record(id, false) }
+    let serial = a.nodes[id].serial
+    if a.nodes[id].kind == LOOPER && (a.nodes[id].reel.state == RECORDING || a.nodes[id].reel.state == LAYERING) {
+        // Nobody can hear it, so it shouldn't record.
+        a.send("~x$serial", 1.0)
+        a.send("~x$serial", 0.0)
+    }
+    a.asleep.push(a.nodes[id].clone())
+    if !holds_sound(a.nodes[id]) { a.later(0.08, .Close(serial)) }
+}
+
+/// Whether the patch of this box is still there. If it is, the box is awake again.
+pub fn App.wake(mut a: App, serial: u64) -> bool {
+    let before = a.asleep.len()
+    a.asleep.retain { n => n.serial != serial }
+    a.timers.retain { t => t.cue != .Close(serial) }
+    a.asleep.len() < before
+}
+
+/// Closes the patch of a sleeping box for good.
+pub fn App.close_patch(mut a: App, serial: u64) { if a.wake(serial) { a.send("-", serial.to_f64()) } }
+
+/// The sound engine has room for so many boxes. Those that sleep go first, and of them the ones without a sound.
+pub fn App.make_room(mut a: App) {
+    loop {
+        let count = a.asleep.len()
+        for id in a.order { if !is_sticker(a.nodes[id].kind) { count += 1 } }
+        if count < MOST || a.asleep.is_empty() { return }
+        let serial = a.asleep[0].serial
+        for n in a.asleep {
+            if holds_sound(n) { continue }
+            serial = n.serial
+            break
+        }
+        a.close_patch(serial)
+    }
+}
+
+/// Lets go of the sounds that no step has any more.
+priv fn App.forget_sleepers(mut a: App) {
+    let gone: Vec<u64> = []
+    for n in a.asleep {
+        if !holds_sound(n) { continue }
+        let wanted = false
+        for s in a.history.past { if s.serials.contains(n.serial) { wanted = true } }
+        for s in a.history.future { if s.serials.contains(n.serial) { wanted = true } }
+        if !wanted { gone.push(n.serial) }
+    }
+    for serial in gone { a.close_patch(serial) }
+}

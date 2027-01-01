@@ -69,8 +69,9 @@ priv fn index(v: f64, end: u64) -> Option<u64> {
     .Some(v.to_u64())
 }
 
-/// Reads a file. It may come from anywhere, so nothing in it is trusted.
-pub fn read_patch(text: str) -> Saved {
+/// Reads a file. It may come from anywhere, so nothing in it is trusted. The settings go on top of the boxes in `from`, or
+/// else on new ones.
+pub fn read_patch(text: str, from: [Option<Node>] = []) -> Saved {
     let s = Saved { nodes: [], cables: [], tables: [], why: "" }
     let lines = text.replace("\r", "").split("\n")
     if lines[0] != "$TITLE 1" {
@@ -79,7 +80,7 @@ pub fn read_patch(text: str) -> Saved {
     }
     for i in 1..lines.len() {
         if lines[i].is_empty() { continue }
-        if !s.read_line(lines[i]) {
+        if !s.read_line(lines[i], from) {
             s.why = "LINE ${i + 1} IS WRONG"
             return s
         }
@@ -94,7 +95,7 @@ pub fn read_patch(text: str) -> Saved {
 }
 
 /// Takes in one line. Answers false if it makes no sense.
-priv fn Saved.read_line(mut s: Saved, line: str) -> bool {
+priv fn Saved.read_line(mut s: Saved, line: str, base: [Option<Node>]) -> bool {
     let words = line.split(" ")
     if words[0] == "box" {
         if words.len() != 4 { return false }
@@ -103,6 +104,8 @@ priv fn Saved.read_line(mut s: Saved, line: str) -> bool {
         for kind in 0..KINDS {
             if kind_word(kind) != words[1] { continue }
             let n = make_node(kind)
+            if s.nodes.len() < base.len() { if base[s.nodes.len()] is .Some(old) { if old.kind == kind { n = old.clone() } } }
+            n.stuck = .None
             n.x = round(x)
             n.y = round(y)
             s.nodes.push(move n)

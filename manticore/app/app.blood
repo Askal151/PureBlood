@@ -18,7 +18,7 @@ priv const VIEW_Y: i64 = 6
 
 /// What the buttons at the lower right do with the whole desk.
 @derive(Copy, Eq)
-pub enum Errand { Save, SaveAs, Load, Clear, Tables }
+pub enum Errand { Save, SaveAs, Load, Clear, Tables, Undo, Redo }
 
 /// What is under the mouse.
 @derive(Copy, Eq)
@@ -115,6 +115,11 @@ pub struct App {
     /// The desk as it was saved or loaded last, and an errand that waits for a second click.
     priv kept: str
     priv armed: Option<Errand>
+    pub history: History
+    /// Counts the desks that were loaded or cleared.
+    priv desk_number: u64
+    /// Boxes that aren't on the desk any more, but whose patches are still open.
+    pub asleep: Vec<Node>
     /// A loop for the sound engine, with the box that plays it.
     pub load: Option<Load>
     priv piano: Vec<PianoKey>
@@ -171,7 +176,7 @@ pub fn App.new() -> App {
     for kind in 0..KINDS { stills.push(draw_still(make_node(kind))) }
     let a = App {
         nodes: [], stills, shelf: 0, roll: 0.0, cables: [], ropes: [], loose: .None, next_serial: 1, keyboard: 0, out: [], wants_mic: false, started: false, played: false
-        notice: "", mic: false, now: 0.0, began: -1.0, order: [], writing: .None, caret: 0, sheet: .None, cutter: .None, cutting: false, file_for: .None, wants_file: false, wants: .None, kept: "", armed: .None, load: .None, piano: make_piano(), timers: [], drag: .Nothing, hover: .Nothing, x: 0.0, y: 0.0
+        notice: "", mic: false, now: 0.0, began: -1.0, order: [], writing: .None, caret: 0, sheet: .None, cutter: .None, cutting: false, file_for: .None, wants_file: false, wants: .None, kept: "", armed: .None, history: History.new(), desk_number: 0, asleep: [], load: .None, piano: make_piano(), timers: [], drag: .Nothing, hover: .Nothing, x: 0.0, y: 0.0
         wires: 0, log: "", wood: Picture.new(0, 0), pan: 0, pan_want: 0, desk_pan: 0, desk: Picture.new(0, 0), base: Picture.new(0, 0), base_old: true, drawn: -1, touched: true, paths: [], tangle: Picture.new(0, 0), tangled: []
         screen: Picture.new(0, 0), shown: Picture.new(0, 0), splash: Splash.new(1, 1)
         tables: first_tables(), preparing: false, chosen: 0, held_at: .None, stage_hover: .Nothing, stage: Picture.new(0, 0), wood_old: true, small_wood: Picture.new(0, 0), map: 1, map_view: Iso.none(), map_picture: Picture.new(0, 0)
@@ -181,6 +186,7 @@ pub fn App.new() -> App {
     for id in 0..a.nodes.len() { if a.nodes[id].kind == NEO || a.nodes[id].kind == DRONE || a.nodes[id].kind == BENJOLIN || a.nodes[id].kind == TESLA { a.press(id, .Switch) } }
     for c in first_cables() { let _ = a.connect(c.from, c.to, c.port, c.color) }
     a.kept = a.patch_text()
+    a.history.present = a.scene()
     a
 }
 
@@ -194,23 +200,34 @@ pub fn App.add_box(mut a: App, kind: u64, x: i64, y: i64) -> u64 {
 
 /// Puts a box with its settings on the desk.
 priv fn App.put_box(mut a: App, move n: Node) -> u64 {
-    let kind = n.kind
     n.serial = a.next_serial
     a.next_serial += 1
-    if !is_sticker(kind) { a.send("+$kind", n.serial.to_f64()) }
+    a.open_box(move n)
+}
+
+/// Puts a box that has its serial number on the desk. If its patch is still open, that one goes on.
+pub fn App.open_box(mut a: App, move n: Node) -> u64 {
+    let kind = n.kind
+    let fresh = !is_sticker(kind) && !a.wake(n.serial)
+    if fresh {
+        a.make_room()
+        a.send("+$kind", n.serial.to_f64())
+    }
     let id = a.nodes.len()
     // Use the place of a box that is gone.
     for i in 0..a.nodes.len() { if !a.order.contains(i) { id = i } }
     if id == a.nodes.len() { a.nodes.push(move n) } else { a.nodes[id] = move n }
     a.order.push(id)
-    if kind == NEO { a.formula_changed(id) }
-    a.send_node(id)
+    if fresh {
+        if kind == NEO { a.formula_changed(id) }
+        a.send_node(id)
+    }
     if kind == KEYS { a.keyboard = id }
     a.base_old = true
     id
 }
 
-/// Takes a box away, with its cables, its patch and the stickers on it.
+/// Takes a box away, with its cables and the stickers on it. `history.blood` decides when its patch goes.
 pub fn App.remove_box(mut a: App, id: u64) {
     a.hover = .Nothing
     a.base_old = true
@@ -227,8 +244,7 @@ pub fn App.remove_box(mut a: App, id: u64) {
     let i: u64 = 0
     while i < a.cables.len() { if a.cables[i].from == id || a.cables[i].to == id { let _ = a.unplug(i) } else { i += 1 } }
     a.order.retain { k => k != id }
-    // The cables fade out before the patch goes.
-    a.later(0.08, .Close(a.nodes[id].serial))
+    a.put_to_sleep(id)
     if a.keyboard == id { for k in a.order { if a.nodes[k].kind == KEYS { a.keyboard = k } } }
 }
 
@@ -254,12 +270,14 @@ priv fn App.clear_desk(mut a: App) {
 /// Puts the desk of a file in the place of this one. If the file is no good, this one stays as it is.
 pub fn App.load_patch(mut a: App, name: str, text: str) -> bool {
     a.touched = true
+    a.begin(.Single)
     let s = read_patch(text)
     if !s.why.is_empty() {
         a.notice = "CAN'T LOAD THIS FILE: ${s.why}"
         return false
     }
     a.clear_desk()
+    a.desk_number += 1
     a.tables = s.tables.clone()
     a.chosen = 0
     a.wood_old = true
@@ -293,10 +311,15 @@ pub fn App.saved(mut a: App, name: str, why: str) {
     } else { a.notice = "NOT SAVED: ${why.upper()}" }
 }
 
-/// A click on one of the buttons, or its key. What can't be undone needs a second click.
+/// A click on one of the buttons, or its key. What takes a whole desk away needs a second click.
 pub fn App.act(mut a: App, errand: Errand) {
+    if errand == .Undo || errand == .Redo {
+        let _ = a.travel(errand == .Redo)
+        return
+    }
     if !a.started || a.cutting || a.preparing { return }
     a.touched = true
+    a.begin(.Single)
     if errand == .Tables {
         a.prepare()
         return
@@ -310,13 +333,14 @@ pub fn App.act(mut a: App, errand: Errand) {
     }
     if risky && !sure {
         a.armed = .Some(errand)
-        a.notice = if errand == .Clear { "THIS TAKES ALL BOXES AND THEIR SOUNDS AWAY. CLICK CLEAR AGAIN TO DO IT" } else { "THIS DESK HAS CHANGES THAT AREN'T SAVED. CLICK LOAD AGAIN TO GO ON WITHOUT THEM" }
+        a.notice = if errand == .Clear { "THIS TAKES ALL BOXES AWAY. CLICK CLEAR AGAIN TO DO IT" } else { "THIS DESK HAS CHANGES THAT AREN'T SAVED. CLICK LOAD AGAIN TO GO ON WITHOUT THEM" }
         return
     }
     if errand == .Clear {
         a.clear_desk()
+        a.desk_number += 1
         a.kept = a.patch_text()
-        a.notice = "THE DESK IS EMPTY"
+        a.notice = "THE DESK IS EMPTY. CMD Z BRINGS EVERYTHING BACK"
     }
     a.wants = .Some(errand)
 }
@@ -357,15 +381,18 @@ priv fn App.stick(mut a: App, id: u64) {
 
 // ---- sound ----
 
-priv fn App.send(mut a: App, name: str, value: f64) { a.out.push(Message { name: name.clone(), value: value.to_f32() }) }
+pub fn App.send(mut a: App, name: str, value: f64) { a.out.push(Message { name: name.clone(), value: value.to_f32() }) }
 
-priv fn App.send_node(mut a: App, id: u64) {
-    for i in 0..a.nodes[id].knobs.len() { send_knob(mut a.out, a.nodes[id], i) }
-    if a.nodes[id].kind == NEO {
-        a.send("~b${a.nodes[id].serial}", if a.nodes[id].board.one_bit { 1.0 } else { 0.0 })
-        a.send("~o${a.nodes[id].serial}", if a.nodes[id].on { 1.0 } else { 0.0 })
+/// Everything that the sound engine has to know about a box, except for a NEO's formula.
+priv fn send_settings(mut out: Vec<Message>, n: Node) {
+    for i in 0..n.knobs.len() { send_knob(mut out, n, i) }
+    if n.kind == NEO {
+        out.push(Message { name: "~b${n.serial}", value: if n.board.one_bit { 1.0 } else { 0.0 } })
+        out.push(Message { name: "~o${n.serial}", value: if n.on { 1.0 } else { 0.0 } })
     }
 }
+
+priv fn App.send_node(mut a: App, id: u64) { send_settings(mut a.out, a.nodes[id]) }
 
 priv fn App.send_cable(mut a: App, c: Cable, on: bool) { a.send("n${a.nodes[c.to].serial}-in${c.port + 1}", if on { a.nodes[c.from].serial.to_f64() } else { 0.0 }) }
 
@@ -538,7 +565,7 @@ priv fn App.stage_hint(a: App) -> str {
             .Remove => "ONLY AN EMPTY TABLE CAN GO"
             .Go => "TO YOUR INSTRUMENTS. SPACE DOES THE SAME"
         }
-        .Nothing => "DRAG THE TABLES TO WHERE THEY STAND AT YOUR GIG.  SPACE: PLAY.  ESC: BACK"
+        .Nothing => "DRAG THE TABLES TO WHERE THEY STAND AT YOUR GIG.  SPACE: PLAY.  CMD Z: UNDO.  ESC: BACK"
     }
 }
 
@@ -585,7 +612,7 @@ pub fn App.leave(mut a: App) {
     a.drawn = -1
 }
 
-priv fn App.later(mut a: App, wait: f64, cue: Cue) { a.timers.push(Timer { at: a.now + wait, cue }) }
+pub fn App.later(mut a: App, wait: f64, cue: Cue) { a.timers.push(Timer { at: a.now + wait, cue }) }
 
 /// The player takes over from the opening phrase.
 priv fn App.stop_phrase(mut a: App) {
@@ -598,7 +625,7 @@ priv fn App.stop_phrase(mut a: App) {
 
 priv fn App.stop_recording(mut a: App) { for id in a.order.clone() { if a.nodes[id].record { a.record(id, false) } } }
 
-priv fn App.record(mut a: App, id: u64, on: bool) {
+pub fn App.record(mut a: App, id: u64, on: bool) {
     a.nodes[id].record = on
     a.send("n${a.nodes[id].serial}-rec", if on { 1.0 } else { 0.0 })
 }
@@ -728,6 +755,7 @@ pub fn App.read_log(mut a: App, text: [u8]) {
 
 /// The host's answer to `wants_mic`.
 pub fn App.set_mic(mut a: App, ready: bool) {
+    a.begin(.Single)
     a.mic = ready
     a.notice = if ready { "" } else { "LINE IN: MACOS REFUSED THE INPUT" }
     for id in a.order.clone() {
@@ -766,6 +794,7 @@ priv fn App.press(mut a: App, id: u64, action: Action) {
             a.send("~a${a.nodes[id].serial}", 1.0)
         }
         .Tap => {
+            a.history.grip = .Tapping(id)
             let first = a.nodes[id].first_tap
             // After two seconds without a tap, a new count begins.
             if a.nodes[id].taps == 0 || a.now - a.nodes[id].last_tap > 2.1 {
@@ -847,7 +876,7 @@ priv fn App.press(mut a: App, id: u64, action: Action) {
 // ---- the formula editor ----
 
 /// Reads a formula again after it changed, and plays it if it is right.
-priv fn App.formula_changed(mut a: App, id: u64) {
+pub fn App.formula_changed(mut a: App, id: u64) {
     let which = a.nodes[id].board.which
     let r = read_formula(a.nodes[id].board.formulas[which])
     if r.why.is_empty() {
@@ -893,6 +922,7 @@ priv fn App.erase(mut a: App, id: u64, at: u64) {
 pub fn App.type_sign(mut a: App, sign: u8) -> bool {
     let .Some(id) = a.writing else { return false }
     a.touched = true
+    a.begin(.Writing(a.nodes[id].serial))
     a.notice = ""
     let size = a.nodes[id].board.formulas[a.nodes[id].board.which].len()
     match sign {
@@ -914,6 +944,7 @@ pub fn App.type_sign(mut a: App, sign: u8) -> bool {
 pub fn App.paste(mut a: App, text: [u8]) {
     let .Some(id) = a.writing else { return }
     a.touched = true
+    a.begin(.Single)
     let kept: Vec<u8> = []
     for c in text { if c >= 32 && c < 127 { kept.push(c) } else if c == 10 || c == 13 || c == 9 { kept.push(32) } }
     let _ = a.insert(id, std.text.from_utf8_lossy(kept))
@@ -967,9 +998,10 @@ pub fn App.step(mut a: App, now: f64) {
             .Release(note) => a.note_off(note)
             .Record(id) => a.record(id, true)
             .Finish(id) => a.record(id, false)
-            .Close(serial) => a.send("-", serial.to_f64())
+            .Close(serial) => a.close_patch(serial)
         }
     }
+    a.remember()
     a.glide_desk()
     a.swing(std.num.max(1, std.num.min(4, round(dt * 60.0))))
     for id in a.order.clone() {
@@ -1154,6 +1186,16 @@ priv fn App.swing(mut a: App, times: i64) {
 }
 
 // ---- mouse and keys ----
+
+/// Whether the mouse holds nothing.
+pub fn App.idle(a: App) -> bool { a.drag is .Nothing && a.held_at is .None }
+
+/// Moves the desk to a box that isn't in sight.
+pub fn App.look_at(mut a: App, id: u64) {
+    let n: view Node = a.nodes[id]
+    let x = n.x + a.offset().x
+    if x < 0 || x + n.w > a.screen.w { a.pan_want = std.num.clamp(n.x + n.w / 2 + a.centre().x - a.screen.w / 2, 0, a.hidden()) }
+}
 
 priv fn App.offset(a: App) -> Spot { Spot { x: a.centre().x - a.pan, y: a.centre().y } }
 
@@ -1445,6 +1487,7 @@ priv fn App.enter(mut a: App) { if a.played { a.start() } else { a.prepare() } }
 
 /// The mouse button went down at a pixel of the picture.
 pub fn App.mouse_down(mut a: App, x: f64, y: f64, twice: bool) {
+    a.begin(.Single)
     a.mouse_move(x, y, false)
     if a.preparing {
         a.stage_mouse(0)
@@ -1627,6 +1670,7 @@ pub fn App.mouse_move(mut a: App, x: f64, y: f64, fine: bool) {
 
 pub fn App.mouse_up(mut a: App) {
     a.touched = true
+    a.history.due = true
     if a.preparing {
         a.stage_mouse(2)
         return
@@ -1692,6 +1736,7 @@ pub fn App.wheel(mut a: App, x: f64, y: f64, turns: f64) {
     if at is .Knob { node, which } {
         let k: view Knob = a.nodes[node].knobs[which]
         let value = k.value + turns * (k.max - k.min) / 60.0
+        a.begin(.Wheel { node, which })
         a.set_knob(node, which, value)
     }
 }
@@ -1699,6 +1744,7 @@ pub fn App.wheel(mut a: App, x: f64, y: f64, turns: f64) {
 /// `letter` is the key's capital letter. Answers whether the key means anything.
 pub fn App.key(mut a: App, letter: u8, down: bool) -> bool {
     a.touched = true
+    if down { a.begin(.Single) }
     if a.preparing {
         if down && (letter == ' ' || letter == 13) { a.go() }
         if down && letter == ESCAPE {
@@ -1854,6 +1900,8 @@ priv fn App.hint(a: App) -> str {
             .SaveAs => "SAVE THE DESK IN A NEW FILE. SOUNDS ON TAPES AND IN LOOPERS ARE NOT SAVED"
             .Load => "LOAD A DESK FROM A FILE, IN THE PLACE OF THIS ONE"
             .Clear => "CLEAR: TAKE EVERYTHING OFF THE TABLES"
+            .Undo => "UNDO, OR CMD Z: BOXES, CABLES, KNOBS, SWITCHES, FORMULAS AND TABLES. NOT WHAT WAS RECORDED"
+            .Redo => "REDO, OR SHIFT CMD Z: DO AGAIN WHAT WAS UNDONE"
             .Tables => "TABLES: ADD, MOVE, TURN AND COVER THEM. THE SOUND GOES ON"
         }
         .Map(there) => if there is .Some(i) { "TABLE ${i + 1}: CLICK TO GO THERE.  M: LARGE, OFF, SMALL" } else { "YOUR SETUP FROM THE SIDE. THE YELLOW LINE IS WHAT YOU SEE.  M: LARGE, OFF, SMALL" }
@@ -2058,7 +2106,7 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
         if a.pan > 0 { draw_more(mut p, 0, MORE_Y, a.hover == .More(false)) }
         if a.pan < a.hidden() { draw_more(mut p, p.w - MORE, MORE_Y, a.hover == .More(true)) }
         draw_bar(mut p, a.hint(), false)
-        draw_errands(mut p, if a.hover is .Errand(d) { .Some(d) } else { .None }, a.armed)
+        draw_errands(mut p, if a.hover is .Errand(d) { .Some(d) } else { .None }, a.armed, [!a.history.past.is_empty(), !a.history.future.is_empty()])
     }
     let same = p.px.view_of() == a.shown.px.view_of()
     a.screen = std.mem.replace(mut a.shown, move p)

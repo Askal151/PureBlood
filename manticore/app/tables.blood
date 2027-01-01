@@ -212,6 +212,13 @@ priv fn scratch(mut p: Picture, seed: i64, look: u64) {
 priv const TIPEX: u64 = 0
 priv const CARVED: u64 = 1
 
+/// Somebody who writes: with which tool, where, from which side of the table, and how large.
+@derive(Copy)
+priv struct Hand { tool: u64, x: f64, y: f64, across: f64, down: f64 }
+
+/// From a place in the drawing, counted from its middle, to one on the table.
+priv fn Hand.spot(h: Hand, x: f64, y: f64) -> (f64, f64) { (h.x + x * h.across - y * h.down, h.y + x * h.down + y * h.across) }
+
 /// One touch of the tool.
 priv fn touch(mut p: Picture, tool: u64, x: i64, y: i64) {
     if tool == TIPEX {
@@ -226,18 +233,20 @@ priv fn touch(mut p: Picture, tool: u64, x: i64, y: i64) {
     }
 }
 
-priv fn draw_mark(mut p: Picture, tool: u64, x0: f64, y0: f64, x1: f64, y1: f64) {
-    let n = std.f64.max(std.f64.max(std.f64.abs(x1 - x0), std.f64.abs(y1 - y0)), 1.0)
+priv fn draw_mark(mut p: Picture, hand: Hand, x0: f64, y0: f64, x1: f64, y1: f64) {
+    let (ax, ay) = hand.spot(x0, y0)
+    let (bx, by) = hand.spot(x1, y1)
+    let n = std.f64.max(std.f64.max(std.f64.abs(bx - ax), std.f64.abs(by - ay)), 1.0)
     for i in 0..n.to_i64() + 1 {
         let t = i.to_f64() / n
-        touch(mut p, tool, round(x0 + (x1 - x0) * t), round(y0 + (y1 - y0) * t))
+        touch(mut p, hand.tool, round(ax + (bx - ax) * t), round(ay + (by - ay) * t))
     }
 }
 
 /// Lines through pairs of numbers, one after the other.
-priv fn draw_path(mut p: Picture, tool: u64, x: i64, y: i64, points: [i64]) {
+priv fn draw_path(mut p: Picture, hand: Hand, x: i64, y: i64, points: [i64]) {
     for i in 1..points.len() / 2 {
-        draw_mark(mut p, tool, (x + points[i * 2 - 2]).to_f64(), (y + points[i * 2 - 1]).to_f64(), (x + points[i * 2]).to_f64(), (y + points[i * 2 + 1]).to_f64())
+        draw_mark(mut p, hand, (x + points[i * 2 - 2]).to_f64(), (y + points[i * 2 - 1]).to_f64(), (x + points[i * 2]).to_f64(), (y + points[i * 2 + 1]).to_f64())
     }
 }
 
@@ -258,7 +267,7 @@ priv fn hand_strokes(letter: u8) -> str {
 }
 
 /// Writes by hand: the line isn't straight, and no letter stands quite where it should.
-priv fn scrawl(mut p: Picture, tool: u64, word: str, x: i64, y: i64) {
+priv fn scrawl(mut p: Picture, hand: Hand, word: str, x: i64, y: i64) {
     let rise = (grit(x, y + 5) - 0.5) * 0.14
     let lean = grit(x, y + 6) * 0.25
     for n in 0..word.len() {
@@ -270,122 +279,166 @@ priv fn scrawl(mut p: Picture, tool: u64, word: str, x: i64, y: i64) {
                 let ay = (part.byte(i * 2 - 1) - '0').to_f64()
                 let bx = (part.byte(i * 2) - '0').to_f64()
                 let by = (part.byte(i * 2 + 1) - '0').to_f64()
-                draw_mark(mut p, tool, left + ax + (9.0 - ay) * lean, top + ay, left + bx + (9.0 - by) * lean, top + by)
+                draw_mark(mut p, hand, left + ax + (9.0 - ay) * lean, top + ay, left + bx + (9.0 - by) * lean, top + by)
             }
         }
     }
 }
 
-priv fn draw_ring(mut p: Picture, tool: u64, x: i64, y: i64, r: f64) {
-    for i in ZERO..48 {
-        let a = i.to_f64() * 0.131
-        touch(mut p, tool, x + round(std.f64.cos(a) * r), y + round(std.f64.sin(a) * r * 0.94))
+/// A part of a round line, from one angle to another.
+priv fn draw_arc(mut p: Picture, hand: Hand, x: f64, y: f64, r: f64, from: f64, to: f64) {
+    for i in ZERO..12 {
+        let a = from + (to - from) * i.to_f64() / 12.0
+        let b = from + (to - from) * (i + 1).to_f64() / 12.0
+        draw_mark(mut p, hand, x + std.f64.cos(a) * r, y - std.f64.sin(a) * r, x + std.f64.cos(b) * r, y - std.f64.sin(b) * r)
     }
 }
 
 /// What bored people leave on a school table in Indonesia.
 priv fn scribble(mut p: Picture, seed: i64, look: u64) {
     // A slash begins a new line.
-    let words: [str; 36] = [
+    let words: [str; 38] = [
         "NGANTUK", "BOLOS YUK", "LAPAR", "JAM KOSONG", "DIAM!", "MANTAP", "TURU", "CABUT", "SKS!!", "UTS = UH", "REMED/LAGI", "BAYAR KAS!"
-        "PIKET/SENIN", "UTANG/KANTIN 5RB", "ANAK STM", "KELAS 3B", "JOMBLO", "GALAU", "MUMET", "WOLES BRO", "OM TELOLET/OM", "BAKSO 1/ES TEH 2", "JOKO/WAS HERE", "AWAS/GURU GALAK"
+        "PEMERINTAH/KONTOL", "PUNK IS/DAD", "PIKET/SENIN", "UTANG/KANTIN 5RB", "ANAK STM", "KELAS 3B", "JOMBLO", "GALAU", "MUMET", "WOLES BRO", "OM TELOLET/OM", "BAKSO 1/ES TEH 2", "JOKO/WAS HERE", "AWAS/GURU GALAK"
         "NYONTEK/= DOSA", "MERDEKA!", "NGOPI SIK", "MADOL", "BISING!", "SOUND/HOREG", "KABEL/PUTUS", "SANTUY", "GAK ADA/SINYAL", "SETRUM!", "CIE CIE", "RINDU/MANTAN"
     ]
-    let columns = p.w / 105
-    let lines = (p.h - 76) / 54
-    let chance = if look == BARE { 0.66 } else { 0.34 }
+    let sizes: [(i64, i64); 14] = [(25, 18), (14, 29), (52, 38), (24, 38), (36, 36), (45, 14), (18, 26), (16, 39), (56, 18), (50, 14), (25, 22), (28, 34), (50, 34), (26, 32)]
     let drawn = seed.to_u64() * 3
     let written = seed.to_u64() * 7
-    for k in ZERO..columns * lines {
-        if grit(k, seed * 17 + 300) > chance { continue }
-        let x = 8 + k % columns * 105 + round(grit(k, seed * 17 + 301) * 12.0)
-        let y = 8 + k / columns * 54 + round(grit(k, seed * 17 + 302) * 13.0)
+    // How much room each one takes, so that they don't lie on each other.
+    let taken: Vec<(f64, f64, f64, f64)> = []
+    for k in ZERO..p.w * (p.h - 76) / (if look == BARE { 8600 } else { 17000 }) {
         let g = grit(k, seed * 17 + 303)
         // Only wood can be carved.
         let tool = if look != BARE || g < 0.55 { TIPEX } else { CARVED }
         // Half of it is drawn and half written. Nothing comes again before everything else has had its turn.
         let what: u64 = 0
+        let names = if k % 2 == 0 { "A+S" } else { "BUDI+SITI" }
+        let wide: i64 = 0
+        let high: i64 = 0
         if grit(k, seed * 17 + 304) < 0.5 {
             drawn += 1
             what = drawn * 5 % 14
+            let (sw, sh) = sizes[what]
+            wide = sw
+            high = sh
+            if what == 0 {
+                wide = std.num.max(25, names.len().to_i64() * 9)
+                high = 34
+            }
         } else {
             written += 1
             what = 14 + written * 11 % words.len()
+            let lines = words[what - 14].split("/")
+            for i in 0..lines.len() { wide = std.num.max(wide, lines[i].len().to_i64() * 9 + i.to_i64() * 5) }
+            high = lines.len().to_i64() * 15 - 4
+            // This one is always white.
+            if lines[0] == "PEMERINTAH" { tool = TIPEX }
         }
+        // Most people sat at the front and wrote a bit askew. Some leaned over, or sat at a side, or across.
+        let side = grit(k, seed * 17 + 305)
+        let askew = grit(k, seed * 17 + 306) + grit(k, seed * 17 + 307) - 1.0
+        let angle = if side < 0.5 { askew * 0.32 } else if side < 0.74 { askew * 1.1 } else if side < 0.83 { 1.57 + askew * 0.5 } else if side < 0.92 { -1.57 + askew * 0.5 } else { 3.14 + askew * 0.5 }
+        let size = 0.85 + grit(k, seed * 17 + 308) * grit(k, seed * 17 + 309) * 0.85
+        let across = std.f64.cos(angle) * size
+        let down = std.f64.sin(angle) * size
+        let w = (wide.to_f64() * std.f64.abs(across) + high.to_f64() * std.f64.abs(down)) / 2.0
+        let h = (wide.to_f64() * std.f64.abs(down) + high.to_f64() * std.f64.abs(across)) / 2.0
+        let spot: Option<(f64, f64)> = .None
+        for t in ZERO..30 {
+            let cx = 8.0 + w + grit(k * 31 + t, seed * 17 + 310) * (p.w.to_f64() - 16.0 - w * 2.0)
+            let cy = 8.0 + h + grit(k * 31 + t, seed * 17 + 311) * ((p.h - 76).to_f64() - 12.0 - h * 2.0)
+            let free = true
+            for q in taken {
+                let (qx, qy, qw, qh) = q
+                if std.f64.abs(cx - qx) < w + qw + 3.0 && std.f64.abs(cy - qy) < h + qh + 3.0 { free = false }
+            }
+            if free {
+                spot = .Some((cx, cy))
+                break
+            }
+        }
+        let .Some(middle) = spot else { continue }
+        let (cx, cy) = middle
+        taken.push((cx, cy, w, h))
+        let hand = Hand { tool, x: cx, y: cy, across, down }
+        // The drawings count from their upper left corner.
+        let x = 0 - wide / 2
+        let y = 0 - high / 2
         match what {
             0 => {
                 // A heart with an arrow.
-                draw_path(mut p, tool, x, y, [10, 18, 1, 8, 2, 2, 6, 1, 10, 5, 14, 1, 18, 2, 19, 8, 10, 18])
-                draw_path(mut p, tool, x, y, [-5, 15, 25, 3, 20, 2])
-                scrawl(mut p, tool, if k % 2 == 0 { "A+S" } else { "BUDI+SITI" }, x + 2, y + 24)
+                draw_path(mut p, hand, x, y, [10, 18, 1, 8, 2, 2, 6, 1, 10, 5, 14, 1, 18, 2, 19, 8, 10, 18])
+                draw_path(mut p, hand, x, y, [-5, 15, 25, 3, 20, 2])
+                scrawl(mut p, hand, names, x + 2, y + 24)
             }
             // The S that everyone draws.
             1 => {
-                draw_path(mut p, tool, x, y, [7, 0, 1, 5, 1, 11, 13, 18, 13, 24, 7, 29, 1, 24, 1, 18, 5, 15])
-                draw_path(mut p, tool, x, y, [7, 0, 13, 5, 13, 11, 9, 14])
-                draw_path(mut p, tool, x, y, [7, 5, 7, 11])
-                draw_path(mut p, tool, x, y, [7, 18, 7, 24])
+                draw_path(mut p, hand, x, y, [7, 0, 1, 5, 1, 11, 13, 18, 13, 24, 7, 29, 1, 24, 1, 18, 5, 15])
+                draw_path(mut p, hand, x, y, [7, 0, 13, 5, 13, 11, 9, 14])
+                draw_path(mut p, hand, x, y, [7, 5, 7, 11])
+                draw_path(mut p, hand, x, y, [7, 18, 7, 24])
             }
             // The landscape of every drawing lesson: two mountains, the sun between them, a road and rice fields.
             2 => {
-                draw_path(mut p, tool, x, y, [0, 20, 14, 3, 25, 17, 36, 1, 52, 20, 0, 20])
-                for i in ZERO..13 { touch(mut p, tool, x + 25 + round(std.f64.cos(i.to_f64() * 0.262) * 6.0), y + 11 - round(std.f64.sin(i.to_f64() * 0.262) * 6.0)) }
-                draw_path(mut p, tool, x, y, [25, 2, 25, -2])
-                draw_path(mut p, tool, x, y, [18, 4, 16, 1])
-                draw_path(mut p, tool, x, y, [32, 4, 34, 1])
-                draw_path(mut p, tool, x, y, [24, 20, 15, 38])
-                draw_path(mut p, tool, x, y, [28, 20, 34, 38])
-                for i in ZERO..3 { for k in ZERO..2 { draw_path(mut p, tool, x, y, [k * 37 + 2, 26 + i * 5, k * 37 + 4, 23 + i * 5, k * 37 + 6, 26 + i * 5]) } }
+                draw_path(mut p, hand, x, y, [0, 20, 14, 3, 25, 17, 36, 1, 52, 20, 0, 20])
+                draw_arc(mut p, hand, (x + 25).to_f64(), (y + 11).to_f64(), 6.0, 0.0, 3.14)
+                draw_path(mut p, hand, x, y, [25, 2, 25, -2])
+                draw_path(mut p, hand, x, y, [18, 4, 16, 1])
+                draw_path(mut p, hand, x, y, [32, 4, 34, 1])
+                draw_path(mut p, hand, x, y, [24, 20, 15, 38])
+                draw_path(mut p, hand, x, y, [28, 20, 34, 38])
+                for i in ZERO..3 { for k in ZERO..2 { draw_path(mut p, hand, x, y, [k * 37 + 2, 26 + i * 5, k * 37 + 4, 23 + i * 5, k * 37 + 6, 26 + i * 5]) } }
             }
             // A kite with its tail.
             3 => {
-                draw_path(mut p, tool, x, y, [12, 0, 22, 10, 12, 26, 2, 10, 12, 0])
-                draw_path(mut p, tool, x, y, [12, 0, 12, 26])
-                draw_path(mut p, tool, x, y, [2, 10, 22, 10])
-                draw_path(mut p, tool, x, y, [12, 26, 16, 30, 12, 34, 17, 38])
+                draw_path(mut p, hand, x, y, [12, 0, 22, 10, 12, 26, 2, 10, 12, 0])
+                draw_path(mut p, hand, x, y, [12, 0, 12, 26])
+                draw_path(mut p, hand, x, y, [2, 10, 22, 10])
+                draw_path(mut p, hand, x, y, [12, 26, 16, 30, 12, 34, 17, 38])
             }
             4 => {
                 // The game of SOS, with one row found.
                 for i in ZERO..4 {
-                    draw_path(mut p, tool, x, y, [i * 12, 0, i * 12, 36])
-                    draw_path(mut p, tool, x, y, [0, i * 12, 36, i * 12])
+                    draw_path(mut p, hand, x, y, [i * 12, 0, i * 12, 36])
+                    draw_path(mut p, hand, x, y, [0, i * 12, 36, i * 12])
                 }
                 let signs: [str; 9] = ["S", "", "O", "O", "S", "", "S", "O", "S"]
-                for i in 0..9 { scrawl(mut p, tool, signs[i], x + 2 + i.to_i64() % 3 * 12, y + 1 + i.to_i64() / 3 * 12) }
-                draw_path(mut p, tool, x, y, [2, 30, 34, 29])
+                for i in 0..9 { scrawl(mut p, hand, signs[i], x + 2 + i.to_i64() % 3 * 12, y + 1 + i.to_i64() / 3 * 12) }
+                draw_path(mut p, hand, x, y, [2, 30, 34, 29])
             }
             5 => {
                 // The days until the holidays.
-                for i in ZERO..9 { if i != 4 { draw_path(mut p, tool, x, y, [i * 5, 0, i * 5 + 1, 13]) } }
-                draw_path(mut p, tool, x, y, [-3, 11, 19, 2])
+                for i in ZERO..9 { if i != 4 { draw_path(mut p, hand, x, y, [i * 5, 0, i * 5 + 1, 13]) } }
+                draw_path(mut p, hand, x, y, [-3, 11, 19, 2])
             }
-            6 => draw_path(mut p, tool, x, y, [10, 0, 2, 13, 9, 12, 4, 26, 18, 9, 10, 10, 15, 0, 10, 0])
+            6 => draw_path(mut p, hand, x, y, [10, 0, 2, 13, 9, 12, 4, 26, 18, 9, 10, 10, 15, 0, 10, 0])
             // A pocong, the ghost that hops.
             7 => {
-                draw_path(mut p, tool, x, y, [7, 5, 3, 0, 8, 2, 13, 0, 9, 5])
-                draw_path(mut p, tool, x, y, [7, 5, 1, 11, 0, 20, 4, 33, 7, 35, 2, 39, 8, 37, 14, 39, 9, 35, 12, 33, 16, 20, 15, 11, 9, 5])
-                draw_ring(mut p, tool, x + 5, y + 14, 1.5)
-                draw_ring(mut p, tool, x + 11, y + 14, 1.5)
-                draw_path(mut p, tool, x, y, [6, 20, 10, 20])
-                draw_path(mut p, tool, x, y, [1, 26, 14, 26])
+                draw_path(mut p, hand, x, y, [7, 5, 3, 0, 8, 2, 13, 0, 9, 5])
+                draw_path(mut p, hand, x, y, [7, 5, 1, 11, 0, 20, 4, 33, 7, 35, 2, 39, 8, 37, 14, 39, 9, 35, 12, 33, 16, 20, 15, 11, 9, 5])
+                draw_arc(mut p, hand, (x + 5).to_f64(), (y + 14).to_f64(), 1.5, 0.0, 6.28)
+                draw_arc(mut p, hand, (x + 11).to_f64(), (y + 14).to_f64(), 1.5, 0.0, 6.28)
+                draw_path(mut p, hand, x, y, [6, 20, 10, 20])
+                draw_path(mut p, hand, x, y, [1, 26, 14, 26])
             }
-            8 => for i in ZERO..56 { touch(mut p, tool, x + i, y + 10 + round(std.f64.sin(i.to_f64() / 4.5) * 7.0)) }
-            9 => draw_path(mut p, tool, x, y, [0, 14, 0, 0, 10, 0, 10, 14, 20, 14, 20, 0, 30, 0, 30, 14, 40, 14, 40, 0, 50, 0, 50, 14])
+            8 => for i in ZERO..28 { draw_mark(mut p, hand, (x + i * 2).to_f64(), y.to_f64() + 9.0 + std.f64.sin(i.to_f64() / 2.25) * 7.0, (x + i * 2 + 2).to_f64(), y.to_f64() + 9.0 + std.f64.sin((i + 1).to_f64() / 2.25) * 7.0) }
+            9 => draw_path(mut p, hand, x, y, [0, 14, 0, 0, 10, 0, 10, 14, 20, 14, 20, 0, 30, 0, 30, 14, 40, 14, 40, 0, 50, 0, 50, 14])
             // A speaker that shouts.
             10 => {
-                draw_path(mut p, tool, x, y, [0, 7, 5, 7, 12, 1, 12, 21, 5, 15, 0, 15, 0, 7])
-                draw_path(mut p, tool, x, y, [17, 7, 19, 11, 17, 15])
-                draw_path(mut p, tool, x, y, [22, 3, 25, 11, 22, 19])
+                draw_path(mut p, hand, x, y, [0, 7, 5, 7, 12, 1, 12, 21, 5, 15, 0, 15, 0, 7])
+                draw_path(mut p, hand, x, y, [17, 7, 19, 11, 17, 15])
+                draw_path(mut p, hand, x, y, [22, 3, 25, 11, 22, 19])
             }
             // The mountain that opens a shadow play.
             11 => {
-                draw_path(mut p, tool, x, y, [14, 0, 10, 9, 3, 18, 0, 27, 5, 34, 23, 34, 28, 27, 25, 18, 18, 9, 14, 0])
-                draw_path(mut p, tool, x, y, [14, 6, 14, 24])
-                draw_path(mut p, tool, x, y, [14, 18, 7, 13])
-                draw_path(mut p, tool, x, y, [14, 18, 21, 13])
-                draw_path(mut p, tool, x, y, [14, 23, 5, 19])
-                draw_path(mut p, tool, x, y, [14, 23, 23, 19])
-                draw_path(mut p, tool, x, y, [9, 34, 9, 27, 14, 24, 19, 27, 19, 34])
+                draw_path(mut p, hand, x, y, [14, 0, 10, 9, 3, 18, 0, 27, 5, 34, 23, 34, 28, 27, 25, 18, 18, 9, 14, 0])
+                draw_path(mut p, hand, x, y, [14, 6, 14, 24])
+                draw_path(mut p, hand, x, y, [14, 18, 7, 13])
+                draw_path(mut p, hand, x, y, [14, 18, 21, 13])
+                draw_path(mut p, hand, x, y, [14, 23, 5, 19])
+                draw_path(mut p, hand, x, y, [14, 23, 23, 19])
+                draw_path(mut p, hand, x, y, [9, 34, 9, 27, 14, 24, 19, 27, 19, 34])
             }
             // Kawung, a batik pattern.
             12 => for i in ZERO..3 { for k in ZERO..2 {
@@ -394,19 +447,19 @@ priv fn scribble(mut p: Picture, seed: i64, look: u64) {
                 for q in ZERO..4 {
                     let dx: i64 = if q % 2 == 0 { 4 } else { -4 }
                     let dy: i64 = if q / 2 == 0 { 4 } else { -4 }
-                    draw_path(mut p, tool, cx, cy, [dx / 4, dy / 4, dx + dx / 4, dy / 4, dx + dx / 2, dy + dy / 2, dx / 4, dy + dy / 4, dx / 4, dy / 4])
+                    draw_path(mut p, hand, cx, cy, [dx / 4, dy / 4, dx + dx / 4, dy / 4, dx + dx / 2, dy + dy / 2, dx / 4, dy + dy / 4, dx / 4, dy / 4])
                 }
             } }
             // A glass of coffee.
             13 => {
-                draw_path(mut p, tool, x, y, [0, 10, 3, 30, 17, 30, 20, 10, 0, 10])
-                draw_path(mut p, tool, x, y, [1, 16, 19, 16])
-                draw_path(mut p, tool, x, y, [20, 14, 26, 15, 25, 23, 18, 24])
-                for i in ZERO..2 { draw_path(mut p, tool, x, y, [6 + i * 7, 7, 8 + i * 7, 4, 6 + i * 7, 1, 8 + i * 7, -2]) }
+                draw_path(mut p, hand, x, y, [0, 10, 3, 30, 17, 30, 20, 10, 0, 10])
+                draw_path(mut p, hand, x, y, [1, 16, 19, 16])
+                draw_path(mut p, hand, x, y, [20, 14, 26, 15, 25, 23, 18, 24])
+                for i in ZERO..2 { draw_path(mut p, hand, x, y, [6 + i * 7, 7, 8 + i * 7, 4, 6 + i * 7, 1, 8 + i * 7, -2]) }
             }
             _ => {
                 let lines = words[what - 14].split("/")
-                for i in 0..lines.len() { scrawl(mut p, tool, lines[i], x + i.to_i64() * 5, y + i.to_i64() * 15) }
+                for i in 0..lines.len() { scrawl(mut p, hand, lines[i], x + i.to_i64() * 5, y + i.to_i64() * 15) }
             }
         }
     }

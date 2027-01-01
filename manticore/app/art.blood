@@ -1880,32 +1880,39 @@ pub fn cable_color(color: u64) -> u32 { CABLE_MAIN[color] }
 
 /// Where a button of the bar is, counted from the right edge, and its width.
 priv fn errand_place(i: u64) -> (i64, i64) {
-    let from: [i64; 5] = [124, 98, 60, 34, 158]
-    let wide: [i64; 5] = [24, 36, 24, 28, 32]
+    let from: [i64; 7] = [124, 98, 60, 34, 158, 192, 176]
+    let wide: [i64; 7] = [24, 36, 24, 28, 32, 14, 14]
     (from[i], wide[i])
 }
 
-priv fn errand_of(i: u64) -> Errand { if i == 0 { .Save } else if i == 1 { .SaveAs } else if i == 2 { .Load } else if i == 3 { .Clear } else { .Tables } }
+priv fn errand_of(i: u64) -> Errand { if i == 0 { .Save } else if i == 1 { .SaveAs } else if i == 2 { .Load } else if i == 3 { .Clear } else if i == 4 { .Tables } else if i == 5 { .Undo } else { .Redo } }
 
 /// The button of the bar at a column of the window.
 pub fn errand_at(w: i64, x: i64) -> Option<Errand> {
-    for i in 0..5 {
+    for i in 0..7 {
         let (from, wide) = errand_place(i)
         if x >= w - from && x < w - from + wide { return .Some(errand_of(i)) }
     }
     .None
 }
 
-/// The buttons at the right of the bar. One that waits for a second click is red.
-pub fn draw_errands(mut p: Picture, over: Option<Errand>, armed: Option<Errand>) {
+/// The buttons at the right of the bar. One that waits for a second click is red. `steps` is whether there is something to undo and to redo.
+pub fn draw_errands(mut p: Picture, over: Option<Errand>, armed: Option<Errand>, steps: [bool; 2]) {
     let labels: [str; 5] = ["SAVE", "SAVE AS", "LOAD", "CLEAR", "TABLES"]
-    for i in 0..5 {
+    for i in 0..7 {
         let (from, wide) = errand_place(i)
         let d: Option<Errand> = .Some(errand_of(i))
         let x = p.w - from
         let y = p.h - BAR + 2
         p.soft(x, y, wide, 11, if armed == d { RED } else if over == d { STEEL1 } else { STEEL })
         p.box(x + 1, y, wide - 2, 1, if armed == d { 0xffff8a6b } else { STEEL1 })
+        if i >= 5 {
+            // An arrow that bends back, or forward.
+            let color = if !steps[i - 5] { STEEL1 } else if over == d { WHITE } else { CREAM }
+            let rows: [str; 6] = ["  X    ", " XXXX  ", "XXXXXX ", " XXXXXX", "  X  XX", "   XXX "]
+            for v in 0..6 { for u in 0..7 { if rows[v].byte(u) == 'X' { p.dot(x + 3 + (if i == 5 { u } else { 6 - u }).to_i64(), y + 3 + v.to_i64(), color) } } }
+            continue
+        }
         p.text(labels[i], x + (wide - text_width(labels[i])) / 2, y + 3, if over == d || armed == d { WHITE } else { CREAM })
     }
 }

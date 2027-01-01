@@ -1,0 +1,186 @@
+namespace manticore
+
+priv fn desk_to_change() -> App {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.step(1.01)
+    a.out.clear()
+    a
+}
+
+/// A click of the mouse, and a moment for the program.
+priv fn tap_at(mut a: App, x: i64, y: i64) {
+    a.mouse_down(x.to_f64(), y.to_f64(), false)
+    a.mouse_up()
+    a.step(a.now + 0.02)
+}
+
+priv fn drag_to(mut a: App, x: i64, y: i64, to_x: i64, to_y: i64) {
+    a.mouse_down(x.to_f64(), y.to_f64(), false)
+    a.mouse_move(to_x.to_f64(), to_y.to_f64(), false)
+    a.mouse_up()
+    a.step(a.now + 0.02)
+}
+
+test "every kind of change can be undone and done again" {
+    let a = desk_to_change()
+    let texts: Vec<str> = [a.scene().text]
+    for what in 0..9 {
+        match what {
+            // The HEAT of WARM.
+            0 => drag_to(mut a, 247, 102, 247, 80)
+            // WARM itself.
+            1 => drag_to(mut a, 264, 130, 264, 133)
+            // Its switch, and the cable in its input.
+            2 => tap_at(mut a, 265, 160)
+            3 => drag_to(mut a, 238, 134, 330, 20)
+            4 => tap_at(mut a, slot_x(DESK_W, WARM) + 20, DESK_H - BAR - 20)
+            // BACKSPACE over the keyboard. The new box may have moved the desk.
+            5 => {
+                for i in 0..60 { a.step(a.now + 0.03) }
+                a.mouse_move(300.0, 20.0, false)
+                a.scroll(5000.0)
+                assert a.pan == 0
+                a.mouse_move(20.0, 245.0, false)
+                assert a.key(8, true)
+                a.step(a.now + 0.02)
+            }
+            // MUTE of the mixer's second channel.
+            6 => tap_at(mut a, 235, 270)
+            7 => {
+                a.prepare()
+                a.chore(.Cover)
+                a.chore(.Go)
+            }
+            _ => {
+                a.act(.Clear)
+                a.act(.Clear)
+            }
+        }
+        a.history.due = true
+        a.remember()
+        texts.push(a.scene().text.clone())
+        assert texts[what] != texts[what + 1]
+        assert a.history.past.len() == what + 1
+    }
+    for k in 0..9 {
+        a.act(.Undo)
+        assert a.scene().text == texts[8 - k]
+        assert a.draw(DESK_W, DESK_H)
+        a.step(a.now + 0.02)
+        assert a.history.future.len() == k + 1
+    }
+    a.act(.Undo)
+    assert a.notice == "THERE IS NOTHING TO UNDO"
+    for k in 0..9 {
+        a.act(.Redo)
+        assert a.scene().text == texts[k + 1]
+        a.step(a.now + 0.2)
+    }
+    // Something new takes the place of what was undone.
+    a.act(.Undo)
+    assert a.history.future.len() == 1
+    a.remove_box(a.order[0])
+    a.history.due = true
+    a.remember()
+    assert a.history.future.is_empty()
+}
+
+test "undo leaves the other boxes alone" {
+    let a = desk_to_change()
+    drag_to(mut a, 247, 102, 247, 80)
+    a.out.clear()
+    a.nodes[2].spin = 1.25
+    a.act(.Undo)
+    // Only the knob that was turned.
+    assert a.out.len() == 1 && a.out[0].name.starts_with("n${a.nodes[4].serial}-")
+    assert a.nodes[2].spin == 1.25
+}
+
+test "a tape that comes back still has its loop" {
+    let a = desk_to_change()
+    let serial = a.nodes[2].serial
+    let id = a.nodes[1].serial
+    a.remove_box(2)
+    a.remove_box(1)
+    a.history.due = true
+    a.step(1.2)
+    a.step(1.4)
+    // The line input closes for good, and the tape sleeps.
+    assert a.asleep.len() == 1 && a.asleep[0].serial == serial
+    let closed: Vec<u64> = []
+    for m in a.out { if m.name == "-" { closed.push(m.value.to_u64()) } }
+    assert closed == [id]
+    a.out.clear()
+    a.act(.Undo)
+    assert a.asleep.is_empty() && a.order.len() == 18
+    let opened: Vec<u64> = []
+    for m in a.out {
+        assert m.name != "-"
+        if m.name.starts_with("+") { opened.push(m.value.to_u64()) }
+    }
+    assert opened == [id]
+    // Undone before its patch closed, a box goes on as if nothing had been.
+    a.act(.Redo)
+    a.out.clear()
+    a.act(.Undo)
+    a.step(2.0)
+    for m in a.out { assert m.name != "-" && !m.name.starts_with("+") }
+}
+
+test "a quick row of small changes is one step" {
+    let a = desk_to_change()
+    for i in 0..5 {
+        a.wheel(247.0, 102.0, 1.0)
+        a.step(a.now + 0.05)
+    }
+    assert a.history.past.len() == 1
+    a.step(a.now + 0.1)
+    for i in 0..15 { a.step(a.now + 0.1) }
+    a.wheel(247.0, 102.0, 1.0)
+    a.step(a.now + 0.05)
+    assert a.history.past.len() == 2
+    // A click that only brings a box to the top is no step.
+    tap_at(mut a, 264, 130)
+    assert a.history.past.len() == 2
+}
+
+test "undoing a load brings the old desk back, and the file is let go" {
+    let a = desk_to_change()
+    let before = a.scene().text
+    assert a.load_patch("other", "MANTICORE PATCH 1\nbox warm 10 20\n")
+    a.step(1.5)
+    assert a.wants is .None && a.order.len() == 1
+    a.act(.Undo)
+    assert a.scene().text == before
+    assert a.wants == .Some(.Clear)
+}
+
+test "a full desk makes room in the sound engine before a new box comes" {
+    let a = desk_to_change()
+    let s = Sound.new(44100.0)
+    let fresh = App.new()
+    for m in fresh.out { assert s.take(m.name, m.value) }
+    for round in 0..6 {
+        a.remove_box(a.order[a.order.len() - 1])
+        for k in 0..2 { if a.order.len() < MOST { let _ = a.add_box(LOOPER, 20, 20) } }
+        for id in a.order { if a.nodes[id].kind == LOOPER { a.nodes[id].reel.state = PLAYING } }
+        a.history.due = true
+        a.step(a.now + 0.05)
+        for m in a.out { assert s.take(m.name, m.value) }
+        a.out.clear()
+        assert s.patches.len() <= MOST
+    }
+    for k in 0..6 {
+        a.act(.Undo)
+        for m in a.out { assert s.take(m.name, m.value) }
+        a.out.clear()
+        a.step(a.now + 0.05)
+    }
+    assert a.order.len() == 18
+}

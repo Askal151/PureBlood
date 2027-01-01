@@ -47,6 +47,8 @@ While you play, the tables stand in a row from left to right. The photo in the c
 | `Cmd S`, `Shift Cmd S`, `Cmd O` | Save, save as, load |
 | `Esc` | Back to the first screen |
 
+Cmd Z undoes up to 200 steps, and Shift Cmd Z does them again: boxes, cables, knobs, switches, formulas, tables, and even CLEAR and LOAD. A tape or a looper that comes back still has its sound, as long as the sound engine had room to keep it. What you recorded, or a cassette that you changed, can't be undone.
+
 The buttons at the lower right save the desk in a `.manticore` file, load one, or clear the desk. The file has the tables, boxes, knobs, formulas, stickers and cables, but not the sounds on tapes and in loopers.
 
 Click a cassette to load a sound file (M4A, MP3 or WAV) and choose the part that loops.

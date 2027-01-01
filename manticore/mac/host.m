@@ -772,6 +772,9 @@ int main(int argc, char **argv) {
         bar.itemArray[1].submenu = files;
         [bar addItem:[NSMenuItem new]];
         NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+        [edit addItemWithTitle:@"Undo" action:@selector(act:) keyEquivalent:@"z"].tag = 5;
+        [edit addItemWithTitle:@"Redo" action:@selector(act:) keyEquivalent:@"Z"].tag = 6;
+        [edit addItem:NSMenuItem.separatorItem];
         [edit addItemWithTitle:@"Copy Formula" action:@selector(copy:) keyEquivalent:@"c"];
         [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
         bar.itemArray[2].submenu = edit;

@@ -76,6 +76,8 @@ Boxes stand on tables (`tables.blood`). The play mode puts the tables in a row, 
 
 The tool tray scrolls: its arrows and the wheel change `App.shelf`, so more kinds need no other change there.
 
+Undo (`history.blood`) compares the whole desk, in the words of `save.blood`, after each action of the player. A new setting can be undone as soon as `save.blood` writes and reads it, and nothing else is needed. A new way for the player to change the desk must call `App.begin`. Many small actions that should be one step need their own `Grip`. A box whose sound can't be made again belongs in `holds_sound`.
+
 In tests, `click` uses places on the desk as if it hadn't moved. A box at the far right between y 150 and 190 lies under the tab at the window's edge, which takes the click. Move the box to a free place first.
 
 A device should look like the thing itself, standing on the desk, not like a picture of it on a panel. A box may have any shape: leave pixels at 0 and the desk shows there and takes the clicks. Such a box needs its own shape in `draw_shadow`.

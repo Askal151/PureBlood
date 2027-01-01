@@ -90,15 +90,15 @@ pub fn host_wants_errand(handle: u64) -> u32 {
             .SaveAs => 2
             .Load => 3
             .Clear => 4
-            .Tables => 0
+            .Tables | .Undo | .Redo => 0
         }
     })
 }
 
-/// The same as a click on a button of the bar, by those numbers.
+/// The same as a click on a button of the bar, by those numbers, or 5 to undo and 6 to redo.
 @export("mtc_act")
 pub fn host_act(handle: u64, errand: u32) {
-    with_app(handle, (), { mut a => a.act(if errand == 1 { .Save } else if errand == 2 { .SaveAs } else if errand == 3 { .Load } else { .Clear }) })
+    with_app(handle, (), { mut a => a.act(if errand == 1 { .Save } else if errand == 2 { .SaveAs } else if errand == 3 { .Load } else if errand == 5 { .Undo } else if errand == 6 { .Redo } else { .Clear }) })
 }
 
 /// Writes the desk as text, and answers its size. If that is more than `out` holds, `out` stays as it is.
