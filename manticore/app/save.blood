@@ -1,6 +1,7 @@
 /// The desk as text, for files: one line for each thing. Sounds on tapes and in loopers aren't part of it.
 namespace manticore
 
+/// Files begin with the first name of this program, and must go on doing so, or old desks can't be loaded.
 priv const TITLE: str = "MANTICORE PATCH"
 
 /// What a file says. `why` is empty if it can be used.
@@ -11,7 +12,7 @@ pub struct Sample { pub slot: u64, pub source: str, pub start: i64, pub end: i64
 
 /// The name of a kind in files. Unlike its number, it must never change.
 pub fn kind_word(kind: u64) -> str {
-    let words: [str; 25] = ["keys", "line", "tape-a", "tape-b", "mixer", "warm", "echo", "halo", "amp", "neo", "delay", "drone", "benjolin", "fog", "tesla", "looper", "kalimba", "sequencer", "console", "talempong", "drill", "spring-box", "noise-fest", "jnb", "bengawan"]
+    let words: [str; 26] = ["keys", "line", "tape-a", "tape-b", "mixer", "warm", "echo", "halo", "amp", "neo", "delay", "drone", "benjolin", "fog", "tesla", "looper", "kalimba", "sequencer", "console", "talempong", "drill", "spring-box", "jentik", "noise-fest", "jnb", "bengawan"]
     words[kind].clone()
 }
 
@@ -96,7 +97,7 @@ pub fn read_patch(text: str, from: [Option<Node>] = []) -> Saved {
     let s = Saved { nodes: [], cables: [], routes: [], tables: [], why: "", sounds: [] }
     let lines = text.replace("\r", "").split("\n")
     if lines[0] != "$TITLE 1" {
-        s.why = if lines[0].starts_with(TITLE) { "IT WAS MADE BY A NEWER MANTICORE" } else { "IT ISN'T A MANTICORE PATCH" }
+        s.why = if lines[0].starts_with(TITLE) { "IT WAS MADE BY A NEWER PUREBLOOD" } else { "IT ISN'T A PUREBLOOD PATCH" }
         return s
     }
     for i in 1..lines.len() {

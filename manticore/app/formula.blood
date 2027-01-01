@@ -260,7 +260,7 @@ pub fn Program.run(f: Program, t: i32, p: i32) -> i32 {
     x
 }
 
-/// The part of an 8BitMixtape NEO that computes sound: a clock and a formula. It belongs to the audio thread.
+/// The part of an 8BitMixtape NEO or a larva synthesizer that computes sound: a clock and a formula. It belongs to the audio thread.
 pub struct Chip {
     /// The box that it plays for, or 0 if it is free.
     pub serial: u64
@@ -299,6 +299,10 @@ pub fn Chip.set(mut c: Chip, which: u8, value: f32) -> bool {
         'r' => { c.rate = std.f64.clamp(value.to_f64(), 1.0, 44100.0) }
         'p' => { c.knob = value.to_i32() }
         'b' => { c.one_bit = value == 1.0 }
+        'm' => {
+            let r = read_formula(jentik_tune(value.to_u64()))
+            c.program = r.program
+        }
         'a' => { c.t = 0 }
         'o' => {
             if value != 0.0 && !c.on { c.t = 0 }

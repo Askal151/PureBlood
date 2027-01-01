@@ -87,7 +87,7 @@ pub fn host_wants_errand(handle: u64) -> u32 {
             .SaveAs => 2
             .Load => 3
             .Clear => 4
-            .Tables | .Undo | .Redo | .Bank | .Library | .Mute => 0
+            .Tables | .Undo | .Redo | .Bank | .Library | .Mute | .About => 0
         }
     })
 }
@@ -508,7 +508,7 @@ pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
     if name[0] == '+' && name.len() > 1 {
         let kind = digits(name, 1)
         let channel: u64 = 1
-        if kind == NEO || kind == FOG || kind == LOOPER || kind == STEPPER || kind == CONSOLE || kind == TALEMPONG {
+        if kind == NEO || kind == JENTIK || kind == FOG || kind == LOOPER || kind == STEPPER || kind == CONSOLE || kind == TALEMPONG {
             let .Some(free) = s.chip(0) else { return false }
             channel = free + 2
             // For the others, the chip only keeps the place. It is never switched on.

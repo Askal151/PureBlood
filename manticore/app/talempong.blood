@@ -1,6 +1,6 @@
 /// Talempong duduak, as the Minangkabau of West Sumatra play it: small bronze gongs that lie in a low wooden rack, the rea. Two racks of a
 /// canang make one rising scale here. Each gong plays its own recording by Living Sonic Lab, from the library. Where that isn't there,
-/// Manticore makes a gong from waves.
+/// PureBlood makes a gong from waves.
 namespace manticore
 
 pub const GONGS: u64 = 12

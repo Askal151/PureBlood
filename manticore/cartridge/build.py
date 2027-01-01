@@ -2,7 +2,7 @@
 
     python3 build.py [FILE.nes]
 
-Everything in it was made for Manticore: no part comes from another game.
+Everything in it was made for PureBlood: no part comes from another game.
 """
 import base64, math, os, re, sys
 

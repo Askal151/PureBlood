@@ -22,7 +22,7 @@ priv const VIEW_Y: i64 = 6
 
 /// What the buttons at the lower right do with the whole desk.
 @derive(Copy, Eq)
-pub enum Errand { Save, SaveAs, Load, Clear, Tables, Undo, Redo, Bank, Library, Mute }
+pub enum Errand { Save, SaveAs, Load, Clear, Tables, Undo, Redo, Bank, Library, Mute, About }
 
 /// What is under the mouse.
 @derive(Copy, Eq)
@@ -264,6 +264,8 @@ pub fn App.open_box(mut a: App, move n: Node) -> u64 {
         a.send("+$kind", n.serial.to_f64())
     }
     if fresh { n.fitted = "" }
+    // A new chip has to hear about the light again.
+    if fresh && kind == JENTIK { n.turn = 0.0 }
     let id = a.nodes.len()
     // Use the place of a box that is gone.
     for i in 0..a.nodes.len() { if !a.order.contains(i) { id = i } }
@@ -388,6 +390,14 @@ pub fn App.act(mut a: App, errand: Errand) {
         a.send("|", if a.muted { 1.0 } else { 0.0 })
         return
     }
+    if errand == .About {
+        a.release_all()
+        a.writing = .None
+        a.tag = .None
+        a.notice = ""
+        a.sheet = .Some(Sheet.about_program())
+        return
+    }
     a.begin(.Single)
     if errand == .Bank {
         a.open_bank(.None)
@@ -470,6 +480,10 @@ priv fn send_settings(mut out: Vec<Message>, n: Node) {
     if n.kind == CONSOLE {
         out.push(Message { name: "~t${n.serial}", value: n.clips.to_f32() })
         out.push(Message { name: "~j${n.serial}", value: n.pad.to_f32() })
+        out.push(Message { name: "~o${n.serial}", value: if n.on { 1.0 } else { 0.0 } })
+    }
+    if n.kind == JENTIK {
+        out.push(Message { name: "~m${n.serial}", value: n.mode.to_f32() })
         out.push(Message { name: "~o${n.serial}", value: if n.on { 1.0 } else { 0.0 } })
     }
     if n.kind == NEO {
@@ -821,6 +835,12 @@ pub fn App.read_log(mut a: App, text: [u8]) {
                 if a.nodes[id].serial != serial { continue }
                 if part == 0 { a.nodes[id].level = level } else if part <= 4 { a.nodes[id].parts[part - 1] = level }
             }
+        } else if line.starts_with("j-") {
+            // How loud the cable shakes the larvae, in dB: `j-12: 86.2`.
+            let words = line[2..].clone().split(": ")
+            if words.len() != 2 { continue }
+            let serial = number(words[0]).to_u64()
+            for id in a.order { if a.nodes[id].serial == serial { a.nodes[id].parts[0] = std.f64.clamp((number(words[1]) - 60.0) / 36.0, 0.0, 1.0) } }
         } else if line.starts_with("b-") {
             // The present step of a Benjolin: `b-14: 0.428571`.
             let words = line[2..].clone().split(": ")
@@ -893,7 +913,7 @@ priv fn App.lift(mut a: App, id: u64) {
     if a.nodes[id].pressed is .Some(.Pad(bit)) { a.hold_pad(id, bit, false) }
     if a.nodes[id].pressed is .Some(.Halt) { a.send("~x${a.nodes[id].serial}", 0.0) }
     if a.nodes[id].pressed is .Some(.Seed) { a.send("~g${a.nodes[id].serial}", 0.0) }
-    if a.nodes[id].pressed is .Some(.Touch) { a.send("n${a.nodes[id].serial}-touch", 0.0) }
+    if a.nodes[id].pressed is .Some(.Touch) && a.nodes[id].kind != JENTIK { a.send("n${a.nodes[id].serial}-touch", 0.0) }
     a.nodes[id].pressed = .None
 }
 
@@ -981,7 +1001,7 @@ priv fn App.press(mut a: App, id: u64, action: Action) {
             a.nodes[id].held[which] = !a.nodes[id].held[which]
             send_knob(mut a.out, a.nodes[id], which)
         }
-        .Touch => a.send("n${a.nodes[id].serial}-touch", 1.0)
+        .Touch => if a.nodes[id].kind == JENTIK { startle(mut a.nodes[id], 1.0) } else { a.send("n${a.nodes[id].serial}-touch", 1.0) }
         .Lights => { a.nodes[id].board.show = (a.nodes[id].board.show + 1) % 3 }
         .Bits => {
             a.nodes[id].board.one_bit = !a.nodes[id].board.one_bit
@@ -1164,6 +1184,14 @@ pub fn App.step(mut a: App, now: f64) {
             a.bank.ask_gongs()
             let ring = a.nodes[id].knobs[1].value
             for i in 0..GONGS { a.nodes[id].dots[i] *= std.f64.exp(0.0 - dt / (if free_ring(ring) { 0.5 } else { std.f64.min(0.5, gong_time(ring)) })) }
+        }
+        if a.nodes[id].kind == JENTIK && a.started {
+            if a.nodes[id].parts[0] > 0.1 { startle(mut a.nodes[id], a.nodes[id].parts[0]) }
+            let before = round(a.nodes[id].needle * 255.0)
+            swim(mut a.nodes[id], dt)
+            let dark = round(a.nodes[id].needle * 255.0)
+            if dark != before || a.nodes[id].turn == 0.0 { a.send("~p${a.nodes[id].serial}", dark.to_f64()) }
+            a.nodes[id].turn = 1.0
         }
         if a.nodes[id].kind == SPRINGS {
             let time = std.f64.min(0.8, spring_time(a.nodes[id].knobs[1].value))
@@ -2362,7 +2390,7 @@ priv fn App.hint(a: App) -> str {
                 .Eject => "EJECT: NEW EMPTY TAPE"
                 .Mute(_) => "MUTE THIS CHANNEL"
                 .Voice(i) => if a.nodes[node].held[i] { "OSCILLATOR ${i + 1} OFF" } else { "OSCILLATOR ${i + 1} ON" }
-                .Touch => if a.nodes[node].kind == DRILL { "HOLD THE TRIGGER TO DRILL" } else if a.nodes[node].kind == TESLA { "HOLD FOR BIG WILD SPARKS" } else { "HOLD YOUR FINGER ON THE COPPER" }
+                .Touch => if a.nodes[node].kind == JENTIK { "CLICK TO KNOCK: THE LARVAE WAKE UP. HOLD TO COVER THE LIGHT" } else if a.nodes[node].kind == DRILL { "HOLD THE TRIGGER TO DRILL" } else if a.nodes[node].kind == TESLA { "HOLD FOR BIG WILD SPARKS" } else { "HOLD YOUR FINGER ON THE COPPER" }
                 .Stomp => match a.nodes[node].reel.state {
                     EMPTY => "RECORD A LOOP. KEY 1"
                     RECORDING => "END THE LOOP HERE, AND PLAY IT. KEY 1"
@@ -2377,16 +2405,16 @@ priv fn App.hint(a: App) -> str {
                 .Loop => if a.nodes[node].hold { "LET NEW STEPS IN" } else { "LOOP: REPEAT THE LAST EIGHT STEPS" }
                 .Tap => "TAP IN TIME TO SET THE DELAY"
                 .Seed => if a.nodes[node].mode == STRETCH { "JUMP TO THE NEWEST SOUND" } else if a.nodes[node].mode == DELAYED { if a.nodes[node].hold { "START THE LOOP AGAIN" } else { "TAP IN TIME TO SET THE DELAY" } } else if a.nodes[node].mode == SPECTRAL { "HOLD TO BREAK UP THE SOUND" } else { "START ONE GRAIN" }
-                .Mode => if a.nodes[node].kind == DRILL { "IT DRILLS INTO ${stuff_name(a.nodes[node].mode)}. CLICK FOR ${stuff_name(a.nodes[node].mode + 1)}" } else { "MODE ${mode_name(a.nodes[node].mode)}. NEXT: ${mode_name((a.nodes[node].mode + 1) % 4)}" }
+                .Mode => if a.nodes[node].kind == JENTIK { "TUNE ${tune_name(a.nodes[node].mode)}. NEXT: ${tune_name(a.nodes[node].mode + 1)}" } else if a.nodes[node].kind == DRILL { "IT DRILLS INTO ${stuff_name(a.nodes[node].mode)}. CLICK FOR ${stuff_name(a.nodes[node].mode + 1)}" } else { "MODE ${mode_name(a.nodes[node].mode)}. NEXT: ${mode_name((a.nodes[node].mode + 1) % 4)}" }
                 .Rough => if a.nodes[node].rough { "8 BIT, 4 SECONDS. CLICK FOR 16 BIT, 1 SECOND" } else { "16 BIT, 1 SECOND. CLICK FOR 8 BIT, 4 SECONDS" }
                 .Hold => if a.nodes[node].kind == DRILL { if a.nodes[node].hold { "HAMMER OFF: ONLY DRILL" } else { "HAMMER ON: THE BIT STRIKES WHILE IT TURNS" } } else if a.nodes[node].kind == FOG { if a.nodes[node].hold { "RECORD AGAIN" } else { "FREEZE THE MEMORY" } } else if a.nodes[node].hold { "LET GO OF THE SOUND" } else { "HOLD: REPEAT FOR EVER" }
                 .Next => "NEXT FORMULA"
                 .Lights => "NEXT LIGHT SHOW"
                 .Beat { row, at } => "STEP ${at + 1} OF ${a.bank.slots[a.nodes[node].lanes[row].sound].name()}. DRAG ACROSS TO SET SEVERAL"
                 .Pick(row) => "${a.bank.slots[a.nodes[node].lanes[row].sound].name()}. CLICK FOR THE SOUNDBANK, OR DROP A SOUND FILE HERE"
-                .Clip(i) => if a.nodes[node].clips >> i & 1 == 1 && !a.nodes[node].pulled { "THE WIRE HAS NO VOLTAGE NOW. TURN BIAS, OR PLUG A BOX THAT SOUNDS INTO BEND" } else { "${contact_name(i)}. CLICK TO ${if a.nodes[node].clips >> i & 1 == 1 { "TAKE THE WIRE OFF" } else { "CLIP THE WIRE ON" }}" }
+                .Clip(i) => if a.nodes[node].clips >> i & 1 == 1 && !a.nodes[node].pulled { "THE WIRE HAS NO VOLTAGE. TURN BIAS, OR PLUG SOUND INTO BEND" } else { "${contact_name(i)}. CLICK TO ${if a.nodes[node].clips >> i & 1 == 1 { "TAKE THE WIRE OFF" } else { "CLIP THE WIRE ON" }}" }
                 .Reset => if a.nodes[node].crashed { "THE PROGRAM HAS CRASHED. RESET STARTS IT AGAIN" } else { "START THE PROGRAM AGAIN" }
-                .Cartridge => "${if a.nodes[node].cartridge.is_empty() { "THE RIDE, MADE FOR MANTICORE" } else { a.nodes[node].cartridge[4..].upper() }}. CLICK TO CHANGE IT, OR DROP A .NES FILE HERE"
+                .Cartridge => "${if a.nodes[node].cartridge.is_empty() { "THE RIDE, MADE FOR PUREBLOOD" } else { a.nodes[node].cartridge[4..].upper() }}. CLICK TO CHANGE IT, OR DROP A .NES FILE HERE"
                 .Watch => if a.nodes[node].crashed { "THE PROGRAM HAS CRASHED. PRESS RESET" } else if a.nodes[node].watched { "ARROWS, X JUMPS, Z, ENTER: START, C: SELECT.  ESC: DONE" } else { "CLICK TO PLAY WITH THE KEYS OF THE COMPUTER" }
                 .Pad(_) => "THE GAME PAD. CLICK THE TELEVISION TO PLAY WITH THE KEYS"
                 .Bits => if a.nodes[node].board.one_bit { "1 BIT SOUND" } else { "8 BIT SOUND" }
@@ -2403,22 +2431,23 @@ priv fn App.hint(a: App) -> str {
         .Body(id) => if is_sticker(a.nodes[id].kind) { "${a.nodes[id].title}  DRAG IT ANYWHERE.  DELETE: TAKE IT OFF.  I: READ ABOUT IT" } else { "${a.nodes[id].title}  DRAG TO MOVE, OR BACK TO THE TOOLS.  I: READ ABOUT IT" }
         .Tool(kind) => if is_sticker(kind) { "STICKER: ${make_node(kind).title}  DROP IT ON A BOX OR THE DESK.  I: READ ABOUT IT" } else { "${make_node(kind).title}  CLICK, OR DRAG IT TO THE DESK.  I: READ ABOUT IT" }
         .Errand(d) => match d {
-            .Save => "SAVE THE DESK: BOXES, KNOBS AND CABLES. SOUNDS ON TAPES AND IN LOOPERS ARE NOT SAVED"
+            .Save => "SAVE BOXES, KNOBS AND CABLES. SOUNDS ON TAPES AND IN LOOPERS ARE NOT SAVED"
             .SaveAs => "SAVE THE DESK IN A NEW FILE. SOUNDS ON TAPES AND IN LOOPERS ARE NOT SAVED"
             .Load => "LOAD A DESK FROM A FILE, IN THE PLACE OF THIS ONE"
             .Bank => "SOUNDBANK: SIXTEEN SOUNDS FOR ALL BOXES THAT PLAY SAMPLES. KEY B"
-            .Library => "SOUND LIBRARY: RECORDINGS OF REAL INSTRUMENTS, TO HEAR AND TO PUT INTO THE SOUNDBANK"
+            .Library => "SOUND LIBRARY: RECORDINGS OF REAL INSTRUMENTS, ALSO FOR THE SOUNDBANK"
             .Mute => if a.muted { "THE SOUND IS OFF. CLICK TO HEAR IT AGAIN" } else { "MUTE: NO SOUND COMES OUT, BUT EVERYTHING PLAYS ON" }
             .Clear => "CLEAR: TAKE EVERYTHING OFF THE TABLES"
-            .Undo => "UNDO, OR CMD Z: BOXES, CABLES, KNOBS, SWITCHES, FORMULAS AND TABLES. NOT WHAT WAS RECORDED"
+            .Undo => "UNDO, OR CMD Z: ALL THAT YOU CHANGED ON THE DESK, BUT NOT WHAT WAS RECORDED"
+            .About => "ABOUT THIS PROGRAM, AND THE PEOPLE WHOSE WORK IS IN IT"
             .Redo => "REDO, OR SHIFT CMD Z: DO AGAIN WHAT WAS UNDONE"
             .Tables => "TABLES: ADD, MOVE, TURN AND COVER THEM. THE SOUND GOES ON"
         }
         .Map(there) => if there is .Some(i) { "TABLE ${i + 1}: CLICK TO GO THERE.  M: LARGE, OFF, SMALL" } else { "YOUR SETUP FROM THE SIDE. THE YELLOW LINE IS WHAT YOU SEE.  M: LARGE, OFF, SMALL" }
         .Shelf(_) => "MORE TOOLS: CLICK, OR TURN THE WHEEL"
         .Tray => "TOOLS: DROP A BOX HERE TO PUT IT AWAY"
-        .Cable(_) => "HOLD IT AND RUN ALONG IT TO SMOOTH IT, OR PULL IT ASIDE.  RIGHT CLICK: TIDY, LOOSE, UNPLUG"
-        .Tag(i) => if i == 0 { "TIDY: EVENS OUT ALL BENDS, ALSO THOSE THAT YOU MADE. EACH CLICK MAKES THEM SMOOTHER" } else if i == 1 { "LOOSE: LETS THE CABLE HANG FREELY" } else { "UNPLUG: TAKES THE CABLE AWAY" }
+        .Cable(_) => "HOLD IT AND RUN ALONG IT TO SMOOTH IT, OR PULL IT ASIDE.  RIGHT CLICK: MENU"
+        .Tag(i) => if i == 0 { "TIDY: EVENS OUT ALL BENDS, ALSO YOUR OWN. EACH CLICK MAKES THEM SMOOTHER" } else if i == 1 { "LOOSE: LETS THE CABLE HANG FREELY" } else { "UNPLUG: TAKES THE CABLE AWAY" }
     }
 }
 

@@ -1,14 +1,14 @@
 # PureBlood
 
-Pure Data written in the [Blood](https://github.com/anomalyco/blood) language, and **Manticore**, a desk of pixel art noise machines that plays through it.
+A desk of pixel art noise machines, and under it Pure Data, written in the [Blood](https://github.com/anomalyco/blood) language.
 
 ![The first screen](docs/splash.png)
 
 ![The desk, with tapes, effects, a mixer and an 8-bit synthesizer](docs/desk.png)
 
-![The right side of the desk, with a Benjolin, a drone box, a Tesla coil and a looper](docs/desk-right.png)
+![The right side of the desk, with a Tesla coil, a looper and a kalimba](docs/desk-right.png)
 
-## Build and run Manticore
+## Build and run
 
 You need a Mac with Apple Silicon, macOS 15 or newer, the Xcode Command Line Tools, and Blood. It was made with Blood 0.0.28.
 
@@ -19,7 +19,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 git clone https://github.com/BauhouseConsorxium/PureBlood.git
 cd PureBlood/manticore
 ./build.sh
-open build/Manticore.app
+open build/PureBlood.app
 ```
 
 If Blood can't find a suitable clang, set `BLOOD_CC` to the path of one.
@@ -52,7 +52,7 @@ While you play, the tables stand in a row from left to right. The photo in the c
 
 Cmd Z undoes up to 200 steps, and Shift Cmd Z does them again: boxes, cables, knobs, switches, formulas, tables, and even CLEAR and LOAD. A tape or a looper that comes back still has its sound, as long as the sound engine had room to keep it. What you recorded, or a cassette that you changed, can't be undone.
 
-The buttons at the lower right save the desk in a `.manticore` file, load one, or clear the desk. The file has the tables, boxes, knobs, formulas, stickers and cables, but not the sounds on tapes and in loopers.
+The buttons at the lower right open a page about the program and the people behind it, save the desk in a `.manticore` file, load one, or clear the desk. The file has the tables, boxes, knobs, formulas, stickers and cables, but not the sounds on tapes and in loopers.
 
 Click a cassette to load a sound file (M4A, MP3 or WAV) and choose the part that loops.
 
@@ -88,7 +88,7 @@ sound do-1.wav
 sound re-1.wav
 ```
 
-Paths begin at that folder, and every line is one paragraph. Manticore turns the photo into pixel art by itself; one without a background looks best. Without a `library.txt`, it takes the first picture in the folder of an instrument. The credit is always in sight, also in the soundbank when a slot has one of these sounds. Desks only keep the place of a file, so the sounds have to stay in the library.
+Paths begin at that folder, and every line is one paragraph. PureBlood turns the photo into pixel art by itself; one without a background looks best. Without a `library.txt`, it takes the first picture in the folder of an instrument. The credit is always in sight, also in the soundbank when a slot has one of these sounds. Desks only keep the place of a file, so the sounds have to stay in the library.
 
 `library/SonicLab` has notes of 35 Indonesian instruments, with texts and photos, from [Living Sonic Lab](https://sonic-lab.isi.ac.id) of ISI Yogyakarta. To use them, copy that folder into `Music/Manticore/Library`. They belong to the lab, and its site states no licence: ask there before you pass them on or publish something made with them. [INDEX.md](library/SonicLab/INDEX.md) lists all files and where they come from.
 
@@ -114,10 +114,11 @@ Paths begin at that folder, and every line is one paragraph. Manticore turns the
 | TALEMPONG | Twelve bronze gongs in two wooden racks, as the Minangkabau of West Sumatra play them sitting. Click a gong or drag across. It plays recordings by Living Sonic Lab from the library, and makes its gongs from waves if they aren't there |
 | DRILL | An electric drill with two piezo discs, as a noise generator. Hold the trigger or lock it, switch the hammer on, and drill into wood, steel, brick or tin |
 | SPRINGS | A cigar box with two springs, two wires and a fork on a piezo disc. Click to pluck, drag along a part to bow it. Sound in its IN jack shakes the springs, as in a spring reverb |
+| JENTIK | Mosquito larvae swim between a light and a sensor, and their shadow plays an 8-bit chip, after the Nyamuk Synthesizer by dusjagr and Hackteria (Yogyakarta, 2014). Click the water to knock, hold to cover the light. Sound in its IN jack shakes the water |
 | STICKER, JNB, BENGAWAN | Merchandise, no sound: drop a sticker on a box and it moves with the box. Press `I` to read about the scene behind it |
 | AMP | The speakers |
 
-Most boxes are small Pure Data patches, made when the box is put on the desk. The NEO's chip, FOG, LOOPER, SEQUENCER, TALEMPONG and FAMIKLON compute their sound in Blood. Press `I` over a box to read about it. There are three pages:
+Most boxes are small Pure Data patches, made when the box is put on the desk. The NEO's chip, FOG, LOOPER, SEQUENCER, TALEMPONG, JENTIK and FAMIKLON compute their sound in Blood. Press `I` over a box to read about it. There are three pages:
 
 - **About**: what kind of instrument it is, where it comes from, how people play it on stage, something to try, and a few words to know.
 - **How it works**: the way of the sound in four pictures, and what the knobs do, in plain words.

@@ -37,18 +37,20 @@ pub const TALEMPONG: u64 = 19
 pub const DRILL: u64 = 20
 /// A cigar box with springs, wires and a fork. It is in `springs.blood`.
 pub const SPRINGS: u64 = 21
+/// Mosquito larvae that play a chip. It is in `jentik.blood`.
+pub const JENTIK: u64 = 22
 /// How many kinds make or change sound. They come first.
-pub const DEVICES: u64 = 22
+pub const DEVICES: u64 = 23
 // The rest are stickers. They make no sound, and stick to the box that they're dropped on.
-pub const STICKER: u64 = 22
+pub const STICKER: u64 = 23
 /// Of the Jogja Noise Bombing festival.
-pub const JNB: u64 = 23
+pub const JNB: u64 = 24
 /// Of the Bengawan Noise Syndicate.
-pub const BENGAWAN: u64 = 24
-pub const KINDS: u64 = 25
+pub const BENGAWAN: u64 = 25
+pub const KINDS: u64 = 26
 
 @derive(Copy, Eq)
-pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Console, Talempong, Drill, Springs, Sticker }
+pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Console, Talempong, Drill, Springs, Jentik, Sticker }
 
 /// A rotary knob, or a fader if `travel` isn't 0. A fader's place is the top of its slot.
 pub struct Knob {
@@ -126,10 +128,10 @@ pub struct Node {
     pub lid: f64
     /// How many cassettes were in it before this one.
     pub tape: u64
-    /// Loudness from the sound engine, 0 to 1, and the needle that follows it.
+    /// Loudness from the sound engine, 0 to 1, and the needle that follows it, or how dark the larvae make their sensor.
     pub level: f64
     pub needle: f64
-    /// Loudness of each mixer channel, and which are silenced.
+    /// Loudness of each mixer channel, and which are silenced. The first is also what shakes the larvae.
     pub parts: [f64; 4]
     pub mute: [bool; 4]
     /// Which oscillators of a drone box are on, or which notes of a keyboard are down, and what its voices play.
@@ -138,7 +140,7 @@ pub struct Node {
     pub board: Board
     /// Whether a delay holds its sound, a FOG is frozen, a Benjolin repeats its steps, a Tesla coil follows its input, a looper goes backwards, or a drill hammers.
     pub hold: bool
-    /// What a drill is in, like `IN_WOOD`, or how a FOG plays its memory: `GRAIN`, `STRETCH`, `DELAYED` or `SPECTRAL`. Rough is 8 bits and half the samples.
+    /// What a drill is in, like `IN_WOOD`, or which tune the larvae play, or how a FOG plays its memory: `GRAIN`, `STRETCH`, `DELAYED` or `SPECTRAL`. Rough is 8 bits and half the samples.
     pub mode: u64
     pub rough: bool
     /// How often the tap button was pressed in time, and when first and last.
@@ -155,6 +157,7 @@ pub struct Node {
     /// How far back each grain of a FOG is, or how loud its pitches are, or how far each tine of a kalimba or gong of a talempong or part of a spring box swings, from 0 to 1.
     pub dots: Vec<f64>
     pub reel: Reel
+    pub larvae: Vec<Larva>
     /// The rows of a step sequencer, and the step that is heard, or -1.
     pub lanes: Vec<Lane>
     pub beat: i64
@@ -221,7 +224,7 @@ priv fn node(kind: u64, title: str, model: Model, w: i64, h: i64, move knobs: Ve
         kind, serial: 0, title: title.clone(), model, x: 0, y: 0, w, h, knobs, buttons: [], inputs: [], output: .None, on: true, record: false, pressed: .None
         spin: 0.0, turn: 0.0, lid: 0.0, tape: 0, level: 0.0, needle: 0.0, parts: [0.0; 4], mute: [false; 4], held: [], voices: []
         board: Board { formulas: [], which: 0, program: read_formula("").program, why: "", at: 0, one_bit: false, show: 0, clock: 0.0, lights: [0.0; 8], hue: 0.0 }
-        hold: false, mode: GRAIN, rough: false, taps: 0, first_tap: 0.0, last_tap: 0.0, sound: "", frames: empty_tape(kind), next: [], steps: [], dots: [], clips: 0, pad: 0, cartridge: "", fitted: "", tube: [], crashed: false, pulled: false, watched: false, reel: Reel { state: EMPTY, place: 0.0, undone: false, layers: 0, seconds: 0.0 }, lanes: [], beat: -1, stuck: .None
+        hold: false, mode: GRAIN, rough: false, taps: 0, first_tap: 0.0, last_tap: 0.0, sound: "", frames: empty_tape(kind), next: [], steps: [], dots: [], larvae: [], clips: 0, pad: 0, cartridge: "", fitted: "", tube: [], crashed: false, pulled: false, watched: false, reel: Reel { state: EMPTY, place: 0.0, undone: false, layers: 0, seconds: 0.0 }, lanes: [], beat: -1, stuck: .None
     }
 }
 
@@ -299,8 +302,8 @@ pub fn make_node(kind: u64) -> Node {
             n.output = .Some(Spot { x: 52, y: 30 })
             n
         }
-        TAPE_A => walkman(kind, "MANTICORE TL-2", 1.0)
-        TAPE_B => walkman(kind, "MANTICORE SPORT", 0.5)
+        TAPE_A => walkman(kind, "PUREBLOOD TL-2", 1.0)
+        TAPE_B => walkman(kind, "PUREBLOOD SPORT", 0.5)
         MIXER => {
             let n = node(kind, "MIXER", .Mixer, 138, 104, [])
             for i in 0..4 {
@@ -382,6 +385,16 @@ pub fn make_node(kind: u64) -> Node {
             n.steps = Vec.filled(METALS, 0.0)
             n.inputs.push(Spot { x: 13, y: 124 })
             n.output = .Some(Spot { x: 194, y: 124 })
+            n
+        }
+        JENTIK => {
+            let n = node(kind, "JENTIK SYNTH", .Jentik, 190, 160, [knob("SPEED", 46, 137, 0.5), knob("LARVAE", 79, 137, 4.0, 1.0, LARVAE.to_f64()), knob("SENSE", 112, 137, 0.5), knob("VOL", 145, 137, 0.4)])
+            n.larvae = hatch()
+            n.buttons.push(Button { action: .Touch, x: 35, y: 3, w: 120, h: 76 })
+            n.buttons.push(Button { action: .Mode, x: 41, y: 86, w: 30, h: 11 })
+            n.buttons.push(Button { action: .Switch, x: 41, y: 101, w: 30, h: 11 })
+            n.inputs.push(Spot { x: 13, y: 137 })
+            n.output = .Some(Spot { x: 176, y: 137 })
             n
         }
         DRILL => {
@@ -734,6 +747,11 @@ pub fn send_knob(mut out: Vec<Message>, n: Node, which: u64) {
             2 => put(mut out, name, "drive", curve(0.5, 40.0, v))
             _ => put(mut out, name, "level", v)
         }
+        .Jentik => match which {
+            0 => out.push(Message { name: "~r${n.serial}", value: clock_rate(v).to_f32() })
+            3 => put(mut out, name, "level", if n.on { v } else { 0.0 })
+            _ => {}
+        }
         .Drill => match which {
             0 => {
                 put(mut out, name, "speed", drill_turns(v))
@@ -851,6 +869,7 @@ pub fn show_knob(n: Node, which: u64) -> str {
     let v = n.knobs[which].value
     if id == CONSOLE && which == 0 { return "${round(v * 100.0)}%" }
     if id == CONSOLE && which == 1 { return if v > LOOSE.to_f64() { "PULLS UP" } else if v < 0.0 - LOOSE.to_f64() { "PULLS DOWN" } else { "LOOSE" } }
+    if id == JENTIK && which == 1 { return "${larvae_in(n)}" }
     if id == NEO && which == 1 { return "${round(v)}" }
     if id == BENJOLIN && which % 3 == 0 && which < 7 {
         let hz = if which == 6 { curve(40.0, 8000.0, v) } else { wild_pitch(v) }
@@ -874,7 +893,7 @@ pub fn show_knob(n: Node, which: u64) -> str {
     if id == DRILL && which == 2 { return "${round(v * 100.0)}% ${stuff_name(n.mode)}" }
     if id == TALEMPONG && which == 1 { return if free_ring(v) { "FREE" } else { "DAMPED AFTER ${decimal(gong_time(v), 2)} S" } }
     if id == TESLA && which == 0 && n.hold { return "NOT USED" }
-    let hz = if id == TESLA && which == 0 { spark_rate(v) } else if id == TESLA && which == 3 { spark_ring(v) } else if id == DRONE && which == 8 { curve(80.0, 12000.0, v) } else if (id == DELAY || id == TALEMPONG) && which == 2 { curve(400.0, 16000.0, v) } else if id == NEO && which == 0 { clock_rate(v) } else if id == KEYS && which == 0 { curve(250.0, 6000.0, v) } else if id == WARM && which == 1 { curve(500.0, 7000.0, v) } else if id == MIXER && which < 8 && which % 2 == 0 { curve(200.0, 16000.0, v) } else { 0.0 }
+    let hz = if id == TESLA && which == 0 { spark_rate(v) } else if id == TESLA && which == 3 { spark_ring(v) } else if id == DRONE && which == 8 { curve(80.0, 12000.0, v) } else if (id == DELAY || id == TALEMPONG) && which == 2 { curve(400.0, 16000.0, v) } else if (id == NEO || id == JENTIK) && which == 0 { clock_rate(v) } else if id == KEYS && which == 0 { curve(250.0, 6000.0, v) } else if id == WARM && which == 1 { curve(500.0, 7000.0, v) } else if id == MIXER && which < 8 && which % 2 == 0 { curve(200.0, 16000.0, v) } else { 0.0 }
     if hz >= 1000.0 { return "${decimal(hz / 1000.0, 1)} KHZ" }
     if hz > 0.0 { return "${round(hz)} HZ" }
     if n.model is .Walkman && which == 0 { return "${if v < 0.0 { "REVERSE " } else { "" }}${decimal(v, 2)}X" }

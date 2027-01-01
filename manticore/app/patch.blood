@@ -607,6 +607,28 @@ priv fn Patch.springs(mut p: Patch) {
     p.output(out)
 }
 
+/// Larvae between a lamp and a sensor. Blood moves them and is the chip that hears their shadow; Pure Data listens at the glass.
+priv fn Patch.jentik(mut p: Patch, channel: u64) {
+    p.stage("SHAKE", 0, 0, "Sound from the cable isn't heard here. It shakes the box, and env~ measures how much.")
+    let knock = p.obj("env~ 1024 2048", [p.input()])
+    let told = p.obj("print j-${p.serial}", [knock])
+    p.stage("VOLUME", 4, 0, "Lets only changes through, as the capacitor before a speaker does, and sets how loud it is.")
+    let pin = p.obj("adc~ $channel")
+    let line = p.scale([p.obj("hip~ 12", [pin])], "level")
+    p.stage("OUT", 5, 0, "Where the cable starts. env~ measures how loud it is, for the lamp in the plug.")
+    p.output(line)
+    p.stage("WATER", 1, 0, "The larvae breathe at the surface through a tube in their tail. A knock or a shadow makes them wriggle down, and then they float up.", LARVAE)
+    p.stages[p.stage].knobs.push(1)
+    let life = p.native("Larvae.swim", [told])
+    p.stage("SENSOR", 2, 0, "A light shines through the water on a sensor. Every larva in between makes it darker, and SENSE says how much that counts.")
+    p.stages[p.stage].knobs.push(2)
+    let dark = p.native("Light.read", [life])
+    p.stage("CHIP", 3, 0, "A clock counts t up, SPEED times a second. The formula of the tune makes a number from t and the shadow p, and its low 8 bits are the sound.")
+    p.stages[p.stage].knobs.push(0)
+    let chip = p.native("Chip.play", [dark])
+    p.links.push(Wire { from: chip, to: pin, inlet: 0, outlet: 0 })
+}
+
 /// An electric drill, a work piece and two contact microphones.
 priv fn Patch.drill(mut p: Patch) {
     p.stage("TRIGGER", 0, 0, "Runs while you hold it, or for as long as it is locked.")
@@ -1006,6 +1028,7 @@ pub fn make_patch(kind: u64, serial: u64, channel: u64 = 1, frames: u64 = 0) -> 
         KALIMBA => p.kalimba()
         TALEMPONG => p.talempong(channel)
         DRILL => p.drill()
+        JENTIK => p.jentik(channel)
         SPRINGS => p.springs()
         // A sticker has no sound, and so no steps.
         STICKER | JNB | BENGAWAN => {}

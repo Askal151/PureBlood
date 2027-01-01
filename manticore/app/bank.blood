@@ -6,7 +6,7 @@
 namespace manticore
 
 pub const SOUNDS: u64 = 16
-/// How many sounds Manticore makes by itself. They are in the first slots.
+/// How many sounds PureBlood makes by itself. They are in the first slots.
 pub const KIT: u64 = 12
 /// On the way to the sound engine, numbers from here on mean a slot and not a box.
 pub const BANKED: u64 = 1000000000
@@ -16,7 +16,7 @@ pub const SKETCH: u64 = 138
 priv const REMEMBERED: u64 = 24
 
 pub struct Slot {
-    /// `kit 3` is made by Manticore, `wav NAME.wav` is in the folder Manticore in Music, `lib FOLDER/NAME.wav` is in the library there, and
+    /// `kit 3` is made by PureBlood, `wav NAME.wav` is in the folder Manticore in Music, `lib FOLDER/NAME.wav` is in the library there, and
     /// an empty slot has nothing here.
     pub source: str
     /// The part that plays, in samples of the whole sound.
@@ -135,7 +135,7 @@ pub fn sketch_of(samples: [f32]) -> Vec<f32> {
     out
 }
 
-/// The number in the source of a sound that Manticore makes.
+/// The number in the source of a sound that PureBlood makes.
 priv fn kit_of(source: str) -> Option<u64> {
     for n in 0..KIT { if source == "kit $n" { return .Some(n) } }
     .None
@@ -439,7 +439,7 @@ pub fn Bank.draw(b: Bank, mut p: Picture, over: BankHit, used: [u64], what_for: 
             if y < 360 { p.text(line, 10, y, CREAM) }
             y += 8
         }
-    } else { p.text(if s.source.starts_with("wav ") { "FROM THE FOLDER MANTICORE IN YOUR MUSIC." } else if s.source.is_empty() { "M4A, MP3, WAV, AIFF, OR THE SOUND OF AN MP4." } else { "MADE BY MANTICORE, FROM WAVES AND NOISE." }, 10, 345, CREAM) }
+    } else { p.text(if s.source.starts_with("wav ") { "FROM THE FOLDER MANTICORE IN YOUR MUSIC." } else if s.source.is_empty() { "M4A, MP3, WAV, AIFF, OR THE SOUND OF AN MP4." } else { "MADE BY PUREBLOOD, FROM WAVES AND NOISE." }, 10, 345, CREAM) }
     p.text("CLICK: HEAR IT.  TWICE: CUT IT.  A CHANGED SOUND", 10, 364, TAN)
     p.text("CHANGES IN EVERY BOX THAT USES ITS SLOT.", 10, 373, TAN)
     for q in bank_pads() {
@@ -510,7 +510,7 @@ pub fn App.cut_sound(mut a: App, i: u64) {
             return
         }
     }
-    if kit_of(source) is .Some(n) { a.show_cut(i, source, "MADE BY MANTICORE", kit_sound(n)) } else {
+    if kit_of(source) is .Some(n) { a.show_cut(i, source, "MADE BY PUREBLOOD", kit_sound(n)) } else {
         a.cut_for = .Some(i)
         a.bank.ask(source)
     }

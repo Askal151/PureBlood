@@ -31,6 +31,8 @@ pub struct Way { pub from: u64, pub to: u64, pub memory: bool, pub places: Vec<S
 pub struct Sheet {
     pub tab: Tab
     pub article: Article
+    /// Whether this is the page about the whole program.
+    pub whole: bool
     /// The box on the desk, or nothing if it is a tool from the tray.
     pub box: Option<u64>
     pub sample: Node
@@ -51,7 +53,7 @@ pub fn Sheet.new(kind: u64, box: Option<u64>, serial: u64 = 1, frames: u64 = 0) 
     let sample = make_node(kind)
     sample.serial = serial
     let patch = make_patch(kind, serial, 2, frames)
-    let s = Sheet { tab: .About, article: article(kind), box, sample, patch, chosen: 0, items: [], links: [], ways: [], knobs: [], columns: 0, rows: 0, paper: Picture.new(0, 0) }
+    let s = Sheet { tab: .About, article: article(kind), whole: false, box, sample, patch, chosen: 0, items: [], links: [], ways: [], knobs: [], columns: 0, rows: 0, paper: Picture.new(0, 0) }
     for q in s.patch.stages {
         s.columns = std.num.max(s.columns, q.column + 1)
         s.rows = std.num.max(s.rows, q.row + 1)
@@ -59,6 +61,15 @@ pub fn Sheet.new(kind: u64, box: Option<u64>, serial: u64 = 1, frames: u64 = 0) 
     s.find_knobs()
     s.find_ways()
     s.choose(0)
+    s
+}
+
+/// The page about the whole program. It has no box and no patch, like that of a sticker.
+pub fn Sheet.about_program() -> Sheet {
+    let s = Sheet.new(STICKER, .None)
+    s.whole = true
+    s.article = about_program()
+    s.sample.title = "PUREBLOOD"
     s
 }
 
@@ -330,6 +341,9 @@ pub fn explain(q: Item) -> str {
         "Nes.bend" => "Blood: changes one bit of an address or of what a chip answers"
         "Nes.step" => "Blood: one instruction of the 6502 processor, and three dots of the picture for each of its cycles"
         "NesSound.run" => "Blood: two square waves, a triangle, noise and recorded sound"
+        "Larvae.swim" => "Blood: each larva hangs at the surface, wriggles down when it is disturbed, and floats up again"
+        "Light.read" => "Blood: how much light is missing at the sensor, as a number from 0 to 255"
+        "Chip.play" => "Blood: counts t up, and the formula makes a number from t and the shadow p"
         "Stepper.play" => "Blood: counts the steps, to the sample"
         "Rack.play" => "Blood: takes the hits of this moment, each with its gong and how hard it was"
         "Sampler.strike" => "Blood: starts a sound of the bank, and ends the one before"
@@ -407,7 +421,7 @@ priv fn Sheet.draw_paper(s: Sheet, w: i64, h: i64, ox: i64, oy: i64) -> Picture 
     p.soft(DESK_W - 58, 4, 50, 14, RED)
     p.words("Close", DESK_W - 33 - words_width("Close") / 2, 7, WHITE)
     match s.tab {
-        .About => { let _ = s.article.draw_about(mut p, s.sample.kind, ox, oy) }
+        .About => { let _ = if s.whole { s.article.draw_program(mut p) } else { s.article.draw_about(mut p, s.sample.kind, ox, oy) } }
         .How => { let _ = s.article.draw_how(mut p, s.sample.kind) }
         .Inside => s.draw_steps(mut p)
     }
@@ -528,7 +542,7 @@ pub fn Sheet.answers(s: Sheet, x: i64, y: i64) -> bool {
 /// What the bar says.
 pub fn Sheet.tip(s: Sheet, x: i64, y: i64) -> str {
     match s.tab {
-        .About => if s.article.also_at(x, y) is .Some(kind) { "Read about: ${article(kind).short}" } else if s.silent() { "I or Esc: back to the desk" } else { "The tabs above show how it works and what is inside.  I or Esc: back to the desk" }
+        .About => if s.article.also_at(x, y) is .Some(kind) { "Read about: ${article(kind).short}" } else if s.whole { "PureBlood: github.com/BauhouseConsorxium/PureBlood.  Esc: back to the desk" } else if s.silent() { "I or Esc: back to the desk" } else { "The tabs above show how it works and what is inside.  I or Esc: back to the desk" }
         .How => "The pictures show the idea, not a measurement.  I or Esc: back to the desk"
         .Inside => if s.item_at(x, y) is .Some(i) { explain(s.items[i]) } else { "The real Pure Data patch. Click a step to see its objects, and point at one.  I or Esc: back to the desk" }
     }

@@ -143,3 +143,35 @@ test "a sticker has an article, and no tabs" {
         a.remove_box(id)
     }
 }
+
+test "the page about the program fits, and its button opens it" {
+    let t = about_program()
+    let p = Picture.new(DESK_W, DESK_H)
+    let (facts, story) = t.draw_program(mut p)
+    assert facts <= PAGE_END && story <= PAGE_END
+    assert p.w == DESK_W && p.h == DESK_H
+    for q in t.facts { assert readable(q.text) }
+    for q in t.parts { assert readable(q.text) }
+    for q in t.words { assert readable(q.text) && words_width(q.name) <= 74 }
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.draw(DESK_W, DESK_H)
+    // No hint runs under the buttons in the smallest window.
+    let found: u64 = 0
+    let about: i64 = 0
+    for x in ZERO..DESK_W {
+        let .Some(d) = errand_at(DESK_W, x) else { continue }
+        if found == 0 { found = x.to_u64() }
+        if d == .About { about = x }
+        a.mouse_move(x.to_f64(), (DESK_H - 6).to_f64(), false)
+        assert 6 + text_width(a.hint_text()) < found.to_i64()
+    }
+    a.mouse_down((about - 4).to_f64(), (DESK_H - 6).to_f64(), false)
+    a.mouse_up()
+    if a.sheet is .Some(s) { assert s.whole } else { assert false }
+    assert a.draw(DESK_W, DESK_H)
+    assert a.key(27, true)
+    assert a.sheet is .None && a.started
+}

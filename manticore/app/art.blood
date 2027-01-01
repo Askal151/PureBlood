@@ -50,6 +50,7 @@ priv fn skin(id: u64) -> [u32; 5] {
         LOOPER => [0xff43101a, 0xff701a24, 0xff9c2a30, 0xffc8463e, 0xfff09a78]
         KALIMBA => [0xff3a1c12, 0xff5e301c, 0xff8a4c2a, 0xffb06c3c, 0xffe0a468]
         SPRINGS => [0xff4a2a14, 0xff7a4a22, 0xffa8703a, 0xffc99252, 0xffeec486]
+        JENTIK => [0xff5a1238, 0xff94235c, 0xffdc3f86, 0xffff5a9e, 0xffffb0d0]
         DRILL => [0xff0f3322, 0xff1b5a38, 0xff2c8750, 0xff55b56c, 0xffa8e696]
         TALEMPONG => [0xff3a120c, 0xff5c2014, 0xff86341e, 0xffa84c2a, 0xffd68652]
         CONSOLE => [0xff5a5348, 0xff97907f, 0xffc9c2b0, 0xffdfd9c9, 0xfff6f2e6]
@@ -156,7 +157,7 @@ priv fn draw_tray(mut p: Picture, shelf: u64) {
     p.dither(left - 23, y + 6, 17, 41, STEEL1, { _, j => j / 44.0 })
     let word: [str; 5] = ["T", "O", "O", "L", "S"]
     for i in 0..5 { p.text(word[i], left - 16, y + 9 + i.to_i64() * 7, INK) }
-    let labels: [str; 25] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "SEQUENCER", "FAMIKLON", "TALEMPONG", "DRILL", "SPRINGS", "STICKER", "JNB", "BENGAWAN"]
+    let labels: [str; 26] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "SEQUENCER", "FAMIKLON", "TALEMPONG", "DRILL", "SPRINGS", "JENTIK", "STICKER", "JNB", "BENGAWAN"]
     let count = slots(w)
     for side in ZERO..2 {
         if if side == 0 { shelf == 0 } else { shelf + count >= KINDS } { continue }
@@ -202,6 +203,10 @@ priv fn draw_icon(mut p: Picture, kind: u64, x: i64, y: i64) {
     }
     if kind == SPRINGS {
         icon_springs(mut p, x, y)
+        return
+    }
+    if kind == JENTIK {
+        icon_jentik(mut p, x, y)
         return
     }
     if kind == DRILL {
@@ -515,6 +520,7 @@ pub fn draw_still(n: Node) -> Stamp {
         .Talempong => still_talempong(mut p, n)
         .Drill => still_drill(mut p, n)
         .Springs => still_springs(mut p, n)
+        .Jentik => still_jentik(mut p, n)
         .Sticker => if id == JNB { still_jnb(mut p) } else if id == BENGAWAN { still_bengawan(mut p) } else { still_sticker(mut p) }
     }
     let marks = if n.model is .Line | .Talempong | .Drill | .Amp | .Mixer | .Delay | .Benjolin { STEEL3 } else if n.model is .Drone | .Fog | .Console { INK } else if n.model is .Keys { skin(id)[0] } else { skin(id)[4] }
@@ -568,7 +574,7 @@ priv fn still_kalimba(mut p: Picture, n: Node) {
         p.dot(x - 2, 59, WHITE)
     }
     for k in n.knobs { p.centered(k.label, k.x + 1, k.y + 11, CREAM) }
-    p.centered("MANTICORE KALIMBA", n.w / 2 + 1, 153, s[4])
+    p.centered("PUREBLOOD KALIMBA", n.w / 2 + 1, 153, s[4])
     p.text("OUT", 131, 92, CREAM)
     jack(mut p, 143, 104)
 }
@@ -767,7 +773,7 @@ priv fn still_walkman(mut p: Picture, n: Node, id: u64) {
     p.soft(5, 80, w - 10, 30, s[1])
     p.dither_even(5, 80, w - 10, 30, s[0], 0.3)
     for k in n.knobs { p.centered(k.label, k.x + 1, 104, s[4]) }
-    p.text("MANTICORE", 6, 113, if sport { s[0] } else { STEEL3 })
+    p.text("PUREBLOOD", 6, 113, if sport { s[0] } else { STEEL3 })
     if sport { p.text("SPORT", w - 25, 113, s[0]) } else { p.text("TL-2", w - 21, 113, s[4]) }
 }
 
@@ -840,7 +846,7 @@ priv fn still_keys(mut p: Picture, n: Node) {
     p.box(2, h - 3, w - 4, 2, s[1])
     for i in ZERO..10 { p.box(7, 6 + i * 2, 40, 1, s[0]) }
     p.box(7, 9, 38, 9, s[2])
-    p.text("MANTICORE", 8, 11, RED)
+    p.text("PUREBLOOD", 8, 11, RED)
     for k in n.knobs { p.centered(k.label, k.x + 1, 27, s[0]) }
     p.text("OUT", 145, 21, s[0])
     p.box(3, 34, w - 6, h - 37, INK)
@@ -1027,7 +1033,7 @@ priv fn still_looper(mut p: Picture, n: Node) {
         p.box(x, y, 2, 2, s[4])
     }
     p.text("LOOPER", 9, 5, CREAM)
-    p.text("MANTICORE", 104, 5, s[0])
+    p.text("PUREBLOOD", 104, 5, s[0])
     for k in n.knobs { p.centered(k.label, k.x + 1, k.y + 12, CREAM) }
     let words: [str; 3] = ["REC", "PLAY", "ADD"]
     for i in 0..3 { p.text(words[i], 20 + i.to_i64() * 16 + (if i == 2 { 3 } else { 0 }), 50, CREAM) }
@@ -1354,7 +1360,7 @@ priv fn still_tesla(mut p: Picture, n: Node) {
     }
     for k in n.knobs { p.centered(k.label, k.x + 1, k.y + 12, CREAM) }
     p.text("ON", 80, 152, CREAM)
-    p.centered("MANTICORE TESLA", w / 2 + 1, 164, INK)
+    p.centered("PUREBLOOD TESLA", w / 2 + 1, 164, INK)
     jack(mut p, 5, 153)
     jack(mut p, 114, 153)
     // The primary coil: a few turns of thick tube round the foot. Their back half is behind the tall coil.
@@ -1602,7 +1608,7 @@ priv fn still_delay(mut p: Picture, n: Node) {
     for k in n.knobs { p.centered(k.label, k.x + 1, 61, s[4]) }
     p.box(6, 68, w - 12, 1, s[0])
     p.text("ON", 73, 87, s[4])
-    p.text("MANTICORE", 10, 89, RED)
+    p.text("PUREBLOOD", 10, 89, RED)
     jack(mut p, 5, 27)
     jack(mut p, 90, 27)
 }
@@ -1782,7 +1788,7 @@ priv fn still_amp(mut p: Picture, n: Node) {
     })
     p.box(37, 11, 43, 9, INK)
     p.box(38, 12, 41, 7, GOLD)
-    p.text("MANTICORE", 41, 13, INK)
+    p.text("PUREBLOOD", 41, 13, INK)
     p.box(6, 81, w - 12, 18, STEEL0)
     p.box(6, 81, w - 12, 1, STEEL2)
     p.text("WIDTH", 9, 88, WHITE)
@@ -1877,6 +1883,7 @@ pub fn draw_moving(mut p: Picture, n: Node, step: i64) {
         .Talempong => moving_talempong(mut p, n, step)
         .Drill => moving_drill(mut p, n, step)
         .Springs => moving_springs(mut p, n, step)
+        .Jentik => moving_jentik(mut p, n)
         .Sticker => {}
         .Mixer => {
             for i in 0..4 {
@@ -2222,16 +2229,16 @@ pub fn cable_color(color: u64) -> u32 { CABLE_MAIN[color] }
 
 /// Where a button of the bar is, counted from the right edge, and its width.
 priv fn errand_place(i: u64) -> (i64, i64) {
-    let from: [i64; 10] = [124, 98, 60, 34, 158, 192, 176, 218, 256, 272]
-    let wide: [i64; 10] = [24, 36, 24, 28, 32, 14, 14, 24, 36, 14]
+    let from: [i64; 11] = [124, 98, 60, 34, 158, 192, 176, 218, 256, 272, 302]
+    let wide: [i64; 11] = [24, 36, 24, 28, 32, 14, 14, 24, 36, 14, 28]
     (from[i], wide[i])
 }
 
-priv fn errand_of(i: u64) -> Errand { if i == 0 { .Save } else if i == 1 { .SaveAs } else if i == 2 { .Load } else if i == 3 { .Clear } else if i == 4 { .Tables } else if i == 5 { .Undo } else if i == 6 { .Redo } else if i == 7 { .Bank } else if i == 8 { .Library } else { .Mute } }
+priv fn errand_of(i: u64) -> Errand { if i == 0 { .Save } else if i == 1 { .SaveAs } else if i == 2 { .Load } else if i == 3 { .Clear } else if i == 4 { .Tables } else if i == 5 { .Undo } else if i == 6 { .Redo } else if i == 7 { .Bank } else if i == 8 { .Library } else if i == 9 { .Mute } else { .About } }
 
 /// The button of the bar at a column of the window.
 pub fn errand_at(w: i64, x: i64) -> Option<Errand> {
-    for i in 0..10 {
+    for i in 0..11 {
         let (from, wide) = errand_place(i)
         if x >= w - from && x < w - from + wide { return .Some(errand_of(i)) }
     }
@@ -2240,8 +2247,8 @@ pub fn errand_at(w: i64, x: i64) -> Option<Errand> {
 
 /// The buttons at the right of the bar. One that waits for a second click is red. `steps` is whether there is something to undo and to redo.
 pub fn draw_errands(mut p: Picture, over: Option<Errand>, armed: Option<Errand>, steps: [bool; 2], muted: bool) {
-    let labels: [str; 10] = ["SAVE", "SAVE AS", "LOAD", "CLEAR", "TABLES", "", "", "BANK", "LIBRARY", ""]
-    for i in 0..10 {
+    let labels: [str; 11] = ["SAVE", "SAVE AS", "LOAD", "CLEAR", "TABLES", "", "", "BANK", "LIBRARY", "", "ABOUT"]
+    for i in 0..11 {
         let (from, wide) = errand_place(i)
         let d: Option<Errand> = .Some(errand_of(i))
         let x = p.w - from

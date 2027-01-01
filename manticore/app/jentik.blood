@@ -1,0 +1,332 @@
+/// Mosquito larvae ("jentik-jentik") in a small clear box, between a lamp and a light sensor. Where they swim through the light, their shadow
+/// plays a chip. After the Nyamuk Synthesizer, made by dusjagr of Hackteria in Yogyakarta in 2014. Its program isn't published, so the tunes are
+/// ours. The chip is the one of the NEO, and `patch.blood` has the rest.
+namespace manticore
+
+/// The most larvae that fit in.
+pub const LARVAE: u64 = 6
+/// The water: where it is in the box, how large it is, and how deep the light goes through.
+priv const POND_X: i64 = 39
+priv const POND_Y: i64 = 20
+priv const POND_W: i64 = 112
+priv const POND_H: i64 = 55
+priv const BEAM: i64 = 30
+/// How many pixels a larva is long.
+priv const SEGMENTS: u64 = 16
+
+/// One larva. The place is its middle, in the water, and `heading` is where its head points. `bend` is how far it is curled up now.
+@derive(Copy)
+pub struct Larva { pub x: f64, pub y: f64, pub heading: f64, pub bend: f64, pub way: f64, pub awake: f64, pub clock: f64, pub seed: i64 }
+
+/// Six of them hang under the surface, each with a life of its own.
+priv fn hatch() -> Vec<Larva> {
+    let out: Vec<Larva> = []
+    for i in ZERO..LARVAE.to_i64() {
+        out.push(Larva { x: 16.0 + ((i * 37) % 84).to_f64(), y: 8.0, heading: 1.15 + grit(i, 801) * 0.8, bend: 0.0, way: 1.5, awake: 0.0, clock: grit(i, 802) * 7.0, seed: i + 1 })
+    }
+    out
+}
+
+pub fn larvae_in(n: Node) -> u64 { round(n.knobs[1].value).to_u64() }
+
+/// What the chip plays with the shadow `p`, from 0 to 255.
+pub fn jentik_tune(mode: u64) -> str {
+    let tunes: [str; 4] = [
+        // Two saw waves that are nearly the same, like two mosquitoes at one ear.
+        "(t*(p/3+9)/16&127)+(t*(p/3+10)/16&127)"
+        // The shadow chooses an overtone.
+        "t*(p/8+2)&128?192:64"
+        // Four overtones in turn.
+        "t*((t>>10&3)*2+p/16+2)&128?192:64"
+        // The shadow lets more or less of the clock through.
+        "t*((t>>9|t>>13)&p/8|2)"
+    ]
+    tunes[mode % 4].clone()
+}
+
+pub fn tune_name(mode: u64) -> str {
+    let names: [str; 4] = ["BUZZ", "TONE", "ARP", "GLITCH"]
+    names[mode % 4].clone()
+}
+
+/// Wakes all larvae, as a knock on the glass does.
+pub fn startle(mut n: Node, force: f64) {
+    for i in 0..n.larvae.len() {
+        let w = n.larvae[i]
+        if w.awake > force { continue }
+        // They flee downwards, tail first.
+        w.way = std.f64.PI * 0.5 + (grit(w.seed, (w.clock * 31.0).to_i64()) - 0.5) * 2.2
+        w.awake = force
+        n.larvae[i] = w
+    }
+}
+
+/// Moves the larvae on. They hang at the surface to breathe, wriggle down when something disturbs them, and float up again.
+pub fn swim(mut n: Node, dt: f64) {
+    for i in 0..n.larvae.len() {
+        let w = n.larvae[i]
+        let before = (w.clock * 2.0).to_i64()
+        w.clock += dt
+        let now = (w.clock * 2.0).to_i64()
+        // Now and then one dives without any reason.
+        if now != before && w.awake < 0.1 && grit(w.seed * 7 + 3, now) < 0.22 {
+            w.awake = 0.5 + grit(w.seed, now + 900) * 0.5
+            w.way = (if w.y > 34.0 { -1.0 } else { 1.0 }) * (std.f64.PI * 0.5 + (grit(w.seed, now + 400) - 0.5) * 2.4)
+        }
+        if w.awake > 0.05 {
+            let beat = sin(w.clock * 22.0 + w.seed.to_f64())
+            w.bend = beat * std.f64.min(1.0, w.awake * 1.6)
+            let speed = 46.0 * w.awake * std.f64.abs(beat)
+            w.x += cos(w.way) * speed * dt
+            w.y += sin(w.way) * speed * dt
+            w.way += (grit(w.seed + 11, (w.clock * 9.0).to_i64()) - 0.5) * 7.0 * dt
+            // The head trails behind.
+            w.heading += sin(w.way + std.f64.PI - w.heading) * std.f64.min(1.0, dt * 7.0)
+            w.awake *= std.f64.exp(0.0 - dt * 0.8)
+        } else {
+            w.awake = 0.0
+            w.bend *= std.f64.exp(0.0 - dt * 6.0)
+            w.y -= 7.0 * dt
+            w.x += sin(w.clock * 0.7 + w.seed.to_f64() * 2.0) * 1.5 * dt
+            // At the surface the head hangs down, because it breathes through its tail.
+            w.heading += sin(1.15 + grit(w.seed, 801) * 0.8 - w.heading) * std.f64.min(1.0, dt * 2.0)
+        }
+        // The walls, the ground and the surface turn it round.
+        let right = POND_W.to_f64() - 9.0
+        let low = POND_H.to_f64() - 7.0
+        if w.x < 9.0 || w.x > right { w.way = std.f64.PI - w.way }
+        if w.y > low || (w.y < 8.0 && w.awake > 0.0) { w.way = 0.0 - w.way }
+        w.x = std.f64.clamp(w.x, 9.0, right)
+        w.y = std.f64.clamp(w.y, 8.0, low)
+        n.larvae[i] = w
+    }
+    // A light sensor is slow: it needs a moment for each change.
+    n.needle += (shadow(n) - n.needle) * std.f64.min(1.0, dt * 22.0)
+}
+
+/// The places of a larva's body, from its tail to its head: first all `x`, then all `y`.
+priv fn body(w: Larva) -> [f64; 32] {
+    let out: [f64; 32] = [0.0; 32]
+    let half = SEGMENTS / 2
+    for side in 0..2 {
+        let x = w.x
+        let y = w.y
+        let sign = if side == 0 { 1.0 } else { -1.0 }
+        for k in 0..half {
+            let angle = w.heading + w.bend * sign * (k.to_f64() + 1.0) * 0.24
+            let at = if side == 0 { half + k } else { half - 1 - k }
+            out[at] = x
+            out[at + SEGMENTS] = y
+            x += cos(angle) * sign
+            y += sin(angle) * sign
+        }
+    }
+    out
+}
+
+/// How much of the light is missing at the sensor, from 0 to 1. Only what is in the light counts, so it is what the picture shows.
+pub fn shadow(n: Node) -> f64 {
+    let dark = 0.0
+    for i in 0..std.num.min(larvae_in(n), n.larvae.len()) {
+        let b = body(n.larvae[i])
+        for k in 0..SEGMENTS { dark += std.f64.max(0.0, 1.0 - std.f64.abs(b[k + SEGMENTS] - BEAM.to_f64()) / 11.0) / SEGMENTS.to_f64() }
+    }
+    let light = std.f64.exp(0.0 - dark * curve(0.2, 3.2, n.knobs[2].value))
+    // A finger on the box takes most of it away.
+    1.0 - (if n.pressed is .Some(.Touch) { light * 0.3 } else { light })
+}
+
+// ---- the picture ----
+
+priv const TRACE: u32 = 0xffe6dade
+priv const YOLK: u32 = 0xfffff04a
+priv const POND: u32 = 0xffa9d3b4
+
+/// A line of copper with a hole at each end.
+priv fn copper(mut p: Picture, x0: i64, y0: i64, x1: i64, y1: i64) {
+    for k in ZERO..2 {
+        p.stroke((x0 + k).to_f64(), y0.to_f64(), (x1 + k).to_f64(), y1.to_f64(), TRACE)
+        p.stroke(x0.to_f64(), (y0 + k).to_f64(), x1.to_f64(), (y1 + k).to_f64(), TRACE)
+    }
+    for q in [Spot { x: x0, y: y0 }, Spot { x: x1, y: y1 }] {
+        p.disc(q.x, q.y, 3, TRACE)
+        p.disc(q.x, q.y, 1, INK)
+    }
+}
+
+priv fn draw_larva(mut p: Picture, w: Larva) {
+    let b = body(w)
+    // Hairs on both sides, longer towards the head.
+    for k in [4u64, 7, 10, 13] {
+        let long = if k > 9 { 4.0 } else { 3.0 }
+        let dx = b[k + 1] - b[k - 1]
+        let dy = b[k + 1 + SEGMENTS] - b[k - 1 + SEGMENTS]
+        for side in [-1.0f64, 1.0] {
+            let x = (POND_X + round(b[k])).to_f64() + 0.5
+            let y = (POND_Y + round(b[k + SEGMENTS])).to_f64() + 0.5
+            p.stroke(x, y, x - dy * side * long * 0.5 - dx * 0.8, y + dx * side * long * 0.5 - dy * 0.8, 0xff5a4630)
+        }
+    }
+    for k in 0..SEGMENTS {
+        let x = POND_X + round(b[k])
+        let y = POND_Y + round(b[k + SEGMENTS])
+        if k < 3 {
+            // The tube that it breathes through, and the hairs at its end.
+            p.dot(x, y, 0xff2c2016)
+            if k == 0 {
+                p.dot(x - 1, y, 0xff6a5136)
+                p.dot(x + 1, y, 0xff6a5136)
+            }
+        } else if k < 11 {
+            p.box(x, y, 2, 2, if k % 2 == 0 { 0xff3b2a1a } else { 0xff8a6a42 })
+        } else if k < 14 {
+            p.box(x - 1, y - 1, 4, 4, 0xff3b2a1a)
+            p.dot(x, y, 0xffa98453)
+        } else {
+            p.box(x - 1, y - 1, 3, 3, 0xff1d130d)
+            if k == 15 { p.dot(x, y, ORANGE) }
+        }
+    }
+}
+
+/// The water with what lives in it, and the light through it.
+priv fn draw_pond(mut p: Picture, n: Node) {
+    let x = POND_X
+    let y = POND_Y
+    p.box(x, y, POND_W, POND_H, POND)
+    p.dither(x, y, POND_W, POND_H, 0xff7db596, { _, j => j / 70.0 })
+    p.box(x, y, POND_W, 1, 0xffe9fff0)
+    p.box(x, y + 1, POND_W, 1, 0xffc6e8cd)
+    // Old leaves on the ground.
+    for k in ZERO..POND_W {
+        let high = 1 + (grit(k / 3, 820) * 3.0).to_i64()
+        p.box(x + k, y + POND_H - high, 1, high, if grit(k, 821) > 0.5 { 0xff6d6338 } else { 0xff51492c })
+    }
+    if n.on {
+        // It gets weaker on its way past each larva.
+        let left = 0.62
+        for u in ZERO..POND_W {
+            for i in 0..std.num.min(larvae_in(n), n.larvae.len()) {
+                let w = n.larvae[i]
+                if round(w.x) == u { left *= 1.0 - 0.45 * std.f64.max(0.0, 1.0 - std.f64.abs(w.y - BEAM.to_f64()) / 15.0) }
+            }
+            p.dither_even(x + u, y + BEAM - 5, 1, 11, 0xffff6a6a, left)
+            if left > 0.3 { p.dither_even(x + u, y + BEAM - 2, 1, 5, 0xffffc2b0, left) }
+        }
+    }
+    p.clip(x, y, POND_W, POND_H)
+    for i in 0..std.num.min(larvae_in(n), n.larvae.len()) { draw_larva(mut p, n.larvae[i]) }
+    p.unclip()
+}
+
+priv fn still_jentik(mut p: Picture, n: Node) {
+    let s = skin(JENTIK)
+    p.soft(0, 0, n.w, n.h, INK)
+    p.box(1, 1, n.w - 2, n.h - 2, s[2])
+    p.dither(1, 1, n.w - 2, n.h - 2, s[3], { i, j => 0.7 - away(i, j, 188.0, 158.0) * 0.7 })
+    p.box(1, 1, n.w - 2, 1, s[4])
+    p.box(1, n.h - 2, n.w - 2, 1, s[1])
+    // What is left of the copper, as on any board that was etched in a kitchen.
+    p.dither(4, 80, 64, 36, TRACE, { i, j => if (i - 32.0) * (i - 32.0) / 900.0 + (j - 16.0) * (j - 16.0) / 270.0 < 1.0 { 1.0 } else { 0.0 } })
+    copper(mut p, 10, 64, 10, 84)
+    copper(mut p, 26, 64, 82, 82)
+    copper(mut p, 164, 66, 164, 80)
+    copper(mut p, 176, 64, 184, 104)
+    for k in ZERO..10 { p.box(103 + k * 8, 92, 2, 12, TRACE) }
+    for k in ZERO..3 { p.box(92, 102 + k * 4, 12, 1, TRACE) }
+    // The speaker.
+    p.disc(23, 99, 15, INK)
+    p.disc(23, 99, 14, STEEL0)
+    p.disc(23, 99, 12, STEEL)
+    for v in ZERO - 3..4 { for u in ZERO - 3..4 { if u * u + v * v < 13 { p.box(22 + u * 3, 98 + v * 3, 2, 2, INK) } } }
+    p.box(14, 88, 5, 1, STEEL2)
+    // The small chip with the program, and the one that counts the lamps.
+    for k in ZERO..4 {
+        p.box(73, 88 + k * 7, 4, 3, STEEL3)
+        p.box(92, 88 + k * 7, 4, 3, STEEL3)
+    }
+    p.box(76, 84, 17, 31, INK)
+    p.box(77, 85, 15, 29, STEEL)
+    p.disc(84, 87, 1, INK)
+    for k in ZERO..3 { p.text(["A", "8", "5"][k.to_u64()], 83, 92 + k * 7, CREAM) }
+    for k in ZERO..9 { p.box(105 + k * 8, 113, 3, 3, STEEL3) }
+    p.box(102, 101, 78, 13, INK)
+    p.box(103, 102, 76, 11, STEEL)
+    p.centered("LM3914", 141, 105, CREAM)
+    p.box(100, 81, 82, 13, INK)
+    // The clear box for sweets: its white lid, and its walls.
+    p.box(54, 3, 82, 6, INK)
+    p.box(55, 4, 80, 5, WHITE)
+    p.box(55, 7, 80, 2, PAPER)
+    p.soft(35, 8, 120, 71, INK)
+    p.box(36, 9, 118, 69, 0xffdff0e6)
+    p.box(39, 11, 112, 9, 0xff8f6f86)
+    p.dither(39, 11, 112, 9, 0xffdff0e6, { i, j => if i + j < 40.0 && i + j > 28.0 { 0.8 } else { 0.25 } })
+    draw_pond(mut p, n)
+    // The sensor: a disc with a snake on it.
+    p.box(155, 47, 5, 1, STEEL3)
+    p.disc(168, 50, 9, INK)
+    p.disc(168, 50, 8, PAPER)
+    for k in ZERO..3 {
+        p.box(163, 45 + k * 4, 11, 1, RED)
+        p.box(if k % 2 == 0 { 173 } else { 163 }, 45 + k * 4, 1, if k < 2 { 5 } else { 1 }, RED)
+    }
+    p.box(163, 57, 2, 9, STEEL2)
+    p.box(175, 56, 2, 8, STEEL2)
+    p.centered("JENTIK SYNTHIZAAIZA", n.w / 2 + 1, 120, YOLK)
+    for k in n.knobs { p.centered(k.label, k.x + 1, k.y + 11, WHITE) }
+    p.centered("IN", 14, 148, WHITE)
+    p.centered("OUT", 177, 148, WHITE)
+    jack(mut p, 13, 137)
+    jack(mut p, 176, 137)
+}
+
+priv fn moving_jentik(mut p: Picture, n: Node) {
+    draw_pond(mut p, n)
+    // The light on the left.
+    p.box(10, 55, 2, 9, STEEL2)
+    p.box(26, 55, 2, 9, STEEL2)
+    p.soft(6, 43, 29, 15, INK)
+    p.box(7, 44, 5, 13, if n.on { 0xffff5a4a } else { 0xff7a2a2c })
+    p.soft(12, 45, 22, 11, if n.on { 0xffff8a7a } else { 0xff8c3236 })
+    p.box(14, 46, 12, 2, if n.on { WHITE } else { 0xffb0605e })
+    if n.on { p.box(24, 48, 8, 5, WHITE) }
+    // A finger on the lid throws a shadow over all of it.
+    if n.pressed is .Some(.Touch) { p.dither_even(POND_X, 9, POND_W, POND_H + 11, INK, 0.45) }
+    // Ten lamps in a row: five green, three yellow, two red.
+    let lit = if n.on { round(n.needle * 10.0) } else { 0 }
+    for k in ZERO..10 {
+        let on = k < lit
+        let color: u32 = if k < 5 { if on { 0xff6fe05a } else { 0xff24502c } } else if k < 8 { if on { 0xffffd83a } else { 0xff5e4c1c } } else if on { 0xffff4a3a } else { 0xff5e2020 }
+        p.box(102 + k * 8, 83, 6, 9, color)
+        if on { p.box(102 + k * 8, 83, 6, 2, WHITE) }
+    }
+    for b in n.buttons {
+        if !(b.action is .Mode | .Switch) { continue }
+        let on = b.action is .Switch && n.on
+        p.soft(b.x, b.y, b.w, b.h, INK)
+        p.soft(b.x + 1, b.y + 1, b.w - 2, b.h - 2, if on { RED } else if b.action is .Mode { YOLK } else { STEEL2 })
+        p.centered(if b.action is .Mode { tune_name(n.mode) } else if on { "ON" } else { "OFF" }, b.x + b.w / 2 + 1, b.y + 3, if on { WHITE } else { INK })
+    }
+}
+
+/// Around its middle, for the tool tray.
+priv fn icon_jentik(mut p: Picture, x: i64, y: i64) {
+    let s = skin(JENTIK)
+    p.soft(x - 17, y - 14, 34, 29, INK)
+    p.box(x - 16, y - 13, 32, 27, s[2])
+    p.box(x - 16, y - 13, 32, 1, s[4])
+    p.box(x - 11, y - 12, 22, 16, INK)
+    p.box(x - 10, y - 11, 20, 14, WHITE)
+    p.box(x - 9, y - 8, 18, 10, POND)
+    for k in ZERO..9 {
+        let v = [0i64, 1, 1, 0, -1, -1, 0, 1, 2][k.to_u64()]
+        p.box(x - 5 + k, y - 4 + v, if k > 6 { 3 } else { 2 }, if k > 6 { 3 } else { 2 }, if k % 2 == 0 { 0xff3b2a1a } else { 0xff6a4c2c })
+    }
+    p.box(x - 15, y - 5, 4, 4, 0xffff5a4a)
+    p.box(x + 11, y - 5, 4, 4, PAPER)
+    for k in ZERO..6 { p.box(x - 4 + k * 3, y + 6, 2, 3, if k < 3 { 0xff6fe05a } else if k < 5 { 0xffffd83a } else { RED }) }
+    p.disc(x - 11, y + 9, 3, INK)
+    p.disc(x - 11, y + 9, 2, STEEL1)
+    for k in ZERO..3 { p.disc(x - 2 + k * 6, y + 12, 1, WHITE) }
+}

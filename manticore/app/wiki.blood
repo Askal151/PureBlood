@@ -227,6 +227,7 @@ pub fn short_title(kind: u64) -> str {
         TESLA => "Tesla coil"
         STEPPER => "Sequencer"
         SPRINGS => "Spring box"
+        JENTIK => "Jentik synth"
         CONSOLE => "Bent console"
         STICKER => "Noise fest"
         JNB => "Jogja Noise"
@@ -294,6 +295,32 @@ pub fn Article.draw_about(t: Article, mut p: Picture, kind: u64, ox: i64, oy: i6
     }
     p.words("Words to know", STORY_X, at, GOLD)
     p.box(STORY_X + words_width("Words to know") + 6, at + 3, STORY_W - words_width("Words to know") - 6, 1, 0xff3a1e28)
+    at += 13
+    for q in t.words {
+        p.words(q.name, STORY_X, at, TAN)
+        at = p.passage(q.text, STORY_X + 78, at, STORY_W - 78, CREAM, 12)
+    }
+    (y, at - 3)
+}
+
+/// The page about the whole program: what it is, and who made what is in it. Answers how far down both sides reach.
+pub fn Article.draw_program(t: Article, mut p: Picture) -> (i64, i64) {
+    p.soft(7, 26, LEFT_W + 2, 180, INK)
+    p.soft(8, 27, LEFT_W, 178, 0xff07060a)
+    draw_skull(mut p, 58, 29)
+    let y = 213
+    for f in t.facts {
+        p.words(f.name, 9, y, TAN)
+        y = p.passage(f.text, 58, y, LEFT_W - 50, CREAM) + 3
+    }
+    let at = p.passage(t.short, STORY_X, 28, STORY_W, WHITE, 12) + 6
+    for q in t.parts {
+        p.words(q.name, STORY_X, at, GOLD)
+        p.box(STORY_X + words_width(q.name) + 6, at + 3, STORY_W - words_width(q.name) - 6, 1, 0xff3a1e28)
+        at = p.passage(q.text, STORY_X, at + 13, STORY_W, CREAM, 12) + 6
+    }
+    p.words("Thanks to", STORY_X, at, GOLD)
+    p.box(STORY_X + words_width("Thanks to") + 6, at + 3, STORY_W - words_width("Thanks to") - 6, 1, 0xff3a1e28)
     at += 13
     for q in t.words {
         p.words(q.name, STORY_X, at, TAN)

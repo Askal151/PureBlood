@@ -219,6 +219,14 @@ priv fn Splash.skull(mut s: Splash, x: i64, y: i64) {
     }
 }
 
+/// The skull alone, 120 by 174, for other pages.
+pub fn draw_skull(mut p: Picture, x: i64, y: i64) {
+    let s = Splash { still: Picture.new(0, 0), born: [], colors: [], seed: 1, baked: false }
+    s.still = std.mem.replace(mut p, Picture.new(0, 0))
+    s.skull(x, y)
+    p = std.mem.replace(mut s.still, Picture.new(0, 0))
+}
+
 pub fn Splash.new(w: i64, h: i64) -> Splash {
     let count = (w * h).to_u64()
     let s = Splash { still: Picture.new(w, h), born: Vec.filled(count, 0), colors: Vec.filled(count, 0), seed: 77, baked: false }

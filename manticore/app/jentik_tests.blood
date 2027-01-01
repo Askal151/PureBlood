@@ -1,0 +1,142 @@
+namespace manticore
+
+/// A desk with the larvae on an AMP, and nothing else. They all sleep.
+priv fn pond_desk(mut s: Sound) -> App {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    a.act(.Clear)
+    a.act(.Clear)
+    let id = a.add_box(JENTIK, 180, 60)
+    let amp = a.add_box(AMP, 460, 60)
+    assert a.connect(id, amp, 0, 0)
+    let _ = play(mut a, mut s, 20)
+    a.pan = 0
+    a.pan_want = 0
+    let _ = a.draw(DESK_W, DESK_H)
+    a
+}
+
+/// Clicks at a place in the box.
+priv fn pond_click(mut a: App, x: i64, y: i64) {
+    let o = a.offset()
+    let id = a.order[0]
+    a.mouse_down((a.nodes[id].x + o.x + x).to_f64(), (a.nodes[id].y + o.y + y).to_f64(), false)
+    a.mouse_up()
+}
+
+/// How often the chip's light changed in some seconds.
+priv fn flickers(mut a: App, seconds: f64) -> u64 {
+    let count: u64 = 0
+    a.out.clear()
+    for _ in 0..(seconds * 60.0).to_u64() { a.step(a.now + 1.0 / 60.0) }
+    for m in a.out { if m.name.starts_with("~p") { count += 1 } }
+    count
+}
+
+test "larvae stay in the water, whatever happens to them" {
+    let n = make_node(JENTIK)
+    for k in 0..40000 {
+        if k % 700 == 0 { startle(mut n, 1.0) }
+        swim(mut n, if k % 5 == 0 { 0.1 } else { 0.016 })
+        for w in n.larvae {
+            assert w.x >= 9.0 && w.x <= 103.0 && w.y >= 8.0 && w.y <= 48.0
+            assert w.heading > -1000.0 && w.heading < 1000.0
+        }
+        assert n.needle >= 0.0 && n.needle <= 1.0
+    }
+}
+
+test "more larvae in the light make it darker, and so does a finger" {
+    let n = make_node(JENTIK)
+    for i in 0..n.larvae.len() { n.larvae[i].y = 30.0 }
+    let before = 0.0
+    for count in 1..LARVAE + 1 {
+        n.knobs[1].value = count.to_f64()
+        let dark = shadow(n)
+        assert dark > before && dark < 1.0
+        before = dark
+    }
+    n.pressed = .Some(.Touch)
+    assert shadow(n) > before
+    n.pressed = .None
+    for i in 0..n.larvae.len() { n.larvae[i].y = 8.0 }
+    assert shadow(n) < before / 2.0
+}
+
+test "every tune is right, follows the shadow, and is never silent" {
+    for mode in 0..4 {
+        let r = read_formula(jentik_tune(mode))
+        assert r.why.is_empty()
+        let last: i64 = -1
+        for p in [0i32, 40, 90, 150, 200, 255] {
+            let low: i32 = 255
+            let high: i32 = 0
+            let sum: i64 = 0
+            for t in 0..8192 {
+                let v = r.program.run(t.to_i32(), p) & 255
+                low = std.num.min(low, v)
+                high = std.num.max(high, v)
+                sum = (sum * 31 + v.to_i64()) % 1000003
+            }
+            assert high - low > 100 && sum != last
+            last = sum
+        }
+    }
+}
+
+test "a knock on the glass is heard, and the switch turns the sound off" {
+    let s = Sound.new(44100.0)
+    let a = pond_desk(mut s)
+    let id = a.order[0]
+    for _ in 0..4 {
+        assert play(mut a, mut s, 500) > 0.02
+        pond_click(mut a, 56, 91)
+    }
+    assert a.nodes[id].mode == 0
+    let o = a.offset()
+    a.mouse_down((a.nodes[id].x + o.x + 90).to_f64(), (a.nodes[id].y + o.y + 50).to_f64(), false)
+    assert a.nodes[id].pressed == .Some(.Touch)
+    a.mouse_up()
+    assert a.nodes[id].pressed is .None && a.nodes[id].larvae[0].awake > 0.9
+    assert flickers(mut a, 2.0) > 20
+    pond_click(mut a, 56, 106)
+    let _ = play(mut a, mut s, 200)
+    assert play(mut a, mut s, 200) < 0.001
+    assert !s.engine.log.contains("nan") && !s.engine.log.contains("error")
+}
+
+test "sound in the IN jack wakes the larvae" {
+    let s = Sound.new(44100.0)
+    let a = pond_desk(mut s)
+    let id = a.order[0]
+    let keys = a.add_box(KEYS, 180, 230)
+    assert a.connect(keys, id, 0, 1)
+    let _ = play(mut a, mut s, 100)
+    assert a.key('A', true)
+    let most = 0.0
+    for _ in 0..10 {
+        let _ = play(mut a, mut s, 100)
+        a.read_log(std.bytes.of_str(std.mem.take(mut s.engine.log)))
+        a.step(a.now + 0.016)
+        most = std.f64.max(most, a.nodes[id].parts[0])
+    }
+    assert most > 0.3 && a.nodes[id].larvae[1].awake > 0.2
+}
+
+test "a saved pond keeps its tune and its larvae" {
+    let s = Sound.new(44100.0)
+    let a = pond_desk(mut s)
+    let id = a.order[0]
+    pond_click(mut a, 56, 91)
+    pond_click(mut a, 56, 91)
+    a.nodes[id].knobs[1].value = 2.0
+    let text = a.patch_text()
+    let b = App.new()
+    b.step(1.0)
+    assert b.load_patch("x", text)
+    assert b.nodes[b.order[0]].kind == JENTIK && b.nodes[b.order[0]].mode == 2 && larvae_in(b.nodes[b.order[0]]) == 2
+}

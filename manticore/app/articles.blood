@@ -24,6 +24,7 @@ pub fn article(kind: u64) -> Article {
         TALEMPONG => about_talempong()
         DRILL => about_drill()
         SPRINGS => about_springs()
+        JENTIK => about_jentik()
         CONSOLE => about_console()
         STICKER => about_fest()
         JNB => about_jogja()
@@ -44,6 +45,36 @@ priv fn dials(name: str, knobs: [u64], text: str) -> Control { Control { name: n
 
 /// A button, a pedal or something else to press.
 priv fn push_on(name: str, text: str) -> Control { Control { name: name.clone(), knobs: [], text: text.clone() } }
+
+/// The page about the whole program. The names of Pure Data's and Blood's people are those with the most changes in the history of each.
+pub fn about_program() -> Article {
+    Article {
+        short: "PureBlood is a table full of noise machines. Put them down, plug them together, and play."
+        facts: [
+            fact("Written in", "Pure Data and PureBlood")
+            fact("Pure Data", "Created by Miller Puckette, with the work of all its contributors")
+            fact("PureBlood", "Bauhouse Consorxium and all its contributors")
+            fact("Blood", "The language: Kit Langton, Adam Hearn and all its contributors")
+        ]
+        parts: [
+            fact("What it is", "An instrument and a small encyclopedia of experimental music: tapes, pedals, drones, bent consoles, springs and larvae. Every box has pages about its history and its insides. Key I opens them.")
+            fact("Pure Data", "Miller Puckette made Pure Data in the 1990s: you draw sound as boxes and cables. It is free, and many people have built on it ever since. Most boxes here are real Pure Data patches.")
+            fact("PureBlood", "Under it is the engine of Pure Data, written again in the Blood language. It plays the patches here. The pictures and the larger sound machines are written in Blood too.")
+        ]
+        words: [
+            fact("Pd people", "IOhannes m zmoelnig, Alexandre Torres Porres, Dan Wilcox, Christof Ressi, Hans-Christoph Steiner and everybody else")
+            fact("libpd", "Peter Brinkmann, Dan Wilcox and contributors")
+            fact("Clouds", "Emilie Gillet, Mutable Instruments, for the core of FOG")
+            fact("Models", "Rob Hordijk's Benjolin, the 8Bit Mixtape, and the Nyamuk Synthesizer by dusjagr and Hackteria")
+            fact("Recordings", "Living Sonic Lab, ISI Yogyakarta")
+        ]
+        also: []
+        cards: []
+        again: .None
+        like: ""
+        controls: []
+    }
+}
 
 priv fn about_keys() -> Article {
     Article {
@@ -474,6 +505,30 @@ priv fn about_springs() -> Article {
         again: .None
         like: "Hold a metal hanger on a string against your ear, and let it knock on a chair. You hear a church bell, and the others hear a hanger."
         controls: [dial(0, "Pulls everything tighter or looser, also while it rings"), dial(1, "How long it rings"), dial(2, "From clean to a thunderstorm"), dial(3, "How loud it is"), push_on("Springs", "Click or drag. IN shakes them too"), push_on("Wires", "Click, or drag along them"), push_on("Fork", "Drag across it, or down a tine")]
+    }
+}
+
+priv fn about_jentik() -> Article {
+    Article {
+        short: "Mosquito larvae swim through a beam of light, and their shadow plays a chip."
+        facts: [fact("Family", "Bio-electronic instruments"), fact("Born", "Yogyakarta, 2014"), fact("People", "dusjagr (Marc Dusseiller) and the Hackteria network"), fact("See it", "dusjagr, Nyamuk Synthisaaaiza!, 2014")]
+        parts: [
+            fact("What it is", "Jentik-jentik are the larvae of a mosquito, nyamuk in Indonesian. They live in still water and wriggle when something scares them. Put them between a light and a sensor, and each wriggle becomes a number. A chip turns the numbers into sound.")
+            fact("Where it comes from", "Hackteria built cheap meters that see how cloudy water is, for students in Yogyakarta. A box for Tic Tac sweets held the sample. Then they put larvae in, and added a speaker and a row of lamps: the Nyamuk Synthesizer, with open plans.")
+            fact("On stage", "You don't play it, you ask. The animals have their own tempo, and nobody knows the next note. People look at the water first, and only then listen.")
+            fact("Try this", "Click the water to knock on it, and hold to cover the light. Then plug a slow TAPE into IN: loud parts wake the larvae.")
+        ]
+        words: [fact("Larva", "A young insect before it has wings"), fact("LDR", "A sensor that lets more current through in the light"), fact("Sonify", "To make data audible")]
+        also: [NEO, BENJOLIN, LINE]
+        cards: [
+            card("Larvae", .Wobble, "They hang at the surface, dive, and float up again.")
+            card("Shadow", .Ghost, "In the beam, they take light away from the sensor.")
+            card("Number", .Steps, "The chip reads how dark it is, from 0 to 255.")
+            card("Tune", .Pulse, "One short formula makes a sound out of time and shadow.")
+        ]
+        again: .None
+        like: "A street lamp behind a tree. The leaves move, and the shadow on your wall dances. Nobody planned that dance."
+        controls: [dial(0, "The clock of the chip: pitch and tempo"), dial(1, "How many larvae are in the water"), dial(2, "How much a shadow counts"), dial(3, "How loud it is"), push_on("The water", "Click to knock, hold to cover the light"), push_on("Tune", "Four ways to play the shadow"), push_on("Switch", "The light and the chip, on or off")]
     }
 }
 

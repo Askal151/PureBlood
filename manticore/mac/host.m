@@ -1,15 +1,15 @@
 // The window and the audio devices. Blood draws the pixels and computes the samples.
-//   Manticore                      opens the window
-//   Manticore --run SECONDS        starts the sound at once, closes by itself and prints how it went.
+//   PureBlood                      opens the window
+//   PureBlood --run SECONDS        starts the sound at once, closes by itself and prints how it went.
 //                                  A text after that switches the NEO on and types into its editor,
 //                                  and a sound file after that goes through the loop cutter to a tape
-//   Manticore --shot FILE SECONDS  makes a PNG without a window or an audio device; 0 is the first screen
+//   PureBlood --shot FILE SECONDS  makes a PNG without a window or an audio device; 0 is the first screen
 //                                  X Y X2 Y2 after that drag the mouse there and hold it. With a fifth number, let go and wait so long.
 //                                  A text after that goes to the formula editor
-//   Manticore --sheet FILE X Y [X2 Y2]   makes a PNG of the schematic of the box at X Y, after a click at X2 Y2
-//   Manticore --cut FILE PNG [OUT]  reads a sound file and makes a PNG of the loop cutter. With OUT, keeps the WAV, puts the loop on the first
+//   PureBlood --sheet FILE X Y [X2 Y2]   makes a PNG of the schematic of the box at X Y, after a click at X2 Y2
+//   PureBlood --cut FILE PNG [OUT]  reads a sound file and makes a PNG of the loop cutter. With OUT, keeps the WAV, puts the loop on the first
 //                                  tape and writes 12 seconds of what comes out of its patch as a WAV
-//   Manticore --bench              times the drawing and the sound
+//   PureBlood --bench              times the drawing and the sound
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
@@ -609,7 +609,7 @@ enum { LARGEST_PATCH = 1 << 20 };
 
 - (void)useFile:(NSURL *)url {
     file = url;
-    self.window.title = url ? [url.lastPathComponent.stringByDeletingPathExtension stringByAppendingString:@" - Manticore"] : @"Manticore";
+    self.window.title = url ? [url.lastPathComponent.stringByDeletingPathExtension stringByAppendingString:@" - PureBlood"] : @"PureBlood";
 }
 
 - (void)saveTo:(NSURL *)url {
@@ -979,7 +979,7 @@ int main(int argc, char **argv) {
         a.activationPolicy = NSApplicationActivationPolicyRegular;
         NSMenu *bar = [NSMenu new], *menu = [NSMenu new];
         [bar addItem:[NSMenuItem new]];
-        [menu addItemWithTitle:@"Quit Manticore" action:@selector(terminate:) keyEquivalent:@"q"];
+        [menu addItemWithTitle:@"Quit PureBlood" action:@selector(terminate:) keyEquivalent:@"q"];
         bar.itemArray[0].submenu = menu;
         [bar addItem:[NSMenuItem new]];
         NSMenu *files = [[NSMenu alloc] initWithTitle:@"File"];
@@ -997,7 +997,7 @@ int main(int argc, char **argv) {
         a.mainMenu = bar;
 
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1280, 800) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-        window.title = @"Manticore";
+        window.title = @"PureBlood";
         window.contentMinSize = NSMakeSize(DESK_W, DESK_H);
         window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
         window.releasedWhenClosed = NO;

@@ -3,7 +3,7 @@
 | Folder | What it is |
 |---|---|
 | `pd-blood/` | Pure Data's engine in Blood. `engine/` is the port, `clib/` its C interface, `parity/` compares it with libpd |
-| `manticore/` | The macOS app. `app/` is all Blood, `mac/host.m` only opens the window, files and audio devices |
+| `manticore/` | The macOS app, which is called PureBlood. Only folders, the namespace, desk files and the folder in Music keep its first name. `app/` is all Blood, `mac/host.m` only opens the window, files and audio devices |
 | `blood/`, `libpd/` | Upstream checkouts, for reading. Don't change them |
 | `amulet/`, `pd-blood-spike/` | Early attempts. Nothing uses them |
 
@@ -19,7 +19,7 @@ export PATH=$R/.toolchain/bin:$PATH BLOOD_CC=$R/.toolchain/clang/bin/clang
 | Where | After a change, run |
 |---|---|
 | `manticore/` | `blood test .`, `blood lint .` and `./build.sh`, at the same time |
-| `manticore/`, sound or drawing | also `build/Manticore.app/Contents/MacOS/Manticore --bench`, and `--run 12` for real audio |
+| `manticore/`, sound or drawing | also `build/PureBlood.app/Contents/MacOS/PureBlood --bench`, and `--run 12` for real audio |
 | `pd-blood/` | `blood test .`, `blood lint .`, then `sh parity/run.sh` and `REOPEN=1 sh parity/run.sh` |
 | FAMIKLON's own cartridge | `python3 cartridge/build.py`, which writes `app/cart.blood` |
 | FAMIKLON's chips | `sh manticore/parity/console.sh <checkout of christopherpow/nes-test-roms>`. The number that passes must not fall |
@@ -70,7 +70,7 @@ export PATH=$R/.toolchain/bin:$PATH BLOOD_CC=$R/.toolchain/clang/bin/clang
 - Knobs glide to their value, or they click.
 - Every cable carries two signals, `out-N` and `side-N`. A new box must send both, or the log fills up with "no matching send".
 
-## A new box in Manticore touches
+## A new box in PureBlood touches
 
 `rig.blood` (kind, knobs, buttons, messages, `show_knob`), `art.blood` (still and moving picture, tray icon, label), `patch.blood` (patch and schematic steps), `articles.blood` (its article, simple pictures and knobs in plain words), `schematic.blood` (explanations of new Pd objects), `app.blood` (buttons and hints), `host.blood` (only if Blood makes the sound), `save.blood` (its name in files, and any state besides knobs and switches), and tests for each.
 
