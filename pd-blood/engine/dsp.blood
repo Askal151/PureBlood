@@ -12,6 +12,8 @@ pub enum Step {
     Run(u64)
 }
 
+/// A block in groups of four samples, which the processor computes at once. Each sample comes out as it would alone.
+priv const FOURS: u64 = BLOCK / 4
 priv const TABLE_SIZE: u64 = 2048
 /// Pd's `UNITBIT32`. Adding it rounds a phase the same way as Pd's bit trick.
 priv const UNIT_BIT: f64 = 1572864.0
@@ -395,11 +397,11 @@ pub fn Engine.run_chain(mut e: Engine) {
     for i in 0..e.chain.len() {
         match e.chain[i] {
             .Fill(id, which, block) => {
-                let value = e.objects[id].scalars[which]
-                for k in block..block + BLOCK { e.signals[k] = value }
+                let value = std.simd.f32x4.splat(e.objects[id].scalars[which])
+                for k in 0..FOURS { value.store_slice(mut e.signals, block + k * 4) }
             }
             .Sum(a, b, to) => {
-                for k in 0..BLOCK { e.signals[to + k] = e.signals[a + k] + e.signals[b + k] }
+                for k in 0..FOURS { (std.simd.f32x4.load_slice(e.signals, a + k * 4) + std.simd.f32x4.load_slice(e.signals, b + k * 4)).store_slice(mut e.signals, to + k * 4) }
             }
             .Run(id) => e.run_object(id)
         }
@@ -430,7 +432,11 @@ priv fn Engine.run_object(mut e: Engine, id: u64) {
         .ReceiveSignal => {
             let bus = e.objects[id].n[0]
             let to = e.objects[id].outs[0]
-            for k in 0..BLOCK { e.signals[to + k] = if bus >= 0 { e.objects[bus.to_u64()].memory[k] } else { 0.0 } }
+            if bus >= 0 {
+                let _ = std.slice.copy_from(mut e.signals[to..to + BLOCK], e.objects[bus.to_u64()].memory[0..BLOCK])
+            } else {
+                for k in 0..BLOCK { e.signals[to + k] = 0.0 }
+            }
         }
         .Throw => {
             let bus = e.objects[id].n[0]
@@ -496,8 +502,17 @@ priv fn run_plain(mut o: Object, mut s: Vec<f32>, cosine: [f32]) {
         .LineSignal => run_line(mut o, mut s, to)
         .Snapshot => { o.hot = s[a + BLOCK - 1] }
         .SignalBinary(op) => run_binary(o, mut s, op, a, b, to)
-        .SignalUnary(op) => { for k in 0..BLOCK { s[to + k] = signal_unary(op, s[a + k]) } }
-        .ClipSignal => { for k in 0..BLOCK { s[to + k] = clip(s[a + k], o.cold, o.extra) } }
+        .SignalUnary(op) => {
+            if op == .Abs { for k in 0..BLOCK { s[to + k] = s[a + k].abs() } } else { for k in 0..BLOCK { s[to + k] = signal_unary(op, s[a + k]) } }
+        }
+        .ClipSignal => {
+            let low = std.simd.f32x4.splat(o.cold)
+            let high = std.simd.f32x4.splat(o.extra)
+            for k in 0..FOURS {
+                let f = std.simd.f32x4.load_slice(s, a + k * 4)
+                std.simd.f32x4.select(f < low, low, std.simd.f32x4.select(f > high, high, f)).store_slice(mut s, to + k * 4)
+            }
+        }
         .LowPass => {
             let last = o.hot
             let conv = o.x[0].to_f32()
@@ -645,7 +660,8 @@ priv fn run_line(mut o: Object, mut s: Vec<f32>, to: u64) {
         o.n[0] -= 1
     } else {
         o.cold = o.hot
-        for k in 0..BLOCK { s[to + k] = o.hot }
+        let value = std.simd.f32x4.splat(o.hot)
+        for k in 0..FOURS { value.store_slice(mut s, to + k * 4) }
     }
 }
 
@@ -668,7 +684,22 @@ priv fn run_binary(o: Object, mut s: Vec<f32>, op: Math, a: u64, b: u64, to: u64
             }
             return
         }
-        for k in 0..BLOCK { s[to + k] = signal_binary(op, s[a + k], y) }
+        // The usual ones without asking for every sample which it is.
+        match op {
+            .Mul => {
+                let ys = std.simd.f32x4.splat(y)
+                for k in 0..FOURS { (std.simd.f32x4.load_slice(s, a + k * 4) * ys).store_slice(mut s, to + k * 4) }
+            }
+            .Add => {
+                let ys = std.simd.f32x4.splat(y)
+                for k in 0..FOURS { (std.simd.f32x4.load_slice(s, a + k * 4) + ys).store_slice(mut s, to + k * 4) }
+            }
+            .Sub => {
+                let ys = std.simd.f32x4.splat(y)
+                for k in 0..FOURS { (std.simd.f32x4.load_slice(s, a + k * 4) - ys).store_slice(mut s, to + k * 4) }
+            }
+            _ => { for k in 0..BLOCK { s[to + k] = signal_binary(op, s[a + k], y) } }
+        }
         return
     }
     if op == .Log && o.linked & 1 == 0 {
@@ -680,7 +711,12 @@ priv fn run_binary(o: Object, mut s: Vec<f32>, op: Math, a: u64, b: u64, to: u64
         }
         return
     }
-    for k in 0..BLOCK { s[to + k] = signal_binary(op, s[a + k], s[b + k]) }
+    match op {
+        .Mul => { for k in 0..FOURS { (std.simd.f32x4.load_slice(s, a + k * 4) * std.simd.f32x4.load_slice(s, b + k * 4)).store_slice(mut s, to + k * 4) } }
+        .Add => { for k in 0..FOURS { (std.simd.f32x4.load_slice(s, a + k * 4) + std.simd.f32x4.load_slice(s, b + k * 4)).store_slice(mut s, to + k * 4) } }
+        .Sub => { for k in 0..FOURS { (std.simd.f32x4.load_slice(s, a + k * 4) - std.simd.f32x4.load_slice(s, b + k * 4)).store_slice(mut s, to + k * 4) } }
+        _ => { for k in 0..BLOCK { s[to + k] = signal_binary(op, s[a + k], s[b + k]) } }
+    }
 }
 
 priv fn signal_binary(op: Math, x: f32, y: f32) -> f32 {
